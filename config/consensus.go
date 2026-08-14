@@ -304,7 +304,7 @@ type ConsensusParams struct {
 	// MaxAppAccess references in txn.Access to access more.
 	MaxAppTotalTxnReferences int
 
-	// maximum cost of application approval program or clear state program
+	// maximum opcode cost of application approval program or clear state program
 	MaxAppProgramCost int
 
 	// maximum length of a key used in an application's global or local
@@ -611,6 +611,12 @@ type ConsensusParams struct {
 	// floating point binomial CDF implementation for committee selection.
 	EnableSelectF128 bool
 
+	// PerOpBudgetSurcharge specifies the fee surcharge per unit of opcode
+	// budget an app call requests above MaxAppProgramCost. It is expressed in
+	// fraction of a basic min fee. Non-zero enables setting OpBudget in
+	// transactions at all.
+	PerOpBudgetSurcharge basics.Micros
+
 	// EnablePQSchemeFalcon1024 enables native Falcon-1024 transaction
 	// authorization for the f1 PQ scheme.
 	EnablePQSchemeFalcon1024 bool
@@ -758,6 +764,24 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// OpBudgetPricingEnabled reports whether an app call can name the opcode budget
+// it contributes to its group, paying a surcharge for more than the default
+// grant.
+func (proto ConsensusParams) OpBudgetPricingEnabled() bool {
+	return proto.PerOpBudgetSurcharge != 0
+}
+
+// MaxGroupOpBudget is the total opcode budget a group may accumulate, counting
+// the default grants of its app calls, budget they purchase, and the grants
+// made by inner app calls. It is deliberately the amount a group could already
+// obtain before budget could be purchased: every top-level transaction an app
+// call, with the group's whole inner allowance spent on further app calls. So
+// purchasing budget makes the same compute easier to obtain, not more
+// plentiful.
+func (proto ConsensusParams) MaxGroupOpBudget() int {
+	return proto.MaxTxGroupSize * (1 + proto.MaxInnerTransactions) * proto.MaxAppProgramCost
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -1605,6 +1629,10 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeMLDSA44 = true
 	vFuture.EnableSigSchemeMLDSA65 = true
 	vFuture.EnableSigSchemeMLDSA87 = true
+
+	// Buying 700 opcodes costs 0.35 of a min fee, well under the min fee an
+	// inner app call charges to contribute the same 700.
+	vFuture.PerOpBudgetSurcharge = 500
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

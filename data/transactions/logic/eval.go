@@ -405,6 +405,12 @@ type EvalParams struct {
 	// Total allowable inner txns in a group transaction (nil before inner pooling enabled)
 	pooledAllowedInners *int
 
+	// grantableBudget is how much more opcode budget this group may be granted,
+	// whether by an inner app call's default grant or by one that buys budget.
+	// Shared across the group like the pool itself. It bounds a group's total
+	// budget to what it could already obtain by spawning inner app calls.
+	grantableBudget *int
+
 	// available contains resources that may be used even though they are not
 	// necessarily directly in the txn's "static arrays". Apps and ASAs go in if
 	// the app or asa was created earlier in the txgroup (empty until
@@ -511,7 +517,11 @@ func NewSigEvalParams(txgroup []transactions.SignedTxn, proto *config.ConsensusP
 	}
 }
 
-// NewAppEvalParams creates an EvalParams to use while evaluating a top-level txgroup.
+// NewAppEvalParams creates an EvalParams to use while evaluating a top-level
+// txgroup. Unlike NewInnerEvalParams, it does not check that the group asks for
+// no more than MaxGroupOpBudget, because the same check must be made by the
+// transaction pool, which never builds an EvalParams. Callers must use
+// eval.CheckGroupOpBudget first.
 func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.ConsensusParams, specials *transactions.SpecialAddresses) *EvalParams {
 	apps := 0
 	for _, tx := range txgroup {
@@ -522,6 +532,7 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 
 	var pooledApplicationBudget *int
 	var pooledAllowedInners *int
+	var grantableBudget *int
 	var credit *basics.MicroAlgos
 	var residue uint64
 	if apps > 0 { // none of these allocations needed if no apps
@@ -530,7 +541,14 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 
 		if proto.EnableAppCostPooling {
 			pooledApplicationBudget = new(int)
-			*pooledApplicationBudget = apps * proto.MaxAppProgramCost
+			for _, tx := range txgroup {
+				if tx.Txn.Type == protocol.ApplicationCallTx {
+					*pooledApplicationBudget += int(tx.Txn.RequestedOpBudget(*proto))
+				}
+			}
+			// What is left of the allowance can still be granted to inner app calls.
+			grantableBudget = new(int)
+			*grantableBudget = proto.MaxGroupOpBudget() - *pooledApplicationBudget
 		}
 
 		if proto.EnableInnerTransactionPooling {
@@ -550,6 +568,7 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 		CostMultiplier:          1e6,
 		PooledApplicationBudget: pooledApplicationBudget,
 		pooledAllowedInners:     pooledAllowedInners,
+		grantableBudget:         grantableBudget,
 		appAddrCache:            make(map[basics.AppIndex]basics.Address),
 		EvalConstants:           RuntimeEvalConstants(),
 	}
@@ -613,8 +632,10 @@ func feeCredit(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusPar
 	return feesPaid.SubSaturate(feeNeeded), residue // If FeeForUsage saturates, credit is 0
 }
 
-// NewInnerEvalParams creates an EvalParams to be used while evaluating an inner group txgroup
-func NewInnerEvalParams(txg []transactions.SignedTxnWithAD, caller *EvalContext) *EvalParams {
+// NewInnerEvalParams creates an EvalParams to be used while evaluating an inner
+// group txgroup. It fails if the group's app calls would take more opcode
+// budget than the group is allowed to accumulate.
+func NewInnerEvalParams(txg []transactions.SignedTxnWithAD, caller *EvalContext) (*EvalParams, error) {
 	minAvmVersion := max(computeMinAvmVersion(txg), caller.minAvmVersion)
 	// caller.AvmVersion can't exceed the computed value currently, since earliest
 	// inner callable version is higher than any minimum imposed otherwise.  But is
@@ -624,9 +645,22 @@ func NewInnerEvalParams(txg []transactions.SignedTxnWithAD, caller *EvalContext)
 
 	if caller.Proto.EnableAppCostPooling {
 		for _, tx := range txg {
-			if tx.Txn.Type == protocol.ApplicationCallTx {
-				*caller.PooledApplicationBudget += caller.Proto.MaxAppProgramCost
+			if tx.Txn.Type != protocol.ApplicationCallTx {
+				continue
 			}
+			grant := int(tx.Txn.RequestedOpBudget(*caller.Proto))
+			// An inner app call draws on the same group-wide allowance that
+			// bounds what top-level app calls can buy, so no group can obtain
+			// more budget than it could by spawning the maximum inner app calls.
+			// A group that buys none can never exhaust the allowance.
+			if caller.grantableBudget != nil {
+				if grant > *caller.grantableBudget {
+					return nil, fmt.Errorf("app call OpBudget %d exceeds remaining group budget %d",
+						grant, *caller.grantableBudget)
+				}
+				*caller.grantableBudget -= grant
+			}
+			*caller.PooledApplicationBudget += grant
 		}
 	}
 
@@ -646,6 +680,7 @@ func NewInnerEvalParams(txg []transactions.SignedTxnWithAD, caller *EvalContext)
 		CostMultiplier:          caller.CostMultiplier,
 		PooledApplicationBudget: caller.PooledApplicationBudget,
 		pooledAllowedInners:     caller.pooledAllowedInners,
+		grantableBudget:         caller.grantableBudget,
 		available:               caller.available,
 		ioBudget:                caller.ioBudget,
 		readBudgetChecked:       true, // don't check for inners
@@ -654,7 +689,7 @@ func NewInnerEvalParams(txg []transactions.SignedTxnWithAD, caller *EvalContext)
 		// read comment in EvalParams declaration about txid caches
 		caller: caller,
 	}
-	return ep
+	return ep, nil
 }
 
 type evalFunc func(cx *EvalContext) error
@@ -1755,7 +1790,7 @@ func (cx *EvalContext) remainingInners() int {
 	}
 	// Before EnableInnerTransactionPooling, MaxInnerTransactions was the amount
 	// allowed in a single txn. No consensus version should enable inner app
-	// calls without turning on EnableInnerTransactionPoolin, else inner calls
+	// calls without turning on EnableInnerTransactionPooling, else inner calls
 	// could keep branching with "width" MaxInnerTransactions
 	return cx.Proto.MaxInnerTransactions - len(cx.txn.EvalDelta.InnerTxns)
 }
@@ -4032,6 +4067,8 @@ func (cx *EvalContext) txnFieldToStack(stxn *transactions.SignedTxnWithAD, fs *t
 		sv.Uint = uint64(txn.OnCompletion)
 	case RejectVersion:
 		sv.Uint = uint64(txn.RejectVersion)
+	case OpBudget:
+		sv.Uint = txn.OpBudget
 
 	case ApplicationArgs:
 		if arrayFieldIdx >= uint64(len(txn.ApplicationArgs)) {
@@ -6356,6 +6393,8 @@ func (cx *EvalContext) stackIntoTxnField(sv stackValue, fs *txnFieldSpec, txn *t
 		txn.OnCompletion = transactions.OnCompletion(onc)
 	case RejectVersion:
 		txn.RejectVersion, err = sv.uint()
+	case OpBudget:
+		txn.OpBudget, err = sv.uint()
 	case ApplicationArgs:
 		if sv.Bytes == nil {
 			return fmt.Errorf("ApplicationArg is not a byte array")
@@ -6631,7 +6670,10 @@ func opItxnSubmit(cx *EvalContext) (err error) {
 		*cx.pooledAllowedInners -= len(cx.subtxns)
 	}
 
-	ep := NewInnerEvalParams(cx.subtxns, cx)
+	ep, err := NewInnerEvalParams(cx.subtxns, cx)
+	if err != nil {
+		return err
+	}
 
 	if ep.Tracer != nil {
 		ep.Tracer.BeforeTxnGroup(ep)

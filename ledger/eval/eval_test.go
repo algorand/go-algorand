@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/rand"
 	"testing"
 
@@ -49,6 +50,71 @@ import (
 
 var testPoolAddr = basics.Address{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
 var testSinkAddr = basics.Address{0x2c, 0x2a, 0x6c, 0xe9, 0xa9, 0xa7, 0xc2, 0x8c, 0x22, 0x95, 0xfd, 0x32, 0x4f, 0x77, 0xa5, 0x4, 0x8b, 0x42, 0xc2, 0xb7, 0xa8, 0x54, 0x84, 0xb6, 0x80, 0xb1, 0xe1, 0x3d, 0x59, 0x9b, 0xeb, 0x36}
+
+// TestCheckGroupOpBudget confirms that a group may request as much opcode budget
+// as it could already obtain by spawning inner app calls, but no more. The limit
+// is on the sum, so app calls in a group share one allowance.
+func TestCheckGroupOpBudget(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	ceiling := uint64(proto.MaxGroupOpBudget())
+
+	appl := func(opBudget uint64) transactions.SignedTxnWithAD {
+		return transactions.SignedTxnWithAD{SignedTxn: transactions.SignedTxn{
+			Txn: transactions.Transaction{
+				Type: protocol.ApplicationCallTx,
+				ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+					ApplicationID: 1,
+					OpBudget:      opBudget,
+				},
+			},
+		}}
+	}
+	pay := transactions.SignedTxnWithAD{SignedTxn: transactions.SignedTxn{
+		Txn: transactions.Transaction{Type: protocol.PaymentTx},
+	}}
+
+	tests := []struct {
+		name    string
+		txgroup []transactions.SignedTxnWithAD
+		wantErr bool
+	}{
+		{"no app calls", []transactions.SignedTxnWithAD{pay, pay}, false},
+		{"defaults", []transactions.SignedTxnWithAD{appl(0), appl(0)}, false},
+		{"one txn takes it all", []transactions.SignedTxnWithAD{appl(ceiling)}, false},
+		{"one txn asks for more", []transactions.SignedTxnWithAD{appl(ceiling + 1)}, true},
+		// The allowance is shared, so a second app call's default grant is
+		// enough to push a maxed-out group over.
+		{"a default grant tips it over",
+			[]transactions.SignedTxnWithAD{appl(ceiling), appl(0)}, true},
+		{"room left for the default grant",
+			[]transactions.SignedTxnWithAD{appl(ceiling - uint64(proto.MaxAppProgramCost)), appl(0)}, false},
+		// Non-app-call members of the group claim none of the allowance.
+		{"payments claim nothing",
+			[]transactions.SignedTxnWithAD{appl(ceiling), pay, pay}, false},
+		{"two halves", []transactions.SignedTxnWithAD{appl(ceiling / 2), appl(ceiling / 2)}, false},
+		{"two halves plus one",
+			[]transactions.SignedTxnWithAD{appl(ceiling/2 + 1), appl(ceiling / 2)}, true},
+		// Requests this large are rejected here, not merely clamped when the
+		// budget pool is sized. The sum must saturate rather than wrap.
+		{"absurd request", []transactions.SignedTxnWithAD{appl(math.MaxUint64)}, true},
+		{"absurd requests sum", []transactions.SignedTxnWithAD{
+			appl(math.MaxUint64), appl(math.MaxUint64)}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckGroupOpBudget(tt.txgroup, proto)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "opcode budget")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
 
 func TestCheckGroupFeesBigLogicSigProgram(t *testing.T) {
 	partitiontest.PartitionTest(t)

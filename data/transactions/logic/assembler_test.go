@@ -2141,6 +2141,7 @@ global PayoutsPercent
 global PayoutsMinBalance
 global PayoutsMaxBalance
 txn RejectVersion
+txn OpBudget
 pushint 1
 block BlkBranch512
 pushint 1

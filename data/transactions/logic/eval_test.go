@@ -68,6 +68,10 @@ func makeTestProto(opts ...protoOpt) *config.ConsensusParams {
 		Application:       true,
 		LogicSigMaxCost:   uint64(testLogicBudget),
 		MaxAppProgramCost: 700,
+		// Lets app calls name a non-default OpBudget. Sample txns leave it
+		// unset, so this changes nothing unless a test sets it. Deliberately
+		// unlike the real value, so that a test hardcoding one is caught.
+		PerOpBudgetSurcharge: 200,
 
 		MaxAppKeyLen:          64,
 		MaxAppBytesValueLen:   64,
@@ -236,6 +240,10 @@ func (ep *EvalParams) reset() {
 		if ep.Proto.EnableAppCostPooling {
 			budget := ep.Proto.MaxAppProgramCost
 			ep.PooledApplicationBudget = &budget
+			// Must be restored with the pool, else a second run through the same
+			// ep starts with the allowance the first one left behind.
+			grantable := max(0, ep.Proto.MaxGroupOpBudget()-budget)
+			ep.grantableBudget = &grantable
 		}
 		if ep.Proto.EnableInnerTransactionPooling {
 			inners := ep.Proto.MaxTxGroupSize * ep.Proto.MaxInnerTransactions
@@ -2031,8 +2039,11 @@ const testTxnProgramTextV13 = testTxnProgramTextV12 + `
 assert
 int 1`
 
-// v14 adds no new txn fields.
-const testTxnProgramTextV14 = testTxnProgramTextV13
+const testTxnProgramTextV14 = testTxnProgramTextV13 + `
+assert
+txn OpBudget
+!
+`
 
 func makeSampleTxn() transactions.SignedTxn {
 	var txn transactions.SignedTxn

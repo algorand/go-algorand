@@ -344,6 +344,61 @@ func TestFeeFactor_BigNotes(t *testing.T) {
 	}
 }
 
+// TestFeeFactor_OpBudget checks that asking for more opcode budget than the
+// default costs more, priced against the default grant rather than against
+// zero, and that asking for less earns no discount.
+func TestFeeFactor_OpBudget(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	v42 := config.Consensus[protocol.ConsensusV42]
+	vFuture := config.Consensus[protocol.ConsensusFuture]
+
+	// 500 Micros per unit of budget above the 700 default
+	require.EqualValues(t, 500, vFuture.PerOpBudgetSurcharge)
+	require.EqualValues(t, 700, vFuture.MaxAppProgramCost)
+
+	tests := []struct {
+		name           string
+		proto          config.ConsensusParams
+		opBudget       uint64
+		expectedFactor basics.Micros
+	}{
+		{"unset is the default grant", vFuture, 0, 1e6},
+		{"asking for the default explicitly", vFuture, 700, 1e6},
+		{"one extra unit", vFuture, 701, 1e6 + 500},
+		{"doubling the default", vFuture, 1400, 1e6 + 700*500},
+		{"one unit less", vFuture, 699, 1e6},
+		{"half the default", vFuture, 350, 1e6},
+		{"the smallest request", vFuture, 1, 1e6},
+		// Before pricing exists the field is not allowed at all (wellFormed
+		// rejects it), so it must not change the fee either.
+		{"ignored before pricing", v42, 1400, 1e6},
+	}
+
+	addr, err := basics.UnmarshalChecksumAddress("NDQCJNNY5WWWFLP4GFZ7MEF2QJSMZYK6OWIV2AQ7OMAVLEFCGGRHFPKJJA")
+	require.NoError(t, err)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tx := Transaction{
+				Type: protocol.ApplicationCallTx,
+				Header: Header{
+					Sender:     addr,
+					Fee:        basics.MicroAlgos{Raw: 1000},
+					FirstValid: 100,
+					LastValid:  200,
+				},
+				ApplicationCallTxnFields: ApplicationCallTxnFields{
+					ApplicationID: 1,
+					OpBudget:      tt.opBudget,
+				},
+			}
+			assert.Equal(t, tt.expectedFactor, tx.feeFactor(tt.proto))
+		})
+	}
+}
+
 // TestFeeFactor_StateProofAndHeartbeat tests that StateProof and Heartbeat transactions
 // maintain their special fee behavior even with large Notes
 func TestFeeFactor_StateProofAndHeartbeat(t *testing.T) {

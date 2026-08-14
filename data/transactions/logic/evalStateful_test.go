@@ -3842,6 +3842,225 @@ func TestPooledAppCallsVerifyOp(t *testing.T) {
 	testApps(t, []string{source, "", ""}, []transactions.SignedTxn{call, call, call}, nil, ledger)
 }
 
+// TestOpBudgetPurchase confirms that an app call's OpBudget, not the flat
+// MaxAppProgramCost, sizes its contribution to the group's pooled budget.
+func TestOpBudgetPurchase(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// ed25519verify costs 1900, far beyond the 700 default grant
+	source := `
+	byte 0x01
+	byte "ZC9KNzlnWTlKZ1pwSkNzQXVzYjNBcG1xTU9YbkRNWUtIQXNKYVk2RzRBdExPakQx"
+	addr DROUIZXGT3WFJR3QYVZWTR5OJJXJCMOLS7G4FUGZDSJM5PNOVOREH6HIZE
+	ed25519verify
+	pop
+	int 1`
+
+	call := func(budget uint64) transactions.SignedTxn {
+		return transactions.SignedTxn{Txn: transactions.Transaction{
+			Type: protocol.ApplicationCallTx,
+			ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+				OpBudget: budget,
+			},
+		}}
+	}
+	one := func(stxn transactions.SignedTxn) []transactions.SignedTxn {
+		return []transactions.SignedTxn{stxn}
+	}
+
+	ledger := NewLedger(nil)
+
+	// The default grant is not enough for one ed25519verify
+	testApps(t, []string{source}, one(call(0)), nil, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+	// Buying budget lets the very same program run
+	testApps(t, []string{source}, one(call(2000)), nil, ledger)
+	// Buying too little does not
+	testApps(t, []string{source}, one(call(1000)), nil, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+
+	// Asking for less than the default really does restrict the program
+	cheap := "int 1; pop; int 1; pop; int 1"
+	testApps(t, []string{cheap}, one(call(20)), nil, ledger)
+	testApps(t, []string{cheap}, one(call(2)), nil, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+
+	// The budget is pooled, so one txn may buy for another
+	testApps(t, []string{source, ""},
+		[]transactions.SignedTxn{call(0), call(2000)}, nil, ledger)
+
+	// txn OpBudget reports what was requested, while global OpcodeBudget
+	// reports what is left of the group's pool.
+	testApps(t, []string{"txn OpBudget; int 2000; =="}, one(call(2000)), nil, ledger)
+	testApps(t, []string{"txn OpBudget; !"}, one(call(0)), nil, ledger)
+	testApps(t, []string{"global OpcodeBudget; int 700; >"}, one(call(2000)), nil, ledger)
+	testApps(t, []string{"global OpcodeBudget; int 700; <"}, one(call(100)), nil, ledger)
+}
+
+// TestOpBudgetClearState confirms OpBudget cannot move what a ClearState program
+// is allowed to spend, in either direction. The clear program is the app's chance
+// to clean up, so it is isolated at MaxAppProgramCost: a caller can neither buy
+// it more nor starve it of the grant it is owed.
+func TestOpBudgetClearState(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// burns about 800 units, past the 700 default grant
+	burn := `
+ int 200
+top:
+ int 1
+ -
+ dup
+ bnz top
+ pop
+ int 1`
+
+	isolate := func(p *config.ConsensusParams) { p.IsolateClearState = true }
+
+	clear := func(budget uint64) transactions.SignedTxn {
+		return transactions.SignedTxn{Txn: transactions.Transaction{
+			Type: protocol.ApplicationCallTx,
+			ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+				OnCompletion: transactions.ClearStateOC,
+				OpBudget:     budget,
+			},
+		}}
+	}
+
+	rich := transactions.SignedTxn{Txn: transactions.Transaction{
+		Type: protocol.ApplicationCallTx,
+		ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+			OpBudget: 5000,
+		},
+	}}
+	budget := "global OpcodeBudget; int 699; =="
+
+	ledger := NewLedger(nil)
+
+	// The standard grant is not enough for this program, and nothing the caller
+	// buys changes that: not on the ClearState txn itself, nor on a sibling that
+	// leaves the pool flush.
+	testApps(t, []string{burn}, []transactions.SignedTxn{clear(0)}, isolate, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+	testApps(t, []string{burn}, []transactions.SignedTxn{clear(5000)}, isolate, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+	testApps(t, []string{burn, ""}, []transactions.SignedTxn{clear(0), rich}, isolate, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+
+	// Whatever the pool holds, the clear program sees exactly the standard grant
+	testApps(t, []string{budget}, []transactions.SignedTxn{clear(0)}, isolate, ledger)
+	testApps(t, []string{budget}, []transactions.SignedTxn{clear(5000)}, isolate, ledger)
+	testApps(t, []string{budget, ""}, []transactions.SignedTxn{clear(0), rich}, isolate, ledger)
+
+	// Nor can a caller starve the cleanup by naming a small OpBudget. That only
+	// shrinks what the txn contributes to the pool, so the pool no longer covers
+	// the grant the clear program is owed, and it is refused rather than run short.
+	testApps(t, []string{budget}, []transactions.SignedTxn{clear(1)}, isolate, ledger,
+		exp(0, "attempted ClearState execution with low OpcodeBudget 1"))
+	// A sibling can restore it, and the clear still gets the full grant
+	testApps(t, []string{budget, ""}, []transactions.SignedTxn{clear(1), rich}, isolate, ledger)
+}
+
+// TestOpBudgetInnerPurchase confirms an inner app call can buy budget, and that
+// the group cannot obtain more than it could by spawning inner app calls.
+func TestOpBudgetInnerPurchase(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// The callee burns far more than the default grant, so the caller must buy
+	// budget for it. ed25519verify alone costs 1900.
+	callee := `#pragma version 6
+	byte 0x01
+	byte "ZC9KNzlnWTlKZ1pwSkNzQXVzYjNBcG1xTU9YbkRNWUtIQXNKYVk2RzRBdExPakQx"
+	addr DROUIZXGT3WFJR3QYVZWTR5OJJXJCMOLS7G4FUGZDSJM5PNOVOREH6HIZE
+	ed25519verify
+	pop
+	int 1`
+
+	caller := func(budget string) string {
+		return `
+		itxn_begin
+		int appl; itxn_field TypeEnum
+		int 222; itxn_field ApplicationID
+		int ` + budget + `; itxn_field OpBudget
+		itxn_submit
+		int 1`
+	}
+	// Same, but naming the inner's fee rather than relying on the caller's credit
+	callerPaying := func(budget, fee string) string {
+		return `
+		itxn_begin
+		int appl; itxn_field TypeEnum
+		int 222; itxn_field ApplicationID
+		int ` + budget + `; itxn_field OpBudget
+		int ` + fee + `; itxn_field Fee
+		itxn_submit
+		int 1`
+	}
+
+	// The caller overpays, so the purchase can be drawn from FeeCredit.
+	call := func(fee uint64) []transactions.SignedTxn {
+		return []transactions.SignedTxn{{Txn: transactions.Transaction{
+			Type:   protocol.ApplicationCallTx,
+			Header: transactions.Header{Fee: basics.MicroAlgos{Raw: fee}},
+			ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+				ForeignApps: []basics.AppIndex{222},
+			},
+		}}}
+	}
+	const minFee = 1001 // makeTestProto's MinTxnFee
+
+	ledger := NewLedger(nil)
+	ledger.NewApp(basics.Address{}, 222, basics.AppParams{
+		ApprovalProgram:   testProg(t, callee, 6).Program,
+		ClearStateProgram: testProg(t, "#pragma version 6\nint 1", 6).Program,
+	})
+	ledger.NewAccount(basics.AppIndex(888).Address(), 1_000_000)
+
+	// The inner's default grant is too small for its program
+	testApps(t, []string{caller("0")}, call(100*minFee), nil, ledger,
+		exp(0, "dynamic cost budget exceeded"))
+	// Buying budget for the inner call is enough
+	testApps(t, []string{caller("2000")}, call(100*minFee), nil, ledger)
+	// But the purchase is not free: without a surplus to draw on, the inner
+	// group cannot pay for the budget it asked for.
+	testApps(t, []string{caller("2000")}, call(minFee), nil, ledger,
+		exp(0, "too small"))
+
+	// An inner buying 1300 units past the standard grant owes 1300 times the
+	// surcharge on top of its own min fee. The test proto charges 200 Micros per
+	// unit, so that is .26 of a min fee, and the inner group owes
+	// ceil(1001 * 1.26) = 1262. Deriving it keeps the arithmetic honest if the
+	// test proto's price or min fee change.
+	proto := makeTestProto()
+	require.EqualValues(t, 200, proto.PerOpBudgetSurcharge)
+	factor := basics.Micros(1e6) + proto.PerOpBudgetSurcharge*basics.Micros(2000-proto.MaxAppProgramCost)
+	owed, _, _ := proto.MinFee().FeeForUsage(factor, 1e6, 0)
+	require.EqualValues(t, 1262, owed.Raw)
+	exact := strconv.FormatUint(owed.Raw, 10)
+	short := strconv.FormatUint(owed.Raw-1, 10)
+
+	// Paid by the inner itself, with the caller holding no credit at all
+	testApps(t, []string{callerPaying("2000", exact)}, call(minFee), nil, ledger)
+	testApps(t, []string{callerPaying("2000", short)}, call(minFee), nil, ledger,
+		exp(0, "too small (needs 1"))
+
+	// Or paid by the caller, as credit. The fee that itxn_begin populates is
+	// computed before OpBudget is set, so the surcharge must come from credit.
+	testApps(t, []string{caller("2000")}, call(minFee+owed.Raw), nil, ledger)
+	testApps(t, []string{caller("2000")}, call(minFee+owed.Raw-1), nil, ledger,
+		exp(0, "too small (needs 1"))
+
+	// An inner call may not take more than the group's remaining allowance. The
+	// test proto allows 8*(1+4)*700 = 28,000, of which the caller holds 700.
+	require.Equal(t, 28_000, makeTestProto().MaxGroupOpBudget())
+	testApps(t, []string{caller("27300")}, call(100*minFee), nil, ledger)
+	testApps(t, []string{caller("27301")}, call(100*minFee), nil, ledger,
+		exp(0, "app call OpBudget 27301 exceeds remaining group budget 27300"))
+}
+
 func appAddr(id int) basics.Address {
 	return basics.AppIndex(id).Address()
 }

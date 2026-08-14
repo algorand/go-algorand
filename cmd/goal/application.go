@@ -63,6 +63,7 @@ var (
 
 	onCompletion  string
 	rejectVersion uint64
+	opBudget      uint64
 
 	localSchemaUints      uint64
 	localSchemaByteSlices uint64
@@ -115,6 +116,7 @@ func init() {
 
 	appCmd.PersistentFlags().StringVarP(&walletName, "wallet", "w", "", "Set the wallet to be used for the selected operation")
 	appCmd.PersistentFlags().Uint64Var(&rejectVersion, "reject-version", 0, "If set non-zero, reject for this app version or higher")
+	appCmd.PersistentFlags().Uint64Var(&opBudget, "op-budget", 0, "Opcode budget this app call contributes to its group. If set non-zero, the fee changes to match")
 	appCmd.PersistentFlags().StringArrayVar(&appArgs, "app-arg", nil, "Args to encode for application transactions (all will be encoded to a byte slice). For ints, use the form 'int:1234'. For raw bytes, use the form 'b64:A=='. For printable strings, use the form 'str:hello'. For addresses, use the form 'addr:XYZ...'.")
 	appCmd.PersistentFlags().StringSliceVar(&foreignApps, "foreign-app", nil, "Indexes of other apps whose global state is read in this transaction")
 	appCmd.PersistentFlags().StringSliceVar(&foreignAssets, "foreign-asset", nil, "Indexes of assets whose parameters are read in this transaction")
@@ -158,6 +160,7 @@ func init() {
 	methodAppCmd.Flags().StringArrayVar(&methodArgs, "arg", nil, "Args to pass in for calling a method")
 	methodAppCmd.Flags().StringVar(&onCompletion, "on-completion", "NoOp", "OnCompletion action for application transaction")
 	methodAppCmd.Flags().Uint64Var(&rejectVersion, "reject-version", 0, "RejectVersion for application transaction")
+	methodAppCmd.Flags().Uint64Var(&opBudget, "op-budget", 0, "OpBudget for application transaction")
 	methodAppCmd.Flags().BoolVar(&methodCreatesApp, "create", false, "Create an application in this method call")
 	methodAppCmd.Flags().Uint64Var(&globalSchemaUints, "global-ints", 0, "Maximum number of integer values that may be stored in the global key/value store. Valid when passed with --create or when updating.")
 	methodAppCmd.Flags().Uint64Var(&globalSchemaByteSlices, "global-byteslices", 0, "Maximum number of byte slices that may be stored in the global key/value store. Valid when passed with --create or when updating.")
@@ -523,7 +526,7 @@ var createAppCmd = &cobra.Command{
 		}
 
 		tx, err := client.MakeUnsignedAppCreateTx(onCompletionEnum, approvalProg, clearProg, globalSchema, localSchema,
-			appArgs, refs, extraPages)
+			appArgs, refs, extraPages, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -595,7 +598,7 @@ var updateAppCmd = &cobra.Command{
 		approvalProg, clearProg := mustParseProgArgs()
 		appArgs, refs := getAppInputs()
 
-		tx, err := client.MakeUnsignedAppUpdateTx(appIdx, appArgs, approvalProg, clearProg, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppUpdateTx(appIdx, appArgs, approvalProg, clearProg, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -667,7 +670,7 @@ var optInAppCmd = &cobra.Command{
 		// Parse transaction parameters
 		appArgs, refs := getAppInputs()
 
-		tx, err := client.MakeUnsignedAppOptInTx(appIdx, appArgs, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppOptInTx(appIdx, appArgs, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -734,7 +737,7 @@ var closeOutAppCmd = &cobra.Command{
 		// Parse transaction parameters
 		appArgs, refs := getAppInputs()
 
-		tx, err := client.MakeUnsignedAppCloseOutTx(appIdx, appArgs, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppCloseOutTx(appIdx, appArgs, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -801,7 +804,7 @@ var clearAppCmd = &cobra.Command{
 		// Parse transaction parameters
 		appArgs, refs := getAppInputs()
 
-		tx, err := client.MakeUnsignedAppClearStateTx(appIdx, appArgs, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppClearStateTx(appIdx, appArgs, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -867,7 +870,7 @@ var callAppCmd = &cobra.Command{
 		appArgs, refs := getAppInputs()
 		dataDir, client := getDataDirAndClient()
 
-		tx, err := client.MakeUnsignedAppNoOpTx(appIdx, appArgs, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppNoOpTx(appIdx, appArgs, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -934,7 +937,7 @@ var deleteAppCmd = &cobra.Command{
 		// Parse transaction parameters
 		appArgs, refs := getAppInputs()
 
-		tx, err := client.MakeUnsignedAppDeleteTx(appIdx, appArgs, refs, rejectVersion)
+		tx, err := client.MakeUnsignedAppDeleteTx(appIdx, appArgs, refs, rejectVersion, opBudget)
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)
 		}
@@ -1442,7 +1445,7 @@ var methodAppCmd = &cobra.Command{
 
 		appCallTxn, err := client.MakeUnsignedApplicationCallTx(
 			appIdx, applicationArgs, refs,
-			onCompletionEnum, approvalProg, clearProg, globalSchema, localSchema, extraPages, rejectVersion)
+			onCompletionEnum, approvalProg, clearProg, globalSchema, localSchema, extraPages, rejectVersion, opBudget)
 
 		if err != nil {
 			reportErrorf("Cannot create application txn: %v", err)

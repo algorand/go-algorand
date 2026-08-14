@@ -1232,7 +1232,7 @@ func (pps *WorkerState) constructAppTxn(from string, fee uint64, client *libgoal
 		Accounts: addresses,
 		Boxes:    boxRefs,
 	}
-	txn, err = client.MakeUnsignedAppNoOpTx(aidx, nil, refs, 0)
+	txn, err = client.MakeUnsignedAppNoOpTx(aidx, nil, refs, 0, 0)
 	if err != nil {
 		return
 	}

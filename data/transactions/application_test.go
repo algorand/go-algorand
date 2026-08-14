@@ -390,6 +390,81 @@ func TestAppCallVersioningWellFormed(t *testing.T) {
 	}
 }
 
+func TestAppCallOpBudgetWellFormed(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	preVersion := protocol.ConsensusV42
+	enabled := config.Consensus[protocol.ConsensusFuture]
+
+	cases := []struct {
+		expectedError string
+		cv            protocol.ConsensusVersion // defaults to future if not set
+		ac            ApplicationCallTxnFields
+	}{
+		{ // unset is always fine
+			cv: preVersion,
+			ac: ApplicationCallTxnFields{ApplicationID: 1},
+		},
+		{
+			expectedError: "tx.OpBudget is not supported",
+			cv:            preVersion,
+			ac:            ApplicationCallTxnFields{ApplicationID: 1, OpBudget: 1400},
+		},
+		{ // asking for less is allowed too, but not before pricing exists
+			expectedError: "tx.OpBudget is not supported",
+			cv:            preVersion,
+			ac:            ApplicationCallTxnFields{ApplicationID: 1, OpBudget: 1},
+		},
+		{
+			ac: ApplicationCallTxnFields{ApplicationID: 1, OpBudget: 1400},
+		},
+		{
+			ac: ApplicationCallTxnFields{ApplicationID: 1, OpBudget: 1},
+		},
+		{ // a single app call may ask for the whole group's allowance
+			ac: ApplicationCallTxnFields{
+				ApplicationID: 1,
+				OpBudget:      uint64(enabled.MaxGroupOpBudget()),
+			},
+		},
+		{
+			expectedError: "tx.OpBudget 190401 exceeds MaxGroupOpBudget = 190400",
+			ac: ApplicationCallTxnFields{
+				ApplicationID: 1,
+				OpBudget:      uint64(enabled.MaxGroupOpBudget()) + 1,
+			},
+		},
+		// OpBudget is well formed on a ClearState call, it simply cannot change
+		// what the clear program is allowed to spend. See TestOpBudgetClearState.
+		{
+			ac: ApplicationCallTxnFields{
+				ApplicationID: 1, OnCompletion: ClearStateOC, OpBudget: 2000,
+			},
+		},
+		{
+			ac: ApplicationCallTxnFields{
+				ApplicationID: 1, OnCompletion: ClearStateOC, OpBudget: 1,
+			},
+		},
+	}
+	for i, tc := range cases {
+		name := fmt.Sprintf("i=%d %s", i, tc.expectedError)
+		t.Run(name, func(t *testing.T) {
+			cv := tc.cv
+			if cv == "" {
+				cv = protocol.ConsensusFuture
+			}
+			err := tc.ac.wellFormed(config.Consensus[cv])
+			if tc.expectedError != "" {
+				require.ErrorContains(t, err, tc.expectedError)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestAppCallCreateWellFormed(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
