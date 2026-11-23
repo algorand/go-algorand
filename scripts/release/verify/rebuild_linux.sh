@@ -114,10 +114,13 @@ EOF
 # 4. Build in the recorded image, for the target architecture. The record
 # pins a multi-arch index; Docker Engine's image store holds only one platform
 # per digest, so run the architecture's own manifest, which the index lists.
-ARCH_DIGEST=$(docker manifest inspect "${IMAGE}" |
+# The tag is dropped because docker manifest inspect resolves a tag@digest
+# reference by the tag and then fails once the tag has moved off the digest.
+IMAGE_NAME=$(echo "${IMAGE%@*}" | sed 's|:[^/]*$||')
+ARCH_DIGEST=$(docker manifest inspect "${IMAGE_NAME}@${IMAGE#*@}" |
     jq -r --arg a "${ARCH}" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest' | head -1)
 [ -n "${ARCH_DIGEST}" ] || { echo "no linux/${ARCH} manifest in ${IMAGE}" >&2; exit 1; }
-RUN_IMAGE=${IMAGE%@*}@${ARCH_DIGEST}
+RUN_IMAGE=${IMAGE_NAME}@${ARCH_DIGEST}
 echo "Building in ${RUN_IMAGE} (linux/${ARCH}, from ${IMAGE}); logs in ${W}/out"
 docker run --rm --platform "linux/${ARCH}" \
     -v "${W}:/w" -v "${W}/ca.crt:/etc/ssl/certs/ca-certificates.crt:ro" \
