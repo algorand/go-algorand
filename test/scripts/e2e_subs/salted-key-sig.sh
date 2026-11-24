@@ -42,31 +42,32 @@ ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${PQADDRESS}"
 # Send a pay back from the PQACCOUNT. `goal clerk` can not sign, since
 # kmd does not understand PQ accounts.  `algokey` can.
 
-## Show the usual min fee is insufficient
+## Show the usual min fee is insufficient. Falcon-1024's fee surcharge is
+## 0.3 min fee, so the required fee is 1.3mA.
 ${gcmd} clerk send -a 5555 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1000 -o low.tx
 algokey salted sign -t low.tx -k pq.sk -o low-signed.tx
 set +o pipefail
-${gcmd} clerk rawsend -f low-signed.tx 2>&1 | grep "1mA fees is less than 3mA" || exit 1
+${gcmd} clerk rawsend -f low-signed.tx 2>&1 | grep "1mA fees is less than 1.300mA" || exit 1
 set -o pipefail
 
-## Show that 3000 min fee is sufficient
-${gcmd} clerk send -a 6666 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 3000 -o enough.tx
+## Show that a 1300 fee is sufficient
+${gcmd} clerk send -a 6666 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1300 -o enough.tx
 algokey salted sign -t enough.tx -k pq.sk -o enough-signed.tx
 ${gcmd} clerk rawsend -f enough-signed.tx
 
 ## Show that a delegated LogicSig signed by the PQ account can authorize a txn
 algokey salted sign-program -k pq.sk -p pq-true.tok -o pq-true.lsig
-${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 3000 -L pq-true.lsig
+${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1300 -L pq-true.lsig
 
 BALANCE=$(${gcmd} account balance -a "${PQADDRESS}" | awk '{ print $1 }')
-EXPECT=$((FUNDING - 6666 - 3000 - 7777 - 3000))
+EXPECT=$((FUNDING - 6666 - 1300 - 7777 - 1300))
 if [ "$BALANCE" -ne "$EXPECT" ]; then
     date "+${scriptname} FAIL wanted balance=${EXPECT} but got ${BALANCE} %Y%m%d_%H%M%S"
     false
 fi
 
 # Repeat with falcon-512, generated with an explicit scheme. Its fee surcharge
-# is half of falcon-1024's, so the required min fee is 2mA instead of 3mA.
+# is 0.15 min fee, so the required fee is 1.15mA.
 algokey salted generate -S falcon-512 -k pq512.sk > generate512.out
 
 grep 'Scheme: falcon-512' < generate512.out
@@ -87,20 +88,20 @@ ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${PQ512ADDRESS}"
 ${gcmd} clerk send -a 5555 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1000 -o low512.tx
 algokey salted sign -t low512.tx -k pq512.sk -o low512-signed.tx
 set +o pipefail
-${gcmd} clerk rawsend -f low512-signed.tx 2>&1 | grep "1mA fees is less than 2mA" || exit 1
+${gcmd} clerk rawsend -f low512-signed.tx 2>&1 | grep "1mA fees is less than 1.150mA" || exit 1
 set -o pipefail
 
-## Show that 2000 min fee is sufficient
-${gcmd} clerk send -a 6666 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 2000 -o enough512.tx
+## Show that a 1150 fee is sufficient
+${gcmd} clerk send -a 6666 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1150 -o enough512.tx
 algokey salted sign -t enough512.tx -k pq512.sk -o enough512-signed.tx
 ${gcmd} clerk rawsend -f enough512-signed.tx
 
 ## Show that a delegated LogicSig signed by the PQ-512 account can authorize a txn
 algokey salted sign-program -k pq512.sk -p pq-true.tok -o pq-true512.lsig
-${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 2000 -L pq-true512.lsig
+${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1150 -L pq-true512.lsig
 
 BALANCE512=$(${gcmd} account balance -a "${PQ512ADDRESS}" | awk '{ print $1 }')
-EXPECT512=$((FUNDING - 6666 - 2000 - 7777 - 2000))
+EXPECT512=$((FUNDING - 6666 - 1150 - 7777 - 1150))
 if [ "$BALANCE512" -ne "$EXPECT512" ]; then
     date "+${scriptname} FAIL wanted falcon-512 balance=${EXPECT512} but got ${BALANCE512} %Y%m%d_%H%M%S"
     false
@@ -137,9 +138,9 @@ if [ "$BALANCEED" -ne "$EXPECTED" ]; then
     false
 fi
 
-# Repeat with each ML-DSA parameter set. Their fee surcharges are 2, 3 and 4
-# min fees, so the required fees are 3mA, 4mA and 5mA.
-for SCHEME_FEE in ml-dsa-44:3000:3mA ml-dsa-65:4000:4mA ml-dsa-87:5000:5mA; do
+# Repeat with each ML-DSA parameter set. Their fee surcharges are 0.35, 0.5
+# and 0.7 min fees, so the required fees are 1.35mA, 1.5mA and 1.7mA.
+for SCHEME_FEE in ml-dsa-44:1350:1.350mA ml-dsa-65:1500:1.500mA ml-dsa-87:1700:1.700mA; do
     IFS=: read -r SCHEME FEE FEESTR <<< "${SCHEME_FEE}"
 
     algokey salted generate -S "${SCHEME}" -k "${SCHEME}.sk" > "generate-${SCHEME}.out"

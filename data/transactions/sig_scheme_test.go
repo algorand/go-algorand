@@ -17,11 +17,13 @@
 package transactions
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/data/basics"
 	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
@@ -67,6 +69,58 @@ func TestSigSchemeBoundsCoverSchemes(t *testing.T) {
 		scheme := sigSchemes[ts.Scheme]
 		require.LessOrEqual(t, len(acct.PublicKey), scheme.maxPublicKeySize(), ts.Name)
 		require.LessOrEqual(t, len(sig), scheme.maxSignatureSize(), ts.Name)
+	}
+}
+
+// TestSigSchemeByteFees pins each scheme's fee under both pricings: the fixed
+// surcharges of v43, where Falcon-1024 is live, and the per-byte charge of
+// EnableSigSchemeByteFees.
+func TestSigSchemeByteFees(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	fixed := config.Consensus[protocol.ConsensusV43]
+	perByte := config.Consensus[protocol.ConsensusFuture]
+	require.False(t, fixed.EnableSigSchemeByteFees)
+	require.True(t, perByte.EnableSigSchemeByteFees)
+	require.Equal(t, basics.Micros(100), perByte.PerByteTxnSurcharge)
+
+	// Each per-byte fee is 100 micros for every byte of public key and maximum
+	// signature beyond 64, rounded to the nearest 50_000.
+	for _, tc := range []struct {
+		scheme         protocol.SigScheme
+		fixed, perByte basics.Micros
+	}{
+		{protocol.SigSchemeFalcon1024, 2e6, 300_000}, // 1793 + 1423 - 64 = 3152 bytes: 315_200
+		{protocol.SigSchemeFalcon512, 1e6, 150_000},  // 897 + 713 - 64 = 1546 bytes: 154_600
+		{protocol.SigSchemeMLDSA44, 2e6, 350_000},    // 1312 + 2420 - 64 = 3668 bytes: 366_800
+		{protocol.SigSchemeMLDSA65, 3e6, 500_000},    // 1952 + 3309 - 64 = 5197 bytes: 519_700
+		{protocol.SigSchemeMLDSA87, 4e6, 700_000},    // 2592 + 4627 - 64 = 7155 bytes: 715_500
+		{protocol.SigSchemeEd25519, 0, 0},            // 32 + 64 - 64 = 32 bytes: 3_200
+		{protocol.SigSchemeLogicSig, 0, 0},           // exempt
+	} {
+		require.Equal(t, tc.fixed, SigSchemeFeeContribution(fixed, tc.scheme), tc.scheme)
+		require.Equal(t, tc.perByte, SigSchemeFeeContribution(perByte, tc.scheme), tc.scheme)
+	}
+
+	require.Zero(t, SigSchemeFeeContribution(perByte, protocol.SigScheme{'x', '1'}))
+}
+
+func TestRoundToSigSchemeFeeStep(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for in, want := range map[basics.Micros]basics.Micros{
+		0:      0,
+		24_999: 0,
+		25_000: 50_000, // halves round up
+		50_000: 50_000,
+		74_999: 50_000,
+		75_000: 100_000,
+		// Saturates rather than wrapping to zero.
+		math.MaxUint64: math.MaxUint64 / 50_000 * 50_000,
+	} {
+		require.Equal(t, want, roundToSigSchemeFeeStep(in), in)
 	}
 }
 
