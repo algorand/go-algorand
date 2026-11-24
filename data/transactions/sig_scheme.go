@@ -50,8 +50,12 @@ type sigScheme struct {
 
 	// fee is the additional fee factor charged for a transaction authorized
 	// with the scheme, as a fixed-point multiple of the basic min fee (1e6 ==
-	// one basic min fee).
+	// one basic min fee). EnableSigSchemeByteFees replaces it with a charge
+	// for the scheme's bytes; see SigSchemeFeeContribution.
 	fee basics.Micros
+
+	// byteFeeExempt keeps the scheme free of that byte charge.
+	byteFeeExempt bool
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
 	// wire. They are functions so that a scheme's sizes may come from
@@ -119,8 +123,10 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeLogicSig: {
 		enabled: func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeLogicSig },
 		// No surcharge. A surcharge here would make the off-curve form cost
-		// more than the on-curve SignedTxn.Lsig form it exists to replace.
-		fee: 0,
+		// more than the on-curve SignedTxn.Lsig form it exists to replace. Its
+		// program bytes are charged by logicSigProgramFeeContribution instead.
+		fee:           0,
+		byteFeeExempt: true,
 		// The public key is a program, and the signature its encoded arguments,
 		// so they are bounded like LogicSig.Logic and LogicSig.Args.
 		maxPublicKeySize: func() int { return bounds.MaxLogicSigMaxSize },
@@ -146,11 +152,40 @@ func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) b
 // SigSchemeFeeContribution is the additional fee factor charged for a
 // transaction authorized with scheme, as a fixed-point multiple of the basic
 // min fee (1e6 == one basic min fee). An unknown scheme contributes zero, which
-// is safe because the transaction will be rejected during verification. It
-// takes proto, though no fee varies by protocol yet, so that one can without
-// changing call sites.
-func SigSchemeFeeContribution(_ config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
-	return sigSchemes[scheme].fee
+// is safe because the transaction will be rejected during verification.
+//
+// Under EnableSigSchemeByteFees, a scheme not marked byteFeeExempt is charged
+// PerByteTxnSurcharge for each byte that its public key and maximum signature
+// add over a plain Ed25519 signature, rounded to the nearest sigSchemeFeeStep.
+// The min fee covers that signature's 64 bytes, and its public key is the
+// sender address, which every transaction carries. The maximum signature size
+// is charged, rather than the actual one, so that the fee is known before
+// signing.
+func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
+	s, ok := sigSchemes[scheme]
+	if !ok {
+		return 0
+	}
+	if !proto.EnableSigSchemeByteFees {
+		return s.fee
+	}
+	if s.byteFeeExempt {
+		return 0
+	}
+	extraBytes := s.maxPublicKeySize() + s.maxSignatureSize() - len(crypto.Signature{})
+	surcharge, _ := proto.PerByteTxnSurcharge.MulInt(extraBytes)
+	return roundToSigSchemeFeeStep(surcharge)
+}
+
+// sigSchemeFeeStep is the granularity of the EnableSigSchemeByteFees charge:
+// 0.05 of a min fee. It is coarse enough that a salted Ed25519 account, whose
+// 32-byte public key costs 0.0032, pays only the min fee.
+const sigSchemeFeeStep basics.Micros = 50_000
+
+// roundToSigSchemeFeeStep rounds m to the nearest multiple of sigSchemeFeeStep,
+// rounding halves up.
+func roundToSigSchemeFeeStep(m basics.Micros) basics.Micros {
+	return basics.AddSaturate(m, sigSchemeFeeStep/2) / sigSchemeFeeStep * sigSchemeFeeStep
 }
 
 // maxSigSchemePublicKeySize and maxSigSchemeSignatureSize are the largest sizes over all

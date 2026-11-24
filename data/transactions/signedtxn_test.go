@@ -121,7 +121,10 @@ func TestSignedTxnHasSignature(t *testing.T) {
 func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
+	// The fixed surcharges, which TestSigSchemeByteFees compares with the
+	// per-byte ones.
 	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.EnableSigSchemeByteFees = false
 	fixture := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeFalcon1024)
 
 	baseTxn := SignedTxn{Txn: fixture.txn}

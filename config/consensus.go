@@ -641,6 +641,12 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// EnableSigSchemeByteFees charges a SaltedKeySig transaction
+	// PerByteTxnSurcharge for each byte its scheme's public key and maximum
+	// signature add over a plain Ed25519 signature, in place of the scheme's
+	// fixed surcharge.
+	EnableSigSchemeByteFees bool
+
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
 	// not read: nothing above the highest index it read, and nothing unread
 	// below that index unless it is empty. Args are covered by no signature, and
@@ -1605,6 +1611,8 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeMLDSA44 = true
 	vFuture.EnableSigSchemeMLDSA65 = true
 	vFuture.EnableSigSchemeMLDSA87 = true
+
+	vFuture.EnableSigSchemeByteFees = true
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 
