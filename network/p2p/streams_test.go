@@ -232,7 +232,8 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	}
 
 	// a direct tracked spawn (as done by DialPeersUntilTargetCount) is accepted before close.
-	// it finds the first setup under way and opens no stream, so the handler finishes
+	// it opens no stream if it finds the first setup under way. If it starts after that setup
+	// has failed it calls NewStream itself, which fails at once. Either way it finishes
 	// quickly, but close() below must still account for it.
 	require.True(t, sm.goHandleConnected(conn, false))
 
@@ -255,7 +256,7 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "close did not return after handleConnected finished")
 	}
-	require.Equal(t, int32(1), newStreamCalls.Load())
+	callsAtClose := newStreamCalls.Load()
 
 	// after close, Connected must not spawn new handlers...
 	sm.Connected(nil, conn)
@@ -268,10 +269,10 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	require.True(t, stream.wasReset())
 	require.Equal(t, int32(0), handlerCalls.Load())
 
-	// give a would-be handleConnected goroutine a chance to run: none must have started.
-	// one NewStream call is expected, from Connected: the direct spawn opened no stream.
+	// give a would-be handleConnected goroutine a chance to run: none must have started,
+	// so NewStream has not been called since close returned.
 	time.Sleep(50 * time.Millisecond)
-	require.Equal(t, int32(1), newStreamCalls.Load())
+	require.Equal(t, callsAtClose, newStreamCalls.Load())
 }
 
 // TestStream_CloseTimeout verifies that streamManager.close gives up on a stuck handler
