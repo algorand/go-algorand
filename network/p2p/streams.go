@@ -346,6 +346,18 @@ func (n *streamManager) closeWithoutStream(conns []network.Conn, now time.Time) 
 	return closed
 }
 
+// opensStream reports whether a handleConnected call is setting up a gossip stream to the peer,
+// or the peer's gossip stream is one this node opened.
+func (n *streamManager) opensStream(remotePeer peer.ID) bool {
+	n.streamsLock.Lock()
+	defer n.streamsLock.Unlock()
+	if _, opening := n.opening[remotePeer]; opening {
+		return true
+	}
+	stream, ok := n.streams[remotePeer]
+	return ok && stream.Stat().Direction == network.DirOutbound
+}
+
 // streamHandler is called by libp2p when a new stream is accepted
 func (n *streamManager) streamHandler(stream network.Stream) {
 	if !n.beginHandler() {
@@ -369,6 +381,15 @@ func (n *streamManager) streamHandler(stream network.Stream) {
 		if !n.host.ConnManager().IsProtected(remotePeer, cnmgrTag) {
 			n.log.Debugf("%s: ignoring incoming stream from non-dialed outgoing peer ID %s", stream.Conn().LocalPeer().String(), remotePeer.String())
 			stream.Close()
+			return
+		}
+		// Both nodes can open a gossip stream on this connection at the same time: the mesh
+		// sets gossip up on a connection it takes up whatever the peer IDs are, while the peer
+		// follows the peer ID ordering. The stream this node opened is the one to keep, so
+		// turn the peer's stream down before the handshake registers a gossip peer for it.
+		if n.opensStream(remotePeer) {
+			n.log.Debugf("%s: turning down a stream from %s, keeping the one opened here", stream.Conn().LocalPeer().String(), remotePeer.String())
+			_ = stream.Reset()
 			return
 		}
 	}

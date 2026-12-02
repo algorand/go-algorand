@@ -114,3 +114,106 @@ func TestStream_OneSetupPerPeer(t *testing.T) {
 		})
 	}
 }
+
+// TestStream_KeepsOwnStreamOnDialedConn checks what streamHandler does with a stream the peer
+// opens while the node sets up, or has, a gossip stream of its own to that peer. The mesh sets
+// gossip up on a connection it takes up whatever the peer IDs are, so the peer can open a
+// stream at the same moment. On a connection the node dialed its own stream stays: the peer's
+// stream is reset before the gossip handler sees it. A stream on a connection the peer made is
+// handled as before.
+func TestStream_KeepsOwnStreamOnDialedConn(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// the node has the greater ID, so the peer ID ordering has the peer open the stream
+	localPeer := peer.ID("ZZZZ-high-peer")
+	remotePeer := peer.ID("AAAA-low-peer")
+
+	// setup starts handleConnected for a connection the node dialed and holds it in NewStream
+	setup := func(t *testing.T) (sm *streamManager, dialed *mockConn, own *mockStream, handlerCalls *atomic.Int32, finish func()) {
+		handlerCalls = &atomic.Int32{}
+		handler := func(context.Context, peer.ID, network.Stream, bool) error {
+			handlerCalls.Add(1)
+			return nil
+		}
+		sm, h := newTestStreamManagerWithHandler(localPeer, true, handler)
+		dialed = newMockConn(localPeer, remotePeer, network.DirOutbound)
+		h.cm.Protect(remotePeer, cnmgrTag)
+		own = newMockStream(dialed, testProto, network.DirOutbound)
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		h.newStreamFn = func(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+			close(started)
+			<-release
+			return own, nil
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sm.handleConnected(dialed)
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the setup did not open a stream")
+		}
+		finish = func() {
+			close(release)
+			<-done
+		}
+		return sm, dialed, own, handlerCalls, finish
+	}
+	registered := func(sm *streamManager) network.Stream {
+		sm.streamsLock.Lock()
+		defer sm.streamsLock.Unlock()
+		return sm.streams[remotePeer]
+	}
+
+	t.Run("own setup under way", func(t *testing.T) {
+		t.Parallel()
+		sm, dialed, own, handlerCalls, finish := setup(t)
+
+		theirs := newMockStream(dialed, testProto, network.DirInbound)
+		sm.streamHandler(theirs)
+		require.True(t, theirs.wasReset(), "the peer's stream was not turned down")
+		require.Zero(t, handlerCalls.Load(), "the gossip handler saw the peer's stream")
+
+		finish()
+		require.Same(t, own, registered(sm))
+		require.False(t, own.wasReset())
+		require.EqualValues(t, 1, handlerCalls.Load())
+	})
+
+	t.Run("own stream registered", func(t *testing.T) {
+		t.Parallel()
+		sm, dialed, own, handlerCalls, finish := setup(t)
+		finish()
+		require.Same(t, own, registered(sm))
+
+		theirs := newMockStream(dialed, testProto, network.DirInbound)
+		sm.streamHandler(theirs)
+		require.True(t, theirs.wasReset(), "the peer's stream was not turned down")
+		require.EqualValues(t, 1, handlerCalls.Load(), "the gossip handler saw the peer's stream")
+		require.Same(t, own, registered(sm))
+		require.False(t, own.wasReset())
+	})
+
+	t.Run("stream on a connection the peer made", func(t *testing.T) {
+		t.Parallel()
+		sm, _, own, handlerCalls, finish := setup(t)
+
+		// the rule covers connections the node dialed only: this stream reaches the gossip
+		// handler and is registered, and handleConnected then resets its own
+		peers := newMockConn(localPeer, remotePeer, network.DirInbound)
+		theirs := newMockStream(peers, testProto, network.DirInbound)
+		sm.streamHandler(theirs)
+		require.False(t, theirs.wasReset())
+		require.EqualValues(t, 1, handlerCalls.Load())
+		require.Same(t, theirs, registered(sm))
+
+		finish()
+		require.Same(t, theirs, registered(sm))
+		require.True(t, own.wasReset())
+	})
+}
