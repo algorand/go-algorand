@@ -1,0 +1,44 @@
+name: "Opcode Explorer"
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "data/transactions/logic/langspec_v*.json"
+      - "docs/opcode-explorer/**"
+      - ".github/workflows/opcode-explorer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+      - name: Build site
+        run: docs/opcode-explorer/build.sh _site
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
