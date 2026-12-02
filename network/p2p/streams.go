@@ -500,8 +500,9 @@ func newStreamOnConn(ctx context.Context, conn network.Conn, protos []protocol.I
 		_ = stream.ResetWithError(network.StreamProtocolNegotiationFailed)
 	})
 	selected, err := multistream.SelectOneOf(protos, stream)
-	if !stop() && err == nil {
-		// ctx ended as the selection completed, and the stream is being reset
+	if !stop() {
+		// ctx ended and the stream is being reset. Report that in place of the reset error
+		// the selection returns, or of a selection that completed just before.
 		err = ctx.Err()
 	}
 	if err != nil {
