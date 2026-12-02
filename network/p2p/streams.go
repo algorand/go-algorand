@@ -134,17 +134,9 @@ func (n *streamManager) endHandler() {
 // asynchronously: an untracked goroutine can outlive the service and log after shutdown.
 // It counts an attempt for the peer before it returns and holds it until handleConnected is
 // done, so the protection the caller saw lasts until the setup ends.
-func (n *streamManager) goHandleConnected(conn network.Conn) bool {
-	return n.goSetup(conn, false)
-}
-
-// goProtectAndHandleConnected is goHandleConnected for a connection the mesh adopts: it also
-// protects the peer, once the attempt is counted. It protects nothing if it returns false.
-func (n *streamManager) goProtectAndHandleConnected(conn network.Conn) bool {
-	return n.goSetup(conn, true)
-}
-
-func (n *streamManager) goSetup(conn network.Conn, protect bool) bool {
+// With protect, for a connection the mesh adopts, it also protects the peer once the attempt
+// is counted. It protects nothing if it returns false.
+func (n *streamManager) goHandleConnected(conn network.Conn, protect bool) bool {
 	if !n.beginHandler() {
 		return false
 	}
@@ -472,7 +464,7 @@ func (n *streamManager) Connected(net network.Network, conn network.Conn) {
 		}
 	}
 
-	if !n.goHandleConnected(conn) {
+	if !n.goHandleConnected(conn, false) {
 		n.log.Debugf("%s: ignoring connection from %s, shutting down", localPeer.String(), remotePeer.String())
 	}
 	n.endPeerAttempt(remotePeer)

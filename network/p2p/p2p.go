@@ -395,7 +395,7 @@ func (s *serviceImpl) DialPeersUntilTargetCount(targetConnCount int) bool {
 				// would duplicate the one opened by Connected or by the remote peer.
 				for _, conn := range conns {
 					if conn.Stat().Direction == network.DirOutbound {
-						if !s.streams.goProtectAndHandleConnected(conn) {
+						if !s.streams.goHandleConnected(conn, true) {
 							// the service is shutting down: stop dialing
 							return numOutgoingConns > preExistingConns
 						}
