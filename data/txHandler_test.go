@@ -760,7 +760,7 @@ func TestCheckCanonicalEncoding(t *testing.T) {
 		stxns, _ := makeRandomTransactions(1)
 		stxn := transactions.SignedTxn{Txn: stxns[0].Txn}
 		stxn.Msig.Version, stxn.Msig.Threshold = 1, 1
-		stxn.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
+		stxn.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Key[:])
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Sig[:])
 		emptySubsigs := msgp.AppendArrayHeader(nil, 255)
