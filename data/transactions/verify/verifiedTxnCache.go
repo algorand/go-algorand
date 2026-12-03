@@ -38,9 +38,9 @@ const maxBucketRetainedBytes = 64 << 20
 // in-memory sizes of the types retainedSize counts
 const (
 	sliceHeaderSize    = int(unsafe.Sizeof([]byte(nil)))
-	multisigSubsigSize = int(unsafe.Sizeof(crypto.MultisigSubsig{}))
+	multisigSubsigSize = int(unsafe.Sizeof(transactions.MultisigSubsig{}))
 	logicSigSize       = int(unsafe.Sizeof(transactions.LogicSig{}))
-	multisigSigSize    = int(unsafe.Sizeof(crypto.MultisigSig{}))
+	multisigSigSize    = int(unsafe.Sizeof(transactions.MultisigSig{}))
 	saltedKeySigSize   = int(unsafe.Sizeof(transactions.SaltedKeySig{}))
 )
 
@@ -121,7 +121,7 @@ var emptyLogicSig transactions.LogicSig
 
 // outOfLineAuth returns pointers to the parts of txn's authorization that a cache entry
 // keeps out of line, each nil when txn does not carry it.
-func outOfLineAuth(txn *transactions.SignedTxn) (lsig *transactions.LogicSig, msig *crypto.MultisigSig, sksig *transactions.SaltedKeySig) {
+func outOfLineAuth(txn *transactions.SignedTxn) (lsig *transactions.LogicSig, msig *transactions.MultisigSig, sksig *transactions.SaltedKeySig) {
 	if !txn.Lsig.Equal(&emptyLogicSig) {
 		lsig = &txn.Lsig
 	}
@@ -142,7 +142,7 @@ func outOfLineAuth(txn *transactions.SignedTxn) (lsig *transactions.LogicSig, ms
 // what add() counted. The struct copies own the slice headers they contain, but they are
 // shallow: the elements of Args are slice headers in a backing array shared with the caller's
 // transaction, so replacing one after Add would change the result. Add documents this.
-func retainedSize(lsig *transactions.LogicSig, msig *crypto.MultisigSig, sksig *transactions.SaltedKeySig) int {
+func retainedSize(lsig *transactions.LogicSig, msig *transactions.MultisigSig, sksig *transactions.SaltedKeySig) int {
 	n := 0
 	if lsig != nil {
 		n += logicSigSize + cap(lsig.Logic) + sliceHeaderSize*cap(lsig.Args)
