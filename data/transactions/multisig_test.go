@@ -18,6 +18,9 @@ package transactions
 
 import (
 	"fmt"
+	"math"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,7 +58,7 @@ func TestMultisigAddr(t *testing.T) {
 	var err error
 
 	version := uint8(1)
-	threshold := uint8(3)
+	threshold := uint64(3)
 
 	secrets = make([]*crypto.SignatureSecrets, 4)
 
@@ -82,6 +85,181 @@ func TestMultisigAddr(t *testing.T) {
 	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
 }
 
+// A threshold must fit the one byte it has in the address preimage, so that 258
+// cannot stand for 2, its low byte.
+func TestMultisigThresholdAboveOneByte(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// With 258 keys, only its size rules out a threshold of 258.
+	pks := make([]crypto.PublicKey, 258)
+	for i := range pks {
+		crypto.RandBytes(pks[i][:])
+	}
+	subsigs := MultisigPreimageFromPKs(1, 2, pks).Subsigs
+	for _, threshold := range []uint64{256, 258, 1 << 63, math.MaxUint64} {
+		_, err := MultisigAddrGen(1, threshold, pks)
+		require.ErrorIs(t, err, errInvalidThreshold, "threshold %d", threshold)
+		_, err = MultisigAddrGenWithSubsigs(1, threshold, subsigs)
+		require.ErrorIs(t, err, errInvalidThreshold, "threshold %d", threshold)
+	}
+
+	// A signed 2-of-3 stops verifying once its threshold is 258.
+	msg := multisigTestMessage("test: txid 1000")
+	secrets := make([]*crypto.SignatureSecrets, 3)
+	pks = make([]crypto.PublicKey, len(secrets))
+	for i := range secrets {
+		var s crypto.Seed
+		crypto.RandBytes(s[:])
+		secrets[i] = crypto.GenerateSignatureSecrets(s)
+		pks[i] = secrets[i].SignatureVerifier
+	}
+	addr, err := MultisigAddrGen(1, 2, pks)
+	require.NoError(t, err)
+	sigs := make([]MultisigSig, 2)
+	for i := range sigs {
+		sigs[i], err = MultisigSign(msg, addr, 1, 2, pks, *secrets[i])
+		require.NoError(t, err)
+	}
+	msig, err := MultisigAssemble(sigs)
+	require.NoError(t, err)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	msig.Threshold = 258
+	require.ErrorIs(t, MultisigVerify(msg, addr, msig), errInvalidThreshold)
+}
+
+// A threshold up to 255 has the encoding a uint8 field gives it, which is what
+// nodes that decode the field as a uint8 accept. A larger one decodes, and is
+// left for verification to reject.
+func TestMultisigThresholdEncoding(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// {"subsig": [{}], "thr": 200, "v": 1}
+	encoded := []byte{0x83, 0xa6, 's', 'u', 'b', 's', 'i', 'g', 0x91, 0x80, 0xa3, 't', 'h', 'r', 0xcc, 200, 0xa1, 'v', 1}
+	msig := MultisigSig{Version: 1, Threshold: 200, Subsigs: make([]MultisigSubsig, 1)}
+	require.Equal(t, encoded, protocol.Encode(&msig))
+
+	// {"subsig": [{}], "thr": 256, "v": 1}
+	encoded = []byte{0x83, 0xa6, 's', 'u', 'b', 's', 'i', 'g', 0x91, 0x80, 0xa3, 't', 'h', 'r', 0xcd, 1, 0, 0xa1, 'v', 1}
+	var decoded MultisigSig
+	require.NoError(t, protocol.Decode(encoded, &decoded))
+	require.EqualValues(t, 256, decoded.Threshold)
+}
+
+// The go-codec decoders, which read kmd's JSON requests, also take a struct from an array of
+// its fields in declaration order. A multisig given as [v, thr, subsig], with each subsig as
+// [pk, s], decodes as long as those stay the first fields of MultisigSig and MultisigSubsig.
+func TestMultisigDecodesFromArray(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	subsig := MultisigSubsig{Key: crypto.PublicKey{1}, Sig: crypto.Signature{2}}
+	msig := MultisigSig{Version: 1, Threshold: 2, Subsigs: []MultisigSubsig{subsig}}
+	fields := []any{msig.Version, msig.Threshold, []any{[]any{subsig.Key, subsig.Sig}}}
+
+	var fromJSON, fromMsgpack MultisigSig
+	require.NoError(t, protocol.DecodeJSON(protocol.EncodeJSON(fields), &fromJSON))
+	require.Equal(t, msig, fromJSON)
+	require.NoError(t, protocol.DecodeReflect(protocol.EncodeReflect(fields), &fromMsgpack))
+	require.Equal(t, msig, fromMsgpack)
+}
+
+// oneOfN returns the address of a new 1-of-n multisig and its signature of msg by the
+// first key.
+func oneOfN(t *testing.T, n int, msg crypto.Hashable) (crypto.Digest, MultisigSig) {
+	t.Helper()
+	var s crypto.Seed
+	crypto.RandBytes(s[:])
+	secrets := crypto.GenerateSignatureSecrets(s)
+	pks := make([]crypto.PublicKey, n)
+	pks[0] = secrets.SignatureVerifier
+	for i := 1; i < n; i++ {
+		crypto.RandBytes(pks[i][:])
+	}
+	addr, err := MultisigAddrGen(1, 1, pks)
+	require.NoError(t, err)
+	msig, err := MultisigSign(msg, addr, 1, 1, pks, *secrets)
+	require.NoError(t, err)
+	return addr, msig
+}
+
+// TestMultisigFieldCount fails when MultisigSig or MultisigSubsig gains a field, as a
+// reminder that Blank, Equal and the version 1 checks of MultisigBatchPrep name fields
+// one by one. A field missing from Blank or Equal lets the verified transaction cache
+// take a multisig that sets it for one that does not. Add the field to them, and to
+// TestMultisigOlderNodesCannotDecode in the verify package, then change the counts.
+func TestMultisigFieldCount(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	require.Equal(t, 5, reflect.TypeFor[MultisigSig]().NumField())
+	require.Equal(t, 6, reflect.TypeFor[MultisigSubsig]().NumField())
+}
+
+// Version 1 has no salt: a multisig with one does not verify, is not blank, and is not
+// equal to the same multisig without it.
+func TestMultisigSalt(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	addr, msig := oneOfN(t, 1, msg)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	salted := msig
+	salted.Salt = 1
+	require.ErrorIs(t, MultisigVerify(msg, addr, salted), errUnsupportedField)
+	require.False(t, salted.Equal(msig))
+	require.False(t, MultisigSig{Salt: 1}.Blank())
+}
+
+// TestMultisigSubsigFields changes one field of one subsig, signed or not: Equal sees the
+// change, and the multisig no longer verifies. Version 1 has only the key and the
+// signature, and fails on the other fields as unsupported.
+func TestMultisigSubsigFields(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	addr, msig := oneOfN(t, 2, msg)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	for name, tc := range map[string]struct {
+		change func(*MultisigSubsig)
+		err    error
+	}{
+		"key":          {func(s *MultisigSubsig) { s.Key[0]++ }, errInvalidAddress},
+		"signature":    {func(s *MultisigSubsig) { s.Sig[0]++ }, crypto.ErrBatchHasFailedSigs},
+		"scheme":       {func(s *MultisigSubsig) { s.Scheme = protocol.SigSchemeEd25519 }, errUnsupportedField},
+		"extra weight": {func(s *MultisigSubsig) { s.ExtraWeight = 1 }, errUnsupportedField},
+		"sksig":        {func(s *MultisigSubsig) { s.SKsig.Salt = 1 }, errUnsupportedField},
+	} {
+		for i := range msig.Subsigs {
+			changed := msig
+			changed.Subsigs = slices.Clone(msig.Subsigs)
+			tc.change(&changed.Subsigs[i])
+			require.False(t, changed.Equal(msig), "%s in subsig %d", name, i)
+			require.ErrorIs(t, MultisigVerify(msg, addr, changed), tc.err, "%s in subsig %d", name, i)
+		}
+	}
+}
+
+// A multisig whose first subsig is the zero value does not verify, although the same keys
+// in the other order do: MultisigBatchPrep rejects it before looking at the other subsigs.
+func TestMultisigEmptyFirstSubsig(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	var s crypto.Seed
+	crypto.RandBytes(s[:])
+	secrets := crypto.GenerateSignatureSecrets(s)
+	msg := multisigTestMessage("test: txid 1000")
+	verify := func(pks ...crypto.PublicKey) error {
+		addr, err := MultisigAddrGen(1, 1, pks)
+		require.NoError(t, err)
+		msig, err := MultisigSign(msg, addr, 1, 1, pks, *secrets)
+		require.NoError(t, err)
+		return MultisigVerify(msg, addr, msig)
+	}
+	require.NoError(t, verify(secrets.SignatureVerifier, crypto.PublicKey{}))
+	require.ErrorIs(t, verify(crypto.PublicKey{}, secrets.SignatureVerifier), errInvalidNumberOfSignature)
+}
+
 // this test generates a set of 4 public keys for a threshold of 3
 // signs with 3 keys to get 3 signatures
 // assembles 3 signatures, verify the msig
@@ -98,7 +276,7 @@ func TestMultisig(t *testing.T) {
 	var addr crypto.Digest
 
 	version := uint8(1)
-	threshold := uint8(3)
+	threshold := uint64(3)
 	txid := multisigTestMessage("test: txid 1000")
 
 	secrets = make([]*crypto.SignatureSecrets, 5)
@@ -174,7 +352,7 @@ func TestMultisigAddAndMerge(t *testing.T) {
 	var addr crypto.Digest
 
 	version := uint8(1)
-	threshold := uint8(3)
+	threshold := uint64(3)
 	txid := multisigTestMessage("test: txid 1000")
 
 	secrets = make([]*crypto.SignatureSecrets, 5)
@@ -247,7 +425,7 @@ func TestEmptyMultisig(t *testing.T) {
 
 	txid := multisigTestMessage("test: txid 1000")
 	version := uint8(1)
-	threshold := uint8(1)
+	threshold := uint64(1)
 	crypto.RandBytes(s[:])
 	secrets = crypto.GenerateSignatureSecrets(s)
 	pks = make([]crypto.PublicKey, 1)
@@ -271,7 +449,7 @@ func TestIncorrectAddrresInMultisig(t *testing.T) {
 
 	txid := multisigTestMessage("test: txid 1000")
 	version := uint8(1)
-	threshold := uint8(1)
+	threshold := uint64(1)
 	crypto.RandBytes(s[:])
 	secrets = crypto.GenerateSignatureSecrets(s)
 	pks = make([]crypto.PublicKey, 1)
@@ -298,7 +476,7 @@ func TestMoreThanMaxSigsInMultisig(t *testing.T) {
 	multiSigLen := maxMultisig + 1
 	txid := multisigTestMessage("test: txid 1000")
 	version := uint8(1)
-	threshold := uint8(1)
+	threshold := uint64(1)
 	pks = make([]crypto.PublicKey, multiSigLen)
 	secrets = make([]*crypto.SignatureSecrets, multiSigLen)
 	for i := 0; i < multiSigLen; i++ {
@@ -334,7 +512,7 @@ func TestOneSignatureIsEmpty(t *testing.T) {
 	multiSigLen := 6
 	txid := multisigTestMessage("test: txid 1000")
 	version := uint8(1)
-	threshold := uint8(multiSigLen)
+	threshold := uint64(multiSigLen)
 	pks = make([]crypto.PublicKey, multiSigLen)
 	secrets = make([]*crypto.SignatureSecrets, multiSigLen)
 	for i := 0; i < multiSigLen; i++ {
@@ -373,7 +551,7 @@ func TestOneSignatureIsInvalid(t *testing.T) {
 	multiSigLen := 6
 	txid := multisigTestMessage("test: txid 1000")
 	version := uint8(1)
-	threshold := uint8(3)
+	threshold := uint64(3)
 	pks = make([]crypto.PublicKey, multiSigLen)
 	userkeypair = make([]*crypto.SignatureSecrets, multiSigLen)
 	for i := 0; i < multiSigLen; i++ {
@@ -418,7 +596,7 @@ func TestMultisigLessThanTrashold(t *testing.T) {
 	var addr crypto.Digest
 
 	version := uint8(1)
-	threshold := uint8(3)
+	threshold := uint64(3)
 	txid := multisigTestMessage("test: txid 1000")
 
 	secrets = make([]*crypto.SignatureSecrets, 4)

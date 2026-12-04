@@ -1048,6 +1048,12 @@
       },
       "x-go-package": "github.com/algorand/go-algorand/daemon/kmd/lib/kmdapi"
     },
+    "AddressSalt": {
+      "description": "AddressSalt is a 1-byte salt that selects an address for a signature-scheme\npublic key when deriving a 32-byte salted address; it is public and included in the\naddress derivation.",
+      "type": "integer",
+      "format": "uint8",
+      "x-go-package": "github.com/algorand/go-algorand/data/basics"
+    },
     "CreateWalletRequest": {
       "description": "APIV1POSTWalletRequest is the request for `POST /v1/wallet`",
       "type": "object",
@@ -1291,6 +1297,9 @@
       "description": "MultisigSig is the structure that holds multiple Subsigs",
       "type": "object",
       "properties": {
+        "Salt": {
+          "$ref": "#/definitions/AddressSalt"
+        },
         "Subsigs": {
           "type": "array",
           "items": {
@@ -1299,7 +1308,7 @@
         },
         "Threshold": {
           "type": "integer",
-          "format": "uint8"
+          "format": "uint64"
         },
         "Version": {
           "type": "integer",
@@ -1312,8 +1321,18 @@
       "description": "MultisigSubsig is a struct that holds a pair of public key and signatures\nsignatures may be empty",
       "type": "object",
       "properties": {
+        "ExtraWeight": {
+          "type": "integer",
+          "format": "uint64"
+        },
         "Key": {
           "$ref": "#/definitions/PublicKey"
+        },
+        "SKsig": {
+          "$ref": "#/definitions/SaltedKeySig"
+        },
+        "Scheme": {
+          "$ref": "#/definitions/SigScheme"
         },
         "Sig": {
           "$ref": "#/definitions/Signature"
@@ -1372,6 +1391,37 @@
       },
       "x-go-name": "APIV1POSTWalletRenewRequest",
       "x-go-package": "github.com/algorand/go-algorand/daemon/kmd/lib/kmdapi"
+    },
+    "SaltedKeySig": {
+      "description": "SaltedKeySig is a scheme-tagged transaction authorization proof. Its public key and\nsignature are wire/decode-bounded by maxSigSchemePublicKeySize and\nmaxSigSchemeSignatureSize (the largest sizes over all schemes in sigSchemes), which\nfeed msgp allocation bounds and therefore SaltedKeySigMaxSize, SignedTxnMaxSize, and the SignedTxn wire bound.",
+      "type": "object",
+      "properties": {
+        "PublicKey": {
+          "type": "string",
+          "format": "byte"
+        },
+        "Salt": {
+          "$ref": "#/definitions/AddressSalt"
+        },
+        "Scheme": {
+          "$ref": "#/definitions/SigScheme"
+        },
+        "Signature": {
+          "type": "string",
+          "format": "byte"
+        }
+      },
+      "x-go-package": "github.com/algorand/go-algorand/data/transactions"
+    },
+    "SigScheme": {
+      "description": "msgp:test ignore SigScheme",
+      "type": "array",
+      "title": "SigScheme is a 2-byte ASCII identifier of an account authorization scheme.\nConventionally, the first byte identifies the DSA family, and the second\nidentifies the version or variant.",
+      "items": {
+        "type": "integer",
+        "format": "uint8"
+      },
+      "x-go-package": "github.com/algorand/go-algorand/protocol"
     },
     "SignMultisigRequest": {
       "description": "APIV1POSTMultisigTransactionSignRequest is the request for `POST /v1/multisig/sign`",

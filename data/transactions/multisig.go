@@ -18,8 +18,11 @@ package transactions
 
 import (
 	"errors"
+	"math"
 
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -34,6 +37,7 @@ var (
 )
 
 var errUnknownVersion = errors.New("unknown version")
+var errUnsupportedField = errors.New("field not supported by the multisig version")
 
 // MultisigSubsig is a struct that holds a pair of public key and signatures
 // signatures may be empty
@@ -42,20 +46,26 @@ type MultisigSubsig struct {
 
 	Key crypto.PublicKey `codec:"pk"` // all public keys that are possible signers for this address
 	Sig crypto.Signature `codec:"s"`  // may be either empty or a signature
+
+	// Not part of version 1, which rejects them.
+	Scheme      protocol.SigScheme `codec:"sch"`
+	ExtraWeight uint64             `codec:"w"`
+	SKsig       SaltedKeySig       `codec:"sksig"`
 }
 
 // MultisigSig is the structure that holds multiple Subsigs
 type MultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Version   uint8            `codec:"v,required"`
-	Threshold uint8            `codec:"thr,required"`
-	Subsigs   []MultisigSubsig `codec:"subsig,allocbound=maxMultisig,required"`
+	Version   uint8              `codec:"v,required"`
+	Threshold uint64             `codec:"thr,required"`
+	Subsigs   []MultisigSubsig   `codec:"subsig,allocbound=maxMultisig,maxtotalbytes=maxMultisigSubsigsSize(),required"`
+	Salt      basics.AddressSalt `codec:"slt"` // not part of version 1, which rejects it
 }
 
 // MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
 // TODO separate preimage type from sig type
-func MultisigPreimageFromPKs(version, threshold uint8, pks []crypto.PublicKey) MultisigSig {
+func MultisigPreimageFromPKs(version uint8, threshold uint64, pks []crypto.PublicKey) MultisigSig {
 	out := MultisigSig{Version: version, Threshold: threshold, Subsigs: make([]MultisigSubsig, len(pks))}
 	for i := range pks {
 		out.Subsigs[i].Key = pks[i]
@@ -69,6 +79,9 @@ func (msig MultisigSig) Blank() bool {
 	if msig.Version != 0 {
 		return false
 	}
+	if msig.Salt != 0 {
+		return false
+	}
 	if msig.Threshold != 0 {
 		return false
 	}
@@ -79,7 +92,7 @@ func (msig MultisigSig) Blank() bool {
 }
 
 // Preimage returns the version, threshold, and list of all public keys in a (partial) multisig address
-func (msig MultisigSig) Preimage() (version, threshold uint8, pks []crypto.PublicKey) {
+func (msig MultisigSig) Preimage() (version uint8, threshold uint64, pks []crypto.PublicKey) {
 	pks = make([]crypto.PublicKey, len(msig.Subsigs))
 	for i, subsig := range msig.Subsigs {
 		pks[i] = subsig.Key
@@ -102,16 +115,25 @@ func (msig MultisigSig) Signatures() int {
 const multiSigString = "MultisigAddr"
 const maxMultisig = 255
 
+// maxMultisigSubsigsSize bounds the encoding of MultisigSig.Subsigs by what version 1 allows:
+// maxMultisig subsigs that each hold a key and a signature. Without it, MultisigSigMaxSize
+// would count every other subsig field maxMultisig times.
+func maxMultisigSubsigsSize() int {
+	// map header, "pk", key, "s", signature
+	return maxMultisig * (1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize())
+}
+
 // MultisigAddrGen identifes the exact group, version,
 // and devices (Public keys) that it requires to sign
 // Hash("MultisigAddr" || version uint8 || threshold uint8 || PK1 || PK2 || ...)
-func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
+func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
 	if version != 1 {
 		err = errUnknownVersion
 		return
 	}
 
-	if threshold == 0 || len(pk) == 0 || int(threshold) > len(pk) {
+	// The preimage holds the threshold in one byte.
+	if threshold == 0 || threshold > math.MaxUint8 || len(pk) == 0 || threshold > uint64(len(pk)) {
 		err = errInvalidThreshold
 		return
 	}
@@ -125,7 +147,7 @@ func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr cryp
 
 // MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
 // except the input is []Subsig rather than []PublicKey
-func MultisigAddrGenWithSubsigs(version uint8, threshold uint8,
+func MultisigAddrGenWithSubsigs(version uint8, threshold uint64,
 	subsigs []MultisigSubsig) (addr crypto.Digest, err error) {
 
 	if version != 1 {
@@ -133,7 +155,8 @@ func MultisigAddrGenWithSubsigs(version uint8, threshold uint8,
 		return
 	}
 
-	if threshold == 0 || len(subsigs) == 0 || int(threshold) > len(subsigs) {
+	// The preimage holds the threshold in one byte.
+	if threshold == 0 || threshold > math.MaxUint8 || len(subsigs) == 0 || threshold > uint64(len(subsigs)) {
 		err = errInvalidThreshold
 		return
 	}
@@ -146,7 +169,7 @@ func MultisigAddrGenWithSubsigs(version uint8, threshold uint8,
 }
 
 // MultisigSign is for each device individually signs the digest
-func MultisigSign(msg crypto.Hashable, addr crypto.Digest, version, threshold uint8, pk []crypto.PublicKey, sk crypto.SignatureSecrets) (sig MultisigSig, err error) {
+func MultisigSign(msg crypto.Hashable, addr crypto.Digest, version uint8, threshold uint64, pk []crypto.PublicKey, sk crypto.SignatureSecrets) (sig MultisigSig, err error) {
 	if version != 1 {
 		err = errUnknownVersion
 		return
@@ -255,7 +278,7 @@ func MultisigVerify(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig) (e
 func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
 	// short circuit: if msig doesn't have subsigs or if Subsigs are empty
 	// then terminate (the upper layer should now verify the unisig)
-	if (len(sig.Subsigs) == 0 || sig.Subsigs[0] == MultisigSubsig{}) {
+	if len(sig.Subsigs) == 0 || sig.Subsigs[0].MsgIsZero() {
 		return errInvalidNumberOfSignature
 	}
 
@@ -268,13 +291,24 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		return errInvalidAddress
 	}
 
+	// Version 1 has none of these fields, and nodes that predate them cannot decode one.
+	if sig.Salt != 0 {
+		return errUnsupportedField
+	}
+	for i := range sig.Subsigs {
+		subsig := &sig.Subsigs[i]
+		if subsig.Scheme != (protocol.SigScheme{}) || subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
+			return errUnsupportedField
+		}
+	}
+
 	// check that we don't have too many multisig subsigs
 	if len(sig.Subsigs) > maxMultisig {
 		return errInvalidNumberOfSignature
 	}
 
 	// checks the number of non-blank signatures is no less than threshold
-	if sig.Signatures() < int(sig.Threshold) {
+	if uint64(sig.Signatures()) < sig.Threshold {
 		return errInvalidNumberOfSignature
 	}
 
@@ -384,6 +418,10 @@ func (msig MultisigSig) Equal(other MultisigSig) bool {
 		return false
 	}
 
+	if msig.Salt != other.Salt {
+		return false
+	}
+
 	if msig.Threshold != other.Threshold {
 		return false
 	}
@@ -393,10 +431,19 @@ func (msig MultisigSig) Equal(other MultisigSig) bool {
 	}
 
 	for i := 0; i < len(msig.Subsigs); i++ {
-		if msig.Subsigs[i] != other.Subsigs[i] {
+		if !msig.Subsigs[i].Equal(other.Subsigs[i]) {
 			return false
 		}
 	}
 
 	return true
+}
+
+// Equal compares two MultisigSubsig values.
+func (subsig MultisigSubsig) Equal(other MultisigSubsig) bool {
+	return subsig.Key == other.Key &&
+		subsig.Sig == other.Sig &&
+		subsig.Scheme == other.Scheme &&
+		subsig.ExtraWeight == other.ExtraWeight &&
+		subsig.SKsig.Equal(other.SKsig)
 }
