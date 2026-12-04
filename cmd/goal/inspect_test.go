@@ -65,7 +65,7 @@ func TestInspect(t *testing.T) {
 	var full transactions.SignedTxn
 	crypto.RandBytes(full.Sig[:])
 	full.Msig.Version = uint8(crypto.RandUint64())
-	full.Msig.Threshold = uint8(crypto.RandUint64())
+	full.Msig.Threshold = crypto.RandUint64()
 	full.Msig.Subsigs = make([]transactions.MultisigSubsig, 2)
 	crypto.RandBytes(full.Msig.Subsigs[0].Key[:])
 	crypto.RandBytes(full.Msig.Subsigs[0].Sig[:])
@@ -109,7 +109,7 @@ func TestInspect(t *testing.T) {
 	crypto.RandBytes(delegated.Txn.Sender[:])
 	delegated.Lsig.Logic = []byte{1}
 	delegated.Lsig.LMsig.Version = uint8(crypto.RandUint64())
-	delegated.Lsig.LMsig.Threshold = uint8(crypto.RandUint64())
+	delegated.Lsig.LMsig.Threshold = crypto.RandUint64()
 	delegated.Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
 	crypto.RandBytes(delegated.Lsig.LMsig.Subsigs[0].Key[:])
 	crypto.RandBytes(delegated.Lsig.LMsig.Subsigs[0].Sig[:])

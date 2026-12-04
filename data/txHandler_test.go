@@ -1582,7 +1582,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 				<-workers
 			}()
 			msigVer := uint8(1)
-			msigTHld := uint8(msigSize)
+			msigTHld := uint64(msigSize)
 			pks := make([]crypto.PublicKey, msigSize)
 			for x := 0; x < msigSize; x++ {
 				pks[x] = secrets[(i+x)%numUsers].SignatureVerifier

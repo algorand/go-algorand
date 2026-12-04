@@ -3154,7 +3154,7 @@ func (z *MultisigSig) MarshalMsg(b []byte) (o []byte) {
 		if (zb0002Mask & 0x4) == 0 { // if not empty
 			// string "thr"
 			o = append(o, 0xa3, 0x74, 0x68, 0x72)
-			o = msgp.AppendUint8(o, (*z).Threshold)
+			o = msgp.AppendUint64(o, (*z).Threshold)
 		}
 		if (zb0002Mask & 0x8) == 0 { // if not empty
 			// string "v"
@@ -3204,7 +3204,7 @@ func (z *MultisigSig) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 				return
 			}
 		case "thr":
-			(*z).Threshold, bts, err = msgp.ReadUint8Bytes(bts)
+			(*z).Threshold, bts, err = msgp.ReadUint64Bytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Threshold")
 				return
@@ -3312,7 +3312,7 @@ func (_ *MultisigSig) CanUnmarshalMsg(z interface{}) bool {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *MultisigSig) Msgsize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint8Size + 7 + msgp.ArrayHeaderSize
+	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7 + msgp.ArrayHeaderSize
 	for zb0001 := range (*z).Subsigs {
 		s += 1 + 3 + (*z).Subsigs[zb0001].Key.Msgsize() + 2 + (*z).Subsigs[zb0001].Sig.Msgsize()
 	}
@@ -3326,7 +3326,7 @@ func (z *MultisigSig) MsgIsZero() bool {
 
 // MultisigSigMaxSize returns a maximum valid message size for this message type
 func MultisigSigMaxSize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint8Size + 7
+	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7
 	// Calculating size of slice: z.Subsigs
 	s += msgp.ArrayHeaderSize + ((maxMultisig) * (MultisigSubsigMaxSize()))
 	return

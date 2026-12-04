@@ -47,7 +47,7 @@ type inspectMultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Version   uint8                   `codec:"v"`
-	Threshold uint8                   `codec:"thr"`
+	Threshold uint64                  `codec:"thr"`
 	Subsigs   []inspectMultisigSubsig `codec:"subsig"`
 }
 

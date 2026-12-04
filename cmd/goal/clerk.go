@@ -557,13 +557,13 @@ var sendCmd = &cobra.Command{
 				pks[i] = crypto.PublicKey(addr)
 			}
 
-			addr, err1 := transactions.MultisigAddrGen(1, uint8(threshold), pks)
+			addr, err1 := transactions.MultisigAddrGen(1, threshold, pks)
 			if err1 != nil {
 				reportErrorf(msigParseError, err1)
 			}
 
 			// Generate the multisig and assign to the txn
-			stx.Msig = transactions.MultisigPreimageFromPKs(1, uint8(threshold), pks)
+			stx.Msig = transactions.MultisigPreimageFromPKs(1, threshold, pks)
 
 			// Append the signer since it's a rekey txn
 			if basics.Address(addr) == stx.Txn.Sender {

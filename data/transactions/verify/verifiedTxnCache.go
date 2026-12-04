@@ -107,8 +107,8 @@ type verifiedTransactionCache struct {
 type txnAuth struct {
 	sig      crypto.Signature
 	authAddr basics.Address
-	lsig     *transactions.LogicSig     // 232B struct that is almost always nil
-	msig     *transactions.MultisigSig  // 32B struct
+	lsig     *transactions.LogicSig     // 248B struct that is almost always nil
+	msig     *transactions.MultisigSig  // 40B struct
 	sksig    *transactions.SaltedKeySig // 56B struct
 }
 
