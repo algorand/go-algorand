@@ -1008,7 +1008,7 @@ itxn_submit
 	_, err = testApps(t, []string{goodsource, innerFailSource}, nil, nil, ledger, exp(1, "inner tx 0 failed"))
 	digest := crypto.Hash(bad.Program)
 	programHash := base64.StdEncoding.EncodeToString(digest[:])
-	require.ErrorContains(t, err, "approval-program-hash="+programHash)
+	require.NotContains(t, err.Error(), programHash)
 	attrs = basics.Attributes(err)
 	require.Equal(t, map[string]any{
 		"pc":          45,

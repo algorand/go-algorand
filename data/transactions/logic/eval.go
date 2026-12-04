@@ -6657,16 +6657,14 @@ func opItxnSubmit(cx *EvalContext) (err error) {
 		}
 
 		if err != nil {
-			msg := fmt.Sprintf("inner tx %d failed: %s", i, err)
 			txn := &ep.TxnGroup[i].Txn
 			if txn.Type == protocol.ApplicationCallTx && txn.ApplicationID == 0 {
 				// Match the approval-program-hash in simulation traces.
 				digest := crypto.Hash(txn.ApprovalProgram)
 				hash := base64.StdEncoding.EncodeToString(digest[:])
-				msg += " (approval-program-hash=" + hash + ")"
 				err = basics.Annotate(err, "approval-program-hash", hash)
 			}
-			return basics.Wrap(err, msg, "inner")
+			return basics.Wrap(err, fmt.Sprintf("inner tx %d failed: %s", i, err.Error()), "inner")
 		}
 
 		// This is mostly a no-op, because Perform does its work "in-place", but
