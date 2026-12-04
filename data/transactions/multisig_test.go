@@ -146,6 +146,23 @@ func TestMultisigThresholdEncoding(t *testing.T) {
 	require.EqualValues(t, 256, decoded.Threshold)
 }
 
+// The go-codec decoders, which read kmd's JSON requests, also take a struct from an array of
+// its fields in declaration order. A multisig given as [v, thr, subsig], with each subsig as
+// [pk, s], decodes as long as those stay the first fields of MultisigSig and MultisigSubsig.
+func TestMultisigDecodesFromArray(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	subsig := MultisigSubsig{Key: crypto.PublicKey{1}, Sig: crypto.Signature{2}}
+	msig := MultisigSig{Version: 1, Threshold: 2, Subsigs: []MultisigSubsig{subsig}}
+	fields := []any{msig.Version, msig.Threshold, []any{[]any{subsig.Key, subsig.Sig}}}
+
+	var fromJSON, fromMsgpack MultisigSig
+	require.NoError(t, protocol.DecodeJSON(protocol.EncodeJSON(fields), &fromJSON))
+	require.Equal(t, msig, fromJSON)
+	require.NoError(t, protocol.DecodeReflect(protocol.EncodeReflect(fields), &fromMsgpack))
+	require.Equal(t, msig, fromMsgpack)
+}
+
 // oneOfN returns the address of a new 1-of-n multisig and its signature of msg by the
 // first key.
 func oneOfN(t *testing.T, n int, msg crypto.Hashable) (crypto.Digest, MultisigSig) {

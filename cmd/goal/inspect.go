@@ -47,9 +47,9 @@ type inspectMultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Version   uint8                   `codec:"v"`
-	Salt      basics.AddressSalt      `codec:"slt"`
 	Threshold uint64                  `codec:"thr"`
 	Subsigs   []inspectMultisigSubsig `codec:"subsig"`
+	Salt      basics.AddressSalt      `codec:"slt"`
 }
 
 // inspectMultisigSubsig is isomorphic to MultisigSig but uses different

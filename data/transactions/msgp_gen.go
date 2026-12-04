@@ -3190,12 +3190,6 @@ func (z *MultisigSig) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 				err = msgp.WrapError(err, "Version")
 				return
 			}
-		case "slt":
-			bts, err = (*z).Salt.UnmarshalMsgWithState(bts, st)
-			if err != nil {
-				err = msgp.WrapError(err, "Salt")
-				return
-			}
 		case "thr":
 			(*z).Threshold, bts, err = msgp.ReadUint64Bytes(bts)
 			if err != nil {
@@ -3228,6 +3222,12 @@ func (z *MultisigSig) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 					err = msgp.WrapError(err, "Subsigs", zb0001)
 					return
 				}
+			}
+		case "slt":
+			bts, err = (*z).Salt.UnmarshalMsgWithState(bts, st)
+			if err != nil {
+				err = msgp.WrapError(err, "Salt")
+				return
 			}
 		default:
 			err = msgp.ErrNoField(string(field))
@@ -3272,23 +3272,24 @@ func (_ *MultisigSig) CanUnmarshalMsg(z interface{}) bool {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *MultisigSig) Msgsize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + (*z).Salt.Msgsize() + 4 + msgp.Uint64Size + 7 + msgp.ArrayHeaderSize
+	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7 + msgp.ArrayHeaderSize
 	for zb0001 := range (*z).Subsigs {
 		s += (*z).Subsigs[zb0001].Msgsize()
 	}
+	s += 4 + (*z).Salt.Msgsize()
 	return
 }
 
 // MsgIsZero returns whether this is a zero value
 func (z *MultisigSig) MsgIsZero() bool {
-	return ((*z).Version == 0) && ((*z).Salt.MsgIsZero()) && ((*z).Threshold == 0) && (len((*z).Subsigs) == 0)
+	return ((*z).Version == 0) && ((*z).Threshold == 0) && (len((*z).Subsigs) == 0) && ((*z).Salt.MsgIsZero())
 }
 
 // MultisigSigMaxSize returns a maximum valid message size for this message type
 func MultisigSigMaxSize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + basics.AddressSaltMaxSize() + 4 + msgp.Uint64Size + 7
+	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7
 	// Calculating size of slice: z.Subsigs
-	s += msgp.ArrayHeaderSize + maxMultisigSubsigsSize()
+	s += msgp.ArrayHeaderSize + maxMultisigSubsigsSize() + 4 + basics.AddressSaltMaxSize()
 	return
 }
 

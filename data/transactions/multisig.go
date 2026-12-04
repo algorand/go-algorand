@@ -58,9 +58,9 @@ type MultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Version   uint8              `codec:"v,required"`
-	Salt      basics.AddressSalt `codec:"slt"` // not part of version 1, which rejects it
 	Threshold uint64             `codec:"thr,required"`
 	Subsigs   []MultisigSubsig   `codec:"subsig,allocbound=maxMultisig,maxtotalbytes=maxMultisigSubsigsSize(),required"`
+	Salt      basics.AddressSalt `codec:"slt"` // not part of version 1, which rejects it
 }
 
 // MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
