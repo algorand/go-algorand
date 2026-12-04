@@ -663,6 +663,10 @@ type ConsensusParams struct {
 	// ApplyData keeps the state changes and logs the program noted before
 	// failing, though none of them took effect.
 	DiscardFailedInnerClearStateDelta bool
+
+	// MaxMultisigV2Size is the maximum size in bytes of the canonical encoding of
+	// a version 2 multisig. Version 2 multisigs are rejected while it is zero.
+	MaxMultisigV2Size uint64
 }
 
 // ProposerPayoutRules puts several related consensus parameters in one place. The same
@@ -758,6 +762,12 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// MultisigV2Enabled reports whether the protocol enables version 2 multisigs,
+// which a nonzero MaxMultisigV2Size does.
+func (proto ConsensusParams) MultisigV2Enabled() bool {
+	return proto.MaxMultisigV2Size != 0
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -1605,6 +1615,8 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeMLDSA44 = true
 	vFuture.EnableSigSchemeMLDSA65 = true
 	vFuture.EnableSigSchemeMLDSA87 = true
+
+	vFuture.MaxMultisigV2Size = 27050 // the size of a 255-of-255 version 1 multisig
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 
