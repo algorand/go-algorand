@@ -277,7 +277,7 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 	}
 
 	// checks the number of non-blank signatures is no less than threshold
-	if sig.Signatures() < int(sig.Threshold) {
+	if uint64(sig.Signatures()) < sig.Threshold {
 		return errInvalidNumberOfSignature
 	}
 
