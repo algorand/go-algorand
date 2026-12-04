@@ -760,7 +760,7 @@ func TestCheckCanonicalEncoding(t *testing.T) {
 		stxns, _ := makeRandomTransactions(1)
 		stxn := transactions.SignedTxn{Txn: stxns[0].Txn}
 		stxn.Msig.Version, stxn.Msig.Threshold = 1, 1
-		stxn.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
+		stxn.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Key[:])
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Sig[:])
 		emptySubsigs := msgp.AppendArrayHeader(nil, 255)
@@ -1587,7 +1587,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			for x := 0; x < msigSize; x++ {
 				pks[x] = secrets[(i+x)%numUsers].SignatureVerifier
 			}
-			multiSigAddr, err := crypto.MultisigAddrGen(msigVer, msigTHld, pks)
+			multiSigAddr, err := transactions.MultisigAddrGen(msigVer, msigTHld, pks)
 			if err != nil {
 				select {
 				case errChan <- err:
@@ -1598,12 +1598,12 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			}
 			grpSize := len(txnGroups[i])
 			signedTxGroup := make([]transactions.SignedTxn, grpSize)
-			sigsForTxn := make([]crypto.MultisigSig, msigTHld)
+			sigsForTxn := make([]transactions.MultisigSig, msigTHld)
 
 			for t := range txnGroups[i] {
 				txnGroups[i][t].Sender = basics.Address(multiSigAddr)
 				for s := range sigsForTxn {
-					sig, err := crypto.MultisigSign(txnGroups[i][t], crypto.Digest(multiSigAddr), msigVer, msigTHld, pks, *secrets[(i+s)%numUsers])
+					sig, err := transactions.MultisigSign(txnGroups[i][t], crypto.Digest(multiSigAddr), msigVer, msigTHld, pks, *secrets[(i+s)%numUsers])
 					if err != nil {
 						select {
 						case errChan <- err:
@@ -1614,7 +1614,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 					}
 					sigsForTxn[s] = sig
 				}
-				msig, err := crypto.MultisigAssemble(sigsForTxn)
+				msig, err := transactions.MultisigAssemble(sigsForTxn)
 				if err != nil {
 					select {
 					case errChan <- err:
