@@ -47,6 +47,7 @@ type inspectMultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Version   uint8                   `codec:"v"`
+	Salt      basics.AddressSalt      `codec:"slt"`
 	Threshold uint64                  `codec:"thr"`
 	Subsigs   []inspectMultisigSubsig `codec:"subsig"`
 }
@@ -143,6 +144,7 @@ func stxnFromInspect(sti inspectSignedTxn) transactions.SignedTxn {
 func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 	res := inspectMultisigSig{
 		Version:   msig.Version,
+		Salt:      msig.Salt,
 		Threshold: msig.Threshold,
 	}
 
@@ -159,6 +161,7 @@ func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 func msigFromInspect(msi inspectMultisigSig) transactions.MultisigSig {
 	res := transactions.MultisigSig{
 		Version:   msi.Version,
+		Salt:      msi.Salt,
 		Threshold: msi.Threshold,
 	}
 

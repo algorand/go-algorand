@@ -2678,6 +2678,7 @@ func TestMultisigOlderNodesCannotDecode(t *testing.T) {
 	changes := map[string]func(*transactions.MultisigSig){
 		"threshold above a byte":   func(m *transactions.MultisigSig) { m.Threshold += 1 << 8 },
 		"threshold above an int64": func(m *transactions.MultisigSig) { m.Threshold += 1 << 63 },
+		"salt":                     func(m *transactions.MultisigSig) { m.Salt = 1 },
 	}
 
 	ops, err := logic.AssembleString("int 1")

@@ -3100,24 +3100,33 @@ func LogicSigArgsMaxSize() (s int) {
 func (z *MultisigSig) MarshalMsg(b []byte) (o []byte) {
 	o = msgp.Require(b, z.Msgsize())
 	// omitempty: check for empty values
-	zb0002Len := uint32(3)
-	var zb0002Mask uint8 /* 4 bits */
-	if len((*z).Subsigs) == 0 {
+	zb0002Len := uint32(4)
+	var zb0002Mask uint8 /* 5 bits */
+	if (*z).Salt.MsgIsZero() {
 		zb0002Len--
 		zb0002Mask |= 0x2
 	}
-	if (*z).Threshold == 0 {
+	if len((*z).Subsigs) == 0 {
 		zb0002Len--
 		zb0002Mask |= 0x4
 	}
-	if (*z).Version == 0 {
+	if (*z).Threshold == 0 {
 		zb0002Len--
 		zb0002Mask |= 0x8
+	}
+	if (*z).Version == 0 {
+		zb0002Len--
+		zb0002Mask |= 0x10
 	}
 	// variable map header, size zb0002Len
 	o = append(o, 0x80|uint8(zb0002Len))
 	if zb0002Len != 0 {
 		if (zb0002Mask & 0x2) == 0 { // if not empty
+			// string "slt"
+			o = append(o, 0xa3, 0x73, 0x6c, 0x74)
+			o = (*z).Salt.MarshalMsg(o)
+		}
+		if (zb0002Mask & 0x4) == 0 { // if not empty
 			// string "subsig"
 			o = append(o, 0xa6, 0x73, 0x75, 0x62, 0x73, 0x69, 0x67)
 			if (*z).Subsigs == nil {
@@ -3151,12 +3160,12 @@ func (z *MultisigSig) MarshalMsg(b []byte) (o []byte) {
 				}
 			}
 		}
-		if (zb0002Mask & 0x4) == 0 { // if not empty
+		if (zb0002Mask & 0x8) == 0 { // if not empty
 			// string "thr"
 			o = append(o, 0xa3, 0x74, 0x68, 0x72)
 			o = msgp.AppendUint64(o, (*z).Threshold)
 		}
-		if (zb0002Mask & 0x8) == 0 { // if not empty
+		if (zb0002Mask & 0x10) == 0 { // if not empty
 			// string "v"
 			o = append(o, 0xa1, 0x76)
 			o = msgp.AppendUint8(o, (*z).Version)
@@ -3201,6 +3210,12 @@ func (z *MultisigSig) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 			(*z).Version, bts, err = msgp.ReadUint8Bytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Version")
+				return
+			}
+		case "slt":
+			bts, err = (*z).Salt.UnmarshalMsgWithState(bts, st)
+			if err != nil {
+				err = msgp.WrapError(err, "Salt")
 				return
 			}
 		case "thr":
@@ -3312,7 +3327,7 @@ func (_ *MultisigSig) CanUnmarshalMsg(z interface{}) bool {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *MultisigSig) Msgsize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7 + msgp.ArrayHeaderSize
+	s = 1 + 2 + msgp.Uint8Size + 4 + (*z).Salt.Msgsize() + 4 + msgp.Uint64Size + 7 + msgp.ArrayHeaderSize
 	for zb0001 := range (*z).Subsigs {
 		s += 1 + 3 + (*z).Subsigs[zb0001].Key.Msgsize() + 2 + (*z).Subsigs[zb0001].Sig.Msgsize()
 	}
@@ -3321,12 +3336,12 @@ func (z *MultisigSig) Msgsize() (s int) {
 
 // MsgIsZero returns whether this is a zero value
 func (z *MultisigSig) MsgIsZero() bool {
-	return ((*z).Version == 0) && ((*z).Threshold == 0) && (len((*z).Subsigs) == 0)
+	return ((*z).Version == 0) && ((*z).Salt.MsgIsZero()) && ((*z).Threshold == 0) && (len((*z).Subsigs) == 0)
 }
 
 // MultisigSigMaxSize returns a maximum valid message size for this message type
 func MultisigSigMaxSize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint64Size + 7
+	s = 1 + 2 + msgp.Uint8Size + 4 + basics.AddressSaltMaxSize() + 4 + msgp.Uint64Size + 7
 	// Calculating size of slice: z.Subsigs
 	s += msgp.ArrayHeaderSize + ((maxMultisig) * (MultisigSubsigMaxSize()))
 	return

@@ -21,6 +21,7 @@ import (
 	"math"
 
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
 )
 
 var (
@@ -35,6 +36,7 @@ var (
 )
 
 var errUnknownVersion = errors.New("unknown version")
+var errUnsupportedField = errors.New("field not supported by the multisig version")
 
 // MultisigSubsig is a struct that holds a pair of public key and signatures
 // signatures may be empty
@@ -49,9 +51,10 @@ type MultisigSubsig struct {
 type MultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Version   uint8            `codec:"v,required"`
-	Threshold uint64           `codec:"thr,required"`
-	Subsigs   []MultisigSubsig `codec:"subsig,allocbound=maxMultisig,required"`
+	Version   uint8              `codec:"v,required"`
+	Salt      basics.AddressSalt `codec:"slt"` // not part of version 1, which rejects it
+	Threshold uint64             `codec:"thr,required"`
+	Subsigs   []MultisigSubsig   `codec:"subsig,allocbound=maxMultisig,required"`
 }
 
 // MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
@@ -68,6 +71,9 @@ func MultisigPreimageFromPKs(version uint8, threshold uint64, pks []crypto.Publi
 // comparing with == MultisigSig{}, because Subsigs is a slice.
 func (msig MultisigSig) Blank() bool {
 	if msig.Version != 0 {
+		return false
+	}
+	if msig.Salt != 0 {
 		return false
 	}
 	if msig.Threshold != 0 {
@@ -271,6 +277,11 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		return errInvalidAddress
 	}
 
+	// Version 1 has no salt, and nodes that predate the field cannot decode one.
+	if sig.Salt != 0 {
+		return errUnsupportedField
+	}
+
 	// check that we don't have too many multisig subsigs
 	if len(sig.Subsigs) > maxMultisig {
 		return errInvalidNumberOfSignature
@@ -384,6 +395,10 @@ func MultisigMerge(msig1 MultisigSig, msig2 MultisigSig) (msigt MultisigSig, err
 // Equal compares two MultisigSig structs for equality
 func (msig MultisigSig) Equal(other MultisigSig) bool {
 	if msig.Version != other.Version {
+		return false
+	}
+
+	if msig.Salt != other.Salt {
 		return false
 	}
 

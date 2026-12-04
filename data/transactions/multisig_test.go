@@ -19,6 +19,7 @@ package transactions
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -142,6 +143,48 @@ func TestMultisigThresholdEncoding(t *testing.T) {
 	var decoded MultisigSig
 	require.NoError(t, protocol.Decode(encoded, &decoded))
 	require.EqualValues(t, 256, decoded.Threshold)
+}
+
+// oneOfOne returns the address of a new 1-of-1 multisig and its signature of msg.
+func oneOfOne(t *testing.T, msg crypto.Hashable) (crypto.Digest, MultisigSig) {
+	t.Helper()
+	var s crypto.Seed
+	crypto.RandBytes(s[:])
+	secrets := crypto.GenerateSignatureSecrets(s)
+	pks := []crypto.PublicKey{secrets.SignatureVerifier}
+	addr, err := MultisigAddrGen(1, 1, pks)
+	require.NoError(t, err)
+	msig, err := MultisigSign(msg, addr, 1, 1, pks, *secrets)
+	require.NoError(t, err)
+	return addr, msig
+}
+
+// TestMultisigFieldCount fails when MultisigSig or MultisigSubsig gains a field, as a
+// reminder that Blank, Equal and the version 1 checks of MultisigBatchPrep name fields
+// one by one. A field missing from Blank or Equal lets the verified transaction cache
+// take a multisig that sets it for one that does not. Add the field to them, and to
+// TestMultisigOlderNodesCannotDecode in the verify package, then change the counts.
+func TestMultisigFieldCount(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	require.Equal(t, 5, reflect.TypeFor[MultisigSig]().NumField())
+	require.Equal(t, 3, reflect.TypeFor[MultisigSubsig]().NumField())
+}
+
+// Version 1 has no salt: a multisig with one does not verify, is not blank, and is not
+// equal to the same multisig without it.
+func TestMultisigSalt(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	addr, msig := oneOfOne(t, msg)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	salted := msig
+	salted.Salt = 1
+	require.ErrorIs(t, MultisigVerify(msg, addr, salted), errUnsupportedField)
+	require.False(t, salted.Equal(msig))
+	require.False(t, MultisigSig{Salt: 1}.Blank())
 }
 
 // this test generates a set of 4 public keys for a threshold of 3
