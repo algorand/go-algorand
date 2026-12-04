@@ -27,6 +27,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/msgp/msgp"
+
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/protocol"
@@ -609,6 +611,48 @@ func TestAddingToCacheBlankMsigNilVsEmpty(t *testing.T) {
 	require.Len(t, cache.GetUnverifiedTransactionGroups(
 		[][]transactions.SignedTxn{{mutated}}, groupCtx.specAddrs, groupCtx.consensusVersion), 1,
 		"compressing on Blank() must report a miss rather than inherit the verification")
+}
+
+// TestRetainedSizeCountsSubsigEnvelopes checks that retainedSize counts the SKsig backing arrays
+// of every subsig in the capacity of a multisig, in each place a transaction holds one.
+func TestRetainedSizeCountsSubsigEnvelopes(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	const pkLen, sigLen = 1000, 2000
+	key := crypto.PublicKey{1}
+	envelope := transactions.MultisigSubsig{Key: key}
+	envelope.SKsig.PublicKey = make([]byte, pkLen)
+	envelope.SKsig.Signature = make([]byte, sigLen)
+
+	// Encode a multisig whose "subsig" key appears twice: three subsigs with an envelope, then
+	// one whose envelope fields are empty. The decoder reuses the slices, so the multisig it
+	// returns holds one subsig with a blank SKsig and still keeps the three envelopes: one in
+	// the capacity of that SKsig's fields, two in the subsigs beyond the length.
+	enc := msgp.AppendMapHeader(nil, 4)
+	enc = msgp.AppendArrayHeader(msgp.AppendString(enc, "subsig"), 3)
+	for range 3 {
+		enc = envelope.MarshalMsg(enc)
+	}
+	enc = msgp.AppendArrayHeader(msgp.AppendString(enc, "subsig"), 1)
+	enc = msgp.AppendMapHeader(enc, 2)
+	enc = msgp.AppendBytes(msgp.AppendString(enc, "pk"), key[:])
+	enc = msgp.AppendMapHeader(msgp.AppendString(enc, "sksig"), 2)
+	enc = msgp.AppendBytes(msgp.AppendString(enc, "pk"), []byte{})
+	enc = msgp.AppendBytes(msgp.AppendString(enc, "sig"), []byte{})
+	enc = msgp.AppendUint64(msgp.AppendString(enc, "thr"), 1)
+	enc = msgp.AppendUint64(msgp.AppendString(enc, "v"), 1)
+
+	var msig transactions.MultisigSig
+	_, err := msig.UnmarshalMsg(enc)
+	require.NoError(t, err)
+	require.Len(t, msig.Subsigs, 1)
+	require.Equal(t, 3, cap(msig.Subsigs))
+	require.True(t, msig.Subsigs[0].SKsig.Blank())
+
+	subsigs := 3 * (multisigSubsigSize + pkLen + sigLen)
+	require.Equal(t, multisigSigSize+subsigs, retainedSize(nil, &msig, nil))
+	require.Equal(t, logicSigSize+subsigs, retainedSize(&transactions.LogicSig{Msig: msig}, nil, nil))
+	require.Equal(t, logicSigSize+subsigs, retainedSize(&transactions.LogicSig{LMsig: msig}, nil, nil))
 }
 
 // TestGetUnverifiedTransactionGroupsContextChanges checks that a cached verification is

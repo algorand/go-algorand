@@ -140,8 +140,9 @@ func outOfLineAuth(txn *transactions.SignedTxn) (lsig *transactions.LogicSig, ms
 //
 // add() and Pin subtract an entry's retainedSize when it leaves buckets[base], so it must stay
 // what add() counted. The struct copies own the slice headers they contain, but they are
-// shallow: the elements of Args are slice headers in a backing array shared with the caller's
-// transaction, so replacing one after Add would change the result. Add documents this.
+// shallow: the elements of Args and of Subsigs are in backing arrays shared with the caller's
+// transaction, so replacing an argument or a subsig's SKsig after Add would change the result.
+// Add documents this.
 func retainedSize(lsig *transactions.LogicSig, msig *transactions.MultisigSig, sksig *transactions.SaltedKeySig) int {
 	n := 0
 	if lsig != nil {
@@ -149,14 +150,26 @@ func retainedSize(lsig *transactions.LogicSig, msig *transactions.MultisigSig, s
 		for _, arg := range lsig.Args[:cap(lsig.Args)] {
 			n += cap(arg)
 		}
-		n += multisigSubsigSize*(cap(lsig.Msig.Subsigs)+cap(lsig.LMsig.Subsigs)) +
+		n += subsigsRetainedSize(lsig.Msig.Subsigs) + subsigsRetainedSize(lsig.LMsig.Subsigs) +
 			cap(lsig.SKsig.PublicKey) + cap(lsig.SKsig.Signature)
 	}
 	if msig != nil {
-		n += multisigSigSize + multisigSubsigSize*cap(msig.Subsigs)
+		n += multisigSigSize + subsigsRetainedSize(msig.Subsigs)
 	}
 	if sksig != nil {
 		n += saltedKeySigSize + cap(sksig.PublicKey) + cap(sksig.Signature)
+	}
+	return n
+}
+
+// subsigsRetainedSize is the part of retainedSize for a multisig's Subsigs: their backing
+// array and, for every subsig in it, the backing arrays of its SKsig. The array can hold
+// subsigs beyond the length, since the decoder reuses it when the "subsig" key repeats.
+func subsigsRetainedSize(subsigs []transactions.MultisigSubsig) int {
+	subsigs = subsigs[:cap(subsigs)]
+	n := multisigSubsigSize * len(subsigs)
+	for i := range subsigs {
+		n += cap(subsigs[i].SKsig.PublicKey) + cap(subsigs[i].SKsig.Signature)
 	}
 	return n
 }
