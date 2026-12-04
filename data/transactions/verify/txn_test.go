@@ -2666,6 +2666,89 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 	require.ErrorContains(t, err, "LogicSig should have only one type of delegation signature")
 }
 
+// TestMultisigOlderNodesCannotDecode checks that no transaction verifies when one of its
+// multisigs holds something that nodes without that part of the encoding cannot decode.
+// Those nodes drop the transaction, and any block that has it, so a node accepting it
+// would split from them. Each case changes one valid transaction in one place, and
+// checks that the verified transaction cache does not take the result for the original.
+func TestMultisigOlderNodesCannotDecode(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// Both thresholds keep their low byte, which is all an address holds of a threshold.
+	changes := map[string]func(*transactions.MultisigSig){
+		"threshold above a byte":   func(m *transactions.MultisigSig) { m.Threshold += 1 << 8 },
+		"threshold above an int64": func(m *transactions.MultisigSig) { m.Threshold += 1 << 63 },
+	}
+
+	ops, err := logic.AssembleString("int 1")
+	require.NoError(t, err)
+	program := ops.Program
+
+	secrets, addrs, pks := generateAccounts(2)
+	msigAddr, err := transactions.MultisigAddrGen(1, 1, pks[:1])
+	require.NoError(t, err)
+	sign := func(msg crypto.Hashable) transactions.MultisigSig {
+		msig, err := transactions.MultisigSign(msg, msigAddr, 1, 1, pks[:1], *secrets[0])
+		require.NoError(t, err)
+		return msig
+	}
+	fromMsig := createPayTransaction(1000, 1, 100, 1, basics.Address(msigAddr), addrs[1])
+	fromKey := createPayTransaction(1000, 1, 100, 1, addrs[1], addrs[0]).Sign(secrets[1])
+
+	msig := func(s *transactions.SignedTxn) *transactions.MultisigSig { return &s.Msig }
+	lsigMsig := func(s *transactions.SignedTxn) *transactions.MultisigSig { return &s.Lsig.Msig }
+	lsigLMsig := func(s *transactions.SignedTxn) *transactions.MultisigSig { return &s.Lsig.LMsig }
+
+	cases := []struct {
+		name               string
+		stxn               transactions.SignedTxn
+		msig               func(*transactions.SignedTxn) *transactions.MultisigSig // the multisig to change
+		lsigWithoutProgram bool
+	}{
+		// The multisig authorizes the transaction.
+		{"msig", transactions.SignedTxn{Txn: fromMsig, Msig: sign(fromMsig)}, msig, false},
+		{"lsig.msig", transactions.SignedTxn{Txn: fromMsig, Lsig: transactions.LogicSig{
+			Logic: program, Msig: sign(logic.Program(program))}}, lsigMsig, false},
+		{"lsig.lmsig", transactions.SignedTxn{Txn: fromMsig, Lsig: transactions.LogicSig{
+			Logic: program, LMsig: sign(logic.MultisigProgram{Addr: msigAddr, Program: program})}}, lsigLMsig, false},
+		// A key authorizes the transaction, which has no multisig until the change adds one.
+		{"sig, msig", fromKey, msig, false},
+		{"sig, lsig.msig", fromKey, lsigMsig, true},
+		{"sig, lsig.lmsig", fromKey, lsigLMsig, true},
+	}
+
+	verified := make(map[string]bool)
+	for cv, proto := range config.Consensus {
+		blkHdr := createDummyBlockHeader(cv)
+		for _, tc := range cases {
+			// Before transaction size pricing, a LogicSig without a program is ignored, with
+			// whatever multisig it holds.
+			if tc.lsigWithoutProgram && !proto.TxnSizePricingEnabled() {
+				continue
+			}
+			cache := MakeVerifiedTransactionCache(10)
+			_, baseErr := TxnGroup([]transactions.SignedTxn{tc.stxn}, &blkHdr, cache, &DummyLedgerForSignature{})
+			verified[tc.name] = verified[tc.name] || baseErr == nil
+
+			for name, change := range changes {
+				var changed transactions.SignedTxn
+				require.NoError(t, protocol.Decode(protocol.Encode(&tc.stxn), &changed))
+				change(tc.msig(&changed))
+
+				_, err := TxnGroup([]transactions.SignedTxn{changed}, &blkHdr, nil, &DummyLedgerForSignature{})
+				require.Error(t, err, "%s in %s under %s", name, tc.name, cv)
+				if baseErr == nil {
+					unverified := cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{{changed}}, spec, cv)
+					require.Len(t, unverified, 1, "%s in %s under %s", name, tc.name, cv)
+				}
+			}
+		}
+	}
+	for _, tc := range cases {
+		require.True(t, verified[tc.name], "%s never verified unchanged", tc.name)
+	}
+}
+
 func TestAuthAddrSenderDiff(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
