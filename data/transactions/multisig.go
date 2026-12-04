@@ -22,6 +22,7 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -45,6 +46,11 @@ type MultisigSubsig struct {
 
 	Key crypto.PublicKey `codec:"pk"` // all public keys that are possible signers for this address
 	Sig crypto.Signature `codec:"s"`  // may be either empty or a signature
+
+	// Not part of version 1, which rejects them.
+	Scheme      protocol.SigScheme `codec:"sch"`
+	ExtraWeight uint64             `codec:"w"`
+	SKsig       SaltedKeySig       `codec:"sksig"`
 }
 
 // MultisigSig is the structure that holds multiple Subsigs
@@ -54,7 +60,7 @@ type MultisigSig struct {
 	Version   uint8              `codec:"v,required"`
 	Salt      basics.AddressSalt `codec:"slt"` // not part of version 1, which rejects it
 	Threshold uint64             `codec:"thr,required"`
-	Subsigs   []MultisigSubsig   `codec:"subsig,allocbound=maxMultisig,required"`
+	Subsigs   []MultisigSubsig   `codec:"subsig,allocbound=maxMultisig,maxtotalbytes=maxMultisigSubsigsSize(),required"`
 }
 
 // MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
@@ -108,6 +114,14 @@ func (msig MultisigSig) Signatures() int {
 
 const multiSigString = "MultisigAddr"
 const maxMultisig = 255
+
+// maxMultisigSubsigsSize bounds the encoding of MultisigSig.Subsigs by what version 1 allows:
+// maxMultisig subsigs that each hold a key and a signature. Without it, MultisigSigMaxSize
+// would count every other subsig field maxMultisig times.
+func maxMultisigSubsigsSize() int {
+	// map header, "pk", key, "s", signature
+	return maxMultisig * (1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize())
+}
 
 // MultisigAddrGen identifes the exact group, version,
 // and devices (Public keys) that it requires to sign
@@ -264,7 +278,7 @@ func MultisigVerify(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig) (e
 func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
 	// short circuit: if msig doesn't have subsigs or if Subsigs are empty
 	// then terminate (the upper layer should now verify the unisig)
-	if (len(sig.Subsigs) == 0 || sig.Subsigs[0] == MultisigSubsig{}) {
+	if len(sig.Subsigs) == 0 || sig.Subsigs[0].MsgIsZero() {
 		return errInvalidNumberOfSignature
 	}
 
@@ -277,9 +291,15 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		return errInvalidAddress
 	}
 
-	// Version 1 has no salt, and nodes that predate the field cannot decode one.
+	// Version 1 has none of these fields, and nodes that predate them cannot decode one.
 	if sig.Salt != 0 {
 		return errUnsupportedField
+	}
+	for i := range sig.Subsigs {
+		subsig := &sig.Subsigs[i]
+		if subsig.Scheme != (protocol.SigScheme{}) || subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
+			return errUnsupportedField
+		}
 	}
 
 	// check that we don't have too many multisig subsigs
@@ -411,10 +431,19 @@ func (msig MultisigSig) Equal(other MultisigSig) bool {
 	}
 
 	for i := 0; i < len(msig.Subsigs); i++ {
-		if msig.Subsigs[i] != other.Subsigs[i] {
+		if !msig.Subsigs[i].Equal(other.Subsigs[i]) {
 			return false
 		}
 	}
 
 	return true
+}
+
+// Equal compares two MultisigSubsig values.
+func (subsig MultisigSubsig) Equal(other MultisigSubsig) bool {
+	return subsig.Key == other.Key &&
+		subsig.Sig == other.Sig &&
+		subsig.Scheme == other.Scheme &&
+		subsig.ExtraWeight == other.ExtraWeight &&
+		subsig.SKsig.Equal(other.SKsig)
 }

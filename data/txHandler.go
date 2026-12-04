@@ -114,6 +114,7 @@ const txBacklogSliceHeaderSize = 24
 // as they take in memory, except for the elements that hold a slice themselves.
 func signedTxnSize(stxn *transactions.SignedTxn) int64 {
 	// Msgsize undercounts an element that holds a slice itself, so each is charged a slice header.
+	// A multisig subsig needs none: Msgsize counts more than the subsig takes in memory.
 	sp := &stxn.Txn.StateProof
 	n := len(stxn.Lsig.Args) + len(stxn.Txn.ApplicationArgs) + len(stxn.Txn.Boxes) + len(sp.SigProofs.Path) + len(sp.PartProofs.Path)
 	for pos := range sp.Reveals {

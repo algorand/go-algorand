@@ -57,8 +57,11 @@ type inspectMultisigSig struct {
 type inspectMultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Key basics.Address   `codec:"pk"`
-	Sig crypto.Signature `codec:"s"`
+	Key         basics.Address            `codec:"pk"`
+	Sig         crypto.Signature          `codec:"s"`
+	Scheme      protocol.SigScheme        `codec:"sch"`
+	ExtraWeight uint64                    `codec:"w"`
+	SKsig       transactions.SaltedKeySig `codec:"sksig"`
 }
 
 // similar to data/transactions/logicsig.go LogicSig but uses types
@@ -150,8 +153,11 @@ func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 
 	for _, subsig := range msig.Subsigs {
 		res.Subsigs = append(res.Subsigs, inspectMultisigSubsig{
-			Sig: subsig.Sig,
-			Key: basics.Address(subsig.Key),
+			Sig:         subsig.Sig,
+			Key:         basics.Address(subsig.Key),
+			Scheme:      subsig.Scheme,
+			ExtraWeight: subsig.ExtraWeight,
+			SKsig:       subsig.SKsig,
 		})
 	}
 
@@ -167,8 +173,11 @@ func msigFromInspect(msi inspectMultisigSig) transactions.MultisigSig {
 
 	for _, subsig := range msi.Subsigs {
 		res.Subsigs = append(res.Subsigs, transactions.MultisigSubsig{
-			Sig: subsig.Sig,
-			Key: crypto.PublicKey(subsig.Key),
+			Sig:         subsig.Sig,
+			Key:         crypto.PublicKey(subsig.Key),
+			Scheme:      subsig.Scheme,
+			ExtraWeight: subsig.ExtraWeight,
+			SKsig:       subsig.SKsig,
 		})
 	}
 

@@ -833,6 +833,10 @@ func TestCheckCanonicalEncoding(t *testing.T) {
 		got, encodedLen, msgsize = size(t, stxn)
 		require.Equal(t, encodedLen+msgsize+txBacklogSliceHeaderSize*(100+10+3*2), got)
 
+		// a multisig subsig holds slices too, but is not charged: its Msgsize covers its size in memory
+		var subsig transactions.MultisigSubsig
+		require.Greater(t, subsig.Msgsize(), int(unsafe.Sizeof(subsig)))
+
 		// the estimate of a group is the sum of the estimates of its transactions
 		sizeStateProof := got
 		sizePayment, _, _ := size(t, stxns[1])

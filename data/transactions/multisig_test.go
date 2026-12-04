@@ -174,7 +174,7 @@ func TestMultisigFieldCount(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	require.Equal(t, 5, reflect.TypeFor[MultisigSig]().NumField())
-	require.Equal(t, 3, reflect.TypeFor[MultisigSubsig]().NumField())
+	require.Equal(t, 6, reflect.TypeFor[MultisigSubsig]().NumField())
 }
 
 // Version 1 has no salt: a multisig with one does not verify, is not blank, and is not
@@ -194,7 +194,8 @@ func TestMultisigSalt(t *testing.T) {
 }
 
 // TestMultisigSubsigFields changes one field of one subsig, signed or not: Equal sees the
-// change, and the multisig no longer verifies.
+// change, and the multisig no longer verifies. Version 1 has only the key and the
+// signature, and fails on the other fields as unsupported.
 func TestMultisigSubsigFields(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
@@ -206,8 +207,11 @@ func TestMultisigSubsigFields(t *testing.T) {
 		change func(*MultisigSubsig)
 		err    error
 	}{
-		"key":       {func(s *MultisigSubsig) { s.Key[0]++ }, errInvalidAddress},
-		"signature": {func(s *MultisigSubsig) { s.Sig[0]++ }, crypto.ErrBatchHasFailedSigs},
+		"key":          {func(s *MultisigSubsig) { s.Key[0]++ }, errInvalidAddress},
+		"signature":    {func(s *MultisigSubsig) { s.Sig[0]++ }, crypto.ErrBatchHasFailedSigs},
+		"scheme":       {func(s *MultisigSubsig) { s.Scheme = protocol.SigSchemeEd25519 }, errUnsupportedField},
+		"extra weight": {func(s *MultisigSubsig) { s.ExtraWeight = 1 }, errUnsupportedField},
+		"sksig":        {func(s *MultisigSubsig) { s.SKsig.Salt = 1 }, errUnsupportedField},
 	} {
 		for i := range msig.Subsigs {
 			changed := msig

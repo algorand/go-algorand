@@ -2674,11 +2674,24 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 func TestMultisigOlderNodesCannotDecode(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
+	// first returns the first subsig of m, which it adds to a multisig that has none.
+	first := func(m *transactions.MultisigSig) *transactions.MultisigSubsig {
+		if len(m.Subsigs) == 0 {
+			m.Subsigs = make([]transactions.MultisigSubsig, 1)
+		}
+		return &m.Subsigs[0]
+	}
 	// Both thresholds keep their low byte, which is all an address holds of a threshold.
 	changes := map[string]func(*transactions.MultisigSig){
 		"threshold above a byte":   func(m *transactions.MultisigSig) { m.Threshold += 1 << 8 },
 		"threshold above an int64": func(m *transactions.MultisigSig) { m.Threshold += 1 << 63 },
 		"salt":                     func(m *transactions.MultisigSig) { m.Salt = 1 },
+		"subsig scheme":            func(m *transactions.MultisigSig) { first(m).Scheme = protocol.SigSchemeEd25519 },
+		"subsig extra weight":      func(m *transactions.MultisigSig) { first(m).ExtraWeight = 1 },
+		"subsig sksig scheme":      func(m *transactions.MultisigSig) { first(m).SKsig.Scheme = protocol.SigSchemeEd25519 },
+		"subsig sksig salt":        func(m *transactions.MultisigSig) { first(m).SKsig.Salt = 1 },
+		"subsig sksig public key":  func(m *transactions.MultisigSig) { first(m).SKsig.PublicKey = []byte{1} },
+		"subsig sksig signature":   func(m *transactions.MultisigSig) { first(m).SKsig.Signature = []byte{1} },
 	}
 
 	ops, err := logic.AssembleString("int 1")
