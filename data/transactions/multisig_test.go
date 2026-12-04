@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -145,13 +146,18 @@ func TestMultisigThresholdEncoding(t *testing.T) {
 	require.EqualValues(t, 256, decoded.Threshold)
 }
 
-// oneOfOne returns the address of a new 1-of-1 multisig and its signature of msg.
-func oneOfOne(t *testing.T, msg crypto.Hashable) (crypto.Digest, MultisigSig) {
+// oneOfN returns the address of a new 1-of-n multisig and its signature of msg by the
+// first key.
+func oneOfN(t *testing.T, n int, msg crypto.Hashable) (crypto.Digest, MultisigSig) {
 	t.Helper()
 	var s crypto.Seed
 	crypto.RandBytes(s[:])
 	secrets := crypto.GenerateSignatureSecrets(s)
-	pks := []crypto.PublicKey{secrets.SignatureVerifier}
+	pks := make([]crypto.PublicKey, n)
+	pks[0] = secrets.SignatureVerifier
+	for i := 1; i < n; i++ {
+		crypto.RandBytes(pks[i][:])
+	}
 	addr, err := MultisigAddrGen(1, 1, pks)
 	require.NoError(t, err)
 	msig, err := MultisigSign(msg, addr, 1, 1, pks, *secrets)
@@ -177,7 +183,7 @@ func TestMultisigSalt(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	msg := multisigTestMessage("test: txid 1000")
-	addr, msig := oneOfOne(t, msg)
+	addr, msig := oneOfN(t, 1, msg)
 	require.NoError(t, MultisigVerify(msg, addr, msig))
 
 	salted := msig
@@ -185,6 +191,52 @@ func TestMultisigSalt(t *testing.T) {
 	require.ErrorIs(t, MultisigVerify(msg, addr, salted), errUnsupportedField)
 	require.False(t, salted.Equal(msig))
 	require.False(t, MultisigSig{Salt: 1}.Blank())
+}
+
+// TestMultisigSubsigFields changes one field of one subsig, signed or not: Equal sees the
+// change, and the multisig no longer verifies.
+func TestMultisigSubsigFields(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	addr, msig := oneOfN(t, 2, msg)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	for name, tc := range map[string]struct {
+		change func(*MultisigSubsig)
+		err    error
+	}{
+		"key":       {func(s *MultisigSubsig) { s.Key[0]++ }, errInvalidAddress},
+		"signature": {func(s *MultisigSubsig) { s.Sig[0]++ }, crypto.ErrBatchHasFailedSigs},
+	} {
+		for i := range msig.Subsigs {
+			changed := msig
+			changed.Subsigs = slices.Clone(msig.Subsigs)
+			tc.change(&changed.Subsigs[i])
+			require.False(t, changed.Equal(msig), "%s in subsig %d", name, i)
+			require.ErrorIs(t, MultisigVerify(msg, addr, changed), tc.err, "%s in subsig %d", name, i)
+		}
+	}
+}
+
+// A multisig whose first subsig is the zero value does not verify, although the same keys
+// in the other order do: MultisigBatchPrep rejects it before looking at the other subsigs.
+func TestMultisigEmptyFirstSubsig(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	var s crypto.Seed
+	crypto.RandBytes(s[:])
+	secrets := crypto.GenerateSignatureSecrets(s)
+	msg := multisigTestMessage("test: txid 1000")
+	verify := func(pks ...crypto.PublicKey) error {
+		addr, err := MultisigAddrGen(1, 1, pks)
+		require.NoError(t, err)
+		msig, err := MultisigSign(msg, addr, 1, 1, pks, *secrets)
+		require.NoError(t, err)
+		return MultisigVerify(msg, addr, msig)
+	}
+	require.NoError(t, verify(secrets.SignatureVerifier, crypto.PublicKey{}))
+	require.ErrorIs(t, verify(crypto.PublicKey{}, secrets.SignatureVerifier), errInvalidNumberOfSignature)
 }
 
 // this test generates a set of 4 public keys for a threshold of 3
