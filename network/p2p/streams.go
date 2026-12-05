@@ -28,6 +28,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/multiformats/go-multiaddr"
+	"github.com/multiformats/go-multistream"
 
 	"github.com/algorand/go-deadlock"
 
@@ -74,6 +75,9 @@ type streamManager struct {
 	// setupEnded holds the peers with a counted attempt for which a setup attempt on an open
 	// outgoing connection has ended (see endConnAttempt). Guarded by streamsLock.
 	setupEnded map[peer.ID]struct{}
+	// opening holds the peers for which a handleConnected call is setting up a gossip stream.
+	// Guarded by streamsLock.
+	opening map[peer.ID]struct{}
 
 	// handlersWg tracks handler goroutines (handleConnected, streamHandler) that run
 	// outside of libp2p's notifiee lock so that close() can wait for them.
@@ -88,6 +92,11 @@ type streamManager struct {
 
 	// setupTimeout defaults to streamSetupTimeout; it is a field so tests can shorten it.
 	setupTimeout time.Duration
+	// openStream opens the gossip stream on a connection, within negotiationTimeout. They
+	// default to newStreamOnConn and streamNegotiationTimeout; they are fields so tests can
+	// replace the one and shorten the other.
+	openStream         func(ctx context.Context, conn network.Conn, protos []protocol.ID) (network.Stream, error)
+	negotiationTimeout time.Duration
 	// noStreamSince holds when closeWithoutStream first saw each connection dialed for gossip
 	// without a gossip stream. Guarded by streamsLock.
 	noStreamSince map[network.Conn]time.Time
@@ -106,8 +115,11 @@ func makeStreamManager(ctx context.Context, log logging.Logger, h host.Host, han
 		streams:             make(map[peer.ID]network.Stream),
 		inflight:            make(map[peer.ID]int),
 		setupEnded:          make(map[peer.ID]struct{}),
+		opening:             make(map[peer.ID]struct{}),
 		closeTimeout:        handlersCloseTimeout,
 		setupTimeout:        streamSetupTimeout,
+		openStream:          newStreamOnConn,
+		negotiationTimeout:  streamNegotiationTimeout,
 	}
 }
 
@@ -334,6 +346,18 @@ func (n *streamManager) closeWithoutStream(conns []network.Conn, now time.Time) 
 	return closed
 }
 
+// opensStream reports whether a handleConnected call is setting up a gossip stream to the peer,
+// or the peer's gossip stream is one this node opened.
+func (n *streamManager) opensStream(remotePeer peer.ID) bool {
+	n.streamsLock.Lock()
+	defer n.streamsLock.Unlock()
+	if _, opening := n.opening[remotePeer]; opening {
+		return true
+	}
+	stream, ok := n.streams[remotePeer]
+	return ok && stream.Stat().Direction == network.DirOutbound
+}
+
 // streamHandler is called by libp2p when a new stream is accepted
 func (n *streamManager) streamHandler(stream network.Stream) {
 	if !n.beginHandler() {
@@ -357,6 +381,15 @@ func (n *streamManager) streamHandler(stream network.Stream) {
 		if !n.host.ConnManager().IsProtected(remotePeer, cnmgrTag) {
 			n.log.Debugf("%s: ignoring incoming stream from non-dialed outgoing peer ID %s", stream.Conn().LocalPeer().String(), remotePeer.String())
 			stream.Close()
+			return
+		}
+		// Both nodes can open a gossip stream on this connection at the same time: the mesh
+		// sets gossip up on a connection it takes up whatever the peer IDs are, while the peer
+		// follows the peer ID ordering. The stream this node opened is the one to keep, so
+		// turn the peer's stream down before the handshake registers a gossip peer for it.
+		if n.opensStream(remotePeer) {
+			n.log.Debugf("%s: turning down a stream from %s, keeping the one opened here", stream.Conn().LocalPeer().String(), remotePeer.String())
+			_ = stream.Reset()
 			return
 		}
 	}
@@ -470,29 +503,77 @@ func (n *streamManager) Connected(net network.Network, conn network.Conn) {
 	n.endPeerAttempt(remotePeer)
 }
 
+// streamNegotiationTimeout bounds opening a gossip stream on a connection and selecting its
+// protocol. It matches the negotiation timeout of the libp2p host.
+const streamNegotiationTimeout = 10 * time.Second
+
+// newStreamOnConn opens a stream on conn and selects one of protos on it, in order of
+// preference. It never dials. It returns once ctx ends, with an error if the selection had
+// not completed by then, and it resets a stream it does not return.
+func newStreamOnConn(ctx context.Context, conn network.Conn, protos []protocol.ID) (network.Stream, error) {
+	stream, err := conn.NewStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// the selection reads and writes on the stream without a context: resetting the stream
+	// when ctx ends is what ends it
+	stop := context.AfterFunc(ctx, func() {
+		_ = stream.ResetWithError(network.StreamProtocolNegotiationFailed)
+	})
+	selected, err := multistream.SelectOneOf(protos, stream)
+	if !stop() {
+		// ctx ended and the stream is being reset. Report that in place of the reset error
+		// the selection returns, or of a selection that completed just before.
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = stream.ResetWithError(network.StreamProtocolNegotiationFailed)
+		return nil, fmt.Errorf("failed to negotiate protocol: %w", err)
+	}
+	if err = stream.SetProtocol(selected); err != nil {
+		_ = stream.ResetWithError(network.StreamResourceLimitExceeded)
+		return nil, err
+	}
+	return stream, nil
+}
+
 func (n *streamManager) handleConnected(conn network.Conn) {
 	remotePeer := conn.RemotePeer()
 	localPeer := n.host.ID()
 	n.beginPeerAttempt(remotePeer)
 	defer n.endConnAttempt(conn)
 
+	// The node sets up one gossip stream to a peer at a time. Two connections to the peer can
+	// reach this point together, and one gossip stream is enough.
 	n.streamsLock.Lock()
 	_, ok := n.streams[remotePeer]
+	if _, opening := n.opening[remotePeer]; opening {
+		ok = true
+	}
+	if !ok {
+		n.opening[remotePeer] = struct{}{}
+	}
 	n.streamsLock.Unlock()
 	if ok {
-		n.log.Debugf("%s: already have a stream to/from %s", localPeer.String(), remotePeer.String())
-		return // there's already an active stream with this peer for our protocol
+		n.log.Debugf("%s: already have or am opening a stream to/from %s", localPeer.String(), remotePeer.String())
+		return // the peer has a gossip stream, or another call is setting one up
 	}
+	defer func() {
+		n.streamsLock.Lock()
+		delete(n.opening, remotePeer)
+		n.streamsLock.Unlock()
+	}()
 
 	protos := []protocol.ID{}
 	for _, pair := range n.handlers {
 		protos = append(protos, pair.ProtoID)
 	}
-	// Open the stream on a connection we already have, and never dial. Without WithNoDial,
-	// host.NewStream dials the peer when conn has closed in the meantime, so a peer that only
-	// connected to us would be dialed back on a connection the mesh did not ask for.
-	ctx := network.WithNoDial(n.ctx, "gossip stream on an existing connection")
-	stream, err := n.host.NewStream(ctx, remotePeer, protos...)
+	// Open the stream on conn itself, the connection Connected chose. host.NewStream opens it
+	// on the peer's connection with the most streams, which can be another one, and dials the
+	// peer when it has none left.
+	ctx, cancel := context.WithTimeout(n.ctx, n.negotiationTimeout)
+	stream, err := n.openStream(ctx, conn, protos)
+	cancel()
 	if err != nil {
 		n.log.Infof("%s: failed to open stream to %s (%s): %v", localPeer.String(), remotePeer, conn.RemoteMultiaddr().String(), err)
 		return
