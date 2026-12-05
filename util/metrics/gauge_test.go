@@ -93,6 +93,25 @@ func TestMetricGauge(t *testing.T) {
 	}
 }
 
+func TestGaugeGetValueWithoutLabels(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	g := MakeGaugeUnregistered(MetricName{Name: "testgauge"})
+	emptyLabels := map[string]string{}
+	require.Zero(t, g.GetUint64ValueForLabels(nil))
+
+	g.Set(5)
+	require.Equal(t, uint64(5), g.GetUint64ValueForLabels(nil))
+	require.Equal(t, uint64(5), g.GetUint64ValueForLabels(emptyLabels))
+
+	g.SetLabels(7, nil)
+	require.Equal(t, uint64(12), g.GetUint64ValueForLabels(nil))
+	require.Equal(t, uint64(12), g.GetUint64ValueForLabels(emptyLabels))
+
+	g.Set(0)
+	require.Equal(t, uint64(7), g.GetUint64ValueForLabels(nil))
+}
+
 func TestGaugeLabels(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
