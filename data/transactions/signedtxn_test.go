@@ -310,6 +310,7 @@ func TestLogicSigSaltedKeySigFee(t *testing.T) {
 	}{
 		{"malformed args", []byte{0xc1}},
 		{"noncanonical empty args", []byte{0x90}},
+		{"chargeable args with trailing data", append(EncodeLogicSigArgs(LogicSigArgs{make([]byte, freeSize+1)}), 0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sksig := lsSKsigSigned

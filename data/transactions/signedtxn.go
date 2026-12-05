@@ -219,12 +219,7 @@ func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.Consens
 	for _, txad := range txgroup {
 		argsBytes += txad.SignedTxn.Lsig.ArgsLen()
 		if sksig := txad.SignedTxn.SKsig; sksig.IsLogicSig() {
-			// Charge the payload, excluding msgpack framing. Verification rejects
-			// malformed args, so they contribute nothing to this fee calculation.
-			args, err := DecodeLogicSigArgs(sksig.Signature)
-			if err == nil {
-				argsBytes += args.Len()
-			}
+			argsBytes += encodedLogicSigArgsLen(sksig.Signature)
 		}
 	}
 
