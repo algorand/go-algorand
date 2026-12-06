@@ -17,6 +17,7 @@
 package logic
 
 import (
+	"crypto/mldsa"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -3386,9 +3387,12 @@ func TestReturnTypes(t *testing.T) {
 		// falcon_verify's required pubkey length comes from its configuration
 		// immediate, so it can't be inferred from the opcode's proto.
 		"falcon_verify": ": byte 0x3456; byte 0x3456; byte 0x" + strings.Repeat("33", 1793) + "; falcon_verify FalconDet1024",
-		// A known PQSig scheme with a mismatched address returns false.
+		// A known SaltedKeySig scheme with a mismatched address returns false.
 		"verify_txn_sig": fmt.Sprintf(": byte 0x%x; byte 0x%s; verify_txn_sig",
-			protocol.Encode(&transactions.PQSig{Scheme: protocol.PQSchemeFalcon1024}), strings.Repeat("33", 32)),
+			protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}), strings.Repeat("33", 32)),
+		// Likewise mldsa_verify's signature and pubkey lengths.
+		"mldsa_verify": ": byte 0x3456; byte 0x" + strings.Repeat("33", mldsa.MLDSA44SignatureSize) +
+			"; byte 0x" + strings.Repeat("33", mldsa.MLDSA44PublicKeySize) + "; byte 0x; mldsa_verify MLDSA44",
 	}
 
 	/* Make sure the specialCmd tests the opcode in question */
@@ -3502,8 +3506,8 @@ func TestReturnTypes(t *testing.T) {
 
 				sep, aep := defaultEvalParams(tx0, tx1)
 				if name == "verify_txn_sig" {
-					enablePQSchemes(sep)
-					enablePQSchemes(aep)
+					enableSigSchemes(sep)
+					enableSigSchemes(aep)
 				}
 				ledger := aep.Ledger.(*Ledger)
 
@@ -3549,7 +3553,7 @@ func TestReturnTypes(t *testing.T) {
 				if m == ModeApp {
 					_, cx, err = EvalContract(ops.Program, 1, 300, aep)
 				} else {
-					_, cx, err = EvalSignatureFull(1, sep)
+					_, cx, err = EvalSignatureProgram(ops.Program, tx1.Lsig.Args, 1, sep)
 				}
 				// These little programs need not pass. We are just trying to
 				// examine cx.Stack for proper types/size after executing the
@@ -3839,7 +3843,7 @@ func TestPooledAppCallsVerifyOp(t *testing.T) {
 	call := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
 	// Simulate test with 2 grouped txn
 	testApps(t, []string{source, ""}, []transactions.SignedTxn{call, call}, nil, ledger,
-		exp(0, "dynamic cost budget exceeded, executing ed25519verify: local program cost was 5"))
+		exp(0, "dynamic cost budget exceeded, executing ed25519verify (1900): local program cost was 5"))
 
 	// Simulate test with 3 grouped txn
 	testApps(t, []string{source, "", ""}, []transactions.SignedTxn{call, call, call}, nil, ledger)

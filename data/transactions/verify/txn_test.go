@@ -102,16 +102,16 @@ func keypair() *crypto.SignatureSecrets {
 	return s
 }
 
-func makePQSignedTxn(t *testing.T, firstSeedByte byte) transactions.SignedTxn {
+func makeSKsigSignedTxn(t *testing.T, firstSeedByte byte) transactions.SignedTxn {
 	t.Helper()
 
-	return makePQSignedTxnForScheme(t, firstSeedByte, basics_testing.RandomPQTestScheme().Scheme)
+	return makeSKsigSignedTxnForScheme(t, firstSeedByte, basics_testing.RandomSigSchemeTest().Scheme)
 }
 
-func makePQSignedTxnForScheme(t *testing.T, firstSeedByte byte, scheme protocol.PQScheme) transactions.SignedTxn {
+func makeSKsigSignedTxnForScheme(t *testing.T, firstSeedByte byte, scheme protocol.SigScheme) transactions.SignedTxn {
 	t.Helper()
 
-	signer, authorizer, pqSig := makePQSigFieldsForScheme(t, firstSeedByte, scheme)
+	signer, authorizer, sksig := makeSaltedKeySigFieldsForScheme(t, firstSeedByte, scheme)
 
 	var receiver basics.Address
 	receiver[0] = 1
@@ -119,26 +119,26 @@ func makePQSignedTxnForScheme(t *testing.T, firstSeedByte byte, scheme protocol.
 
 	signature, err := signer.Sign(txn)
 	require.NoError(t, err)
-	pqSig.Signature = signature
+	sksig.Signature = signature
 
 	return transactions.SignedTxn{
 		Txn:   txn,
-		PQsig: pqSig,
+		SKsig: sksig,
 	}
 }
 
-// invalidPQSigErrText is the verification failure message for pqSig's scheme.
-func invalidPQSigErrText(pqSig transactions.PQSig) string {
-	if pqSig.Batched() {
+// invalidSaltedKeySigErrText is the verification failure message for sksig's scheme.
+func invalidSaltedKeySigErrText(sksig transactions.SaltedKeySig) string {
+	if sksig.Batched() {
 		return crypto.ErrBatchHasFailedSigs.Error()
 	}
 	return crypto.ErrSigInvalid.Error()
 }
 
-func makePQSigForTxn(t *testing.T, firstSeedByte byte, txn *transactions.Transaction) (basics.Address, transactions.PQSig) {
+func makeSaltedKeySigForTxn(t *testing.T, firstSeedByte byte, txn *transactions.Transaction) (basics.Address, transactions.SaltedKeySig) {
 	t.Helper()
 
-	signer, authorizer, pqSig := makePQSigFields(t, firstSeedByte)
+	signer, authorizer, sksig := makeSaltedKeySigFields(t, firstSeedByte)
 
 	var signature []byte
 	var err error
@@ -146,52 +146,52 @@ func makePQSigForTxn(t *testing.T, firstSeedByte byte, txn *transactions.Transac
 		signature, err = signer.Sign(*txn)
 		require.NoError(t, err)
 	}
-	pqSig.Signature = signature
+	sksig.Signature = signature
 
-	return authorizer, pqSig
+	return authorizer, sksig
 }
 
-func makePQSigFields(t *testing.T, firstSeedByte byte) (basics_testing.PQSigner, basics.Address, transactions.PQSig) {
+func makeSaltedKeySigFields(t *testing.T, firstSeedByte byte) (basics_testing.SigSchemeSigner, basics.Address, transactions.SaltedKeySig) {
 	t.Helper()
 
 	// Randomly choose a supported scheme for the test.
-	return makePQSigFieldsForScheme(t, firstSeedByte, basics_testing.RandomPQTestScheme().Scheme)
+	return makeSaltedKeySigFieldsForScheme(t, firstSeedByte, basics_testing.RandomSigSchemeTest().Scheme)
 }
 
-func makePQSigFieldsForScheme(t *testing.T, firstSeedByte byte, scheme protocol.PQScheme) (basics_testing.PQSigner, basics.Address, transactions.PQSig) {
+func makeSaltedKeySigFieldsForScheme(t *testing.T, firstSeedByte byte, scheme protocol.SigScheme) (basics_testing.SigSchemeSigner, basics.Address, transactions.SaltedKeySig) {
 	t.Helper()
 
-	acct := basics_testing.MakePQTestAccount(t, firstSeedByte, scheme)
+	acct := basics_testing.MakeSaltedKeySigTestAccount(t, firstSeedByte, scheme)
 
-	return acct.Signer, acct.Address, transactions.PQSig{
+	return acct.Signer, acct.Address, transactions.SaltedKeySig{
 		Scheme:    acct.Scheme,
 		Salt:      acct.Salt,
 		PublicKey: acct.PublicKey,
 	}
 }
 
-func makePQDelegatedLogicSigTxn(t *testing.T, firstSeedByte byte) transactions.SignedTxn {
+func makeSaltedKeySigDelegatedLogicSigTxn(t *testing.T, firstSeedByte byte) transactions.SignedTxn {
 	t.Helper()
 
-	return makePQDelegatedLogicSigTxnForScheme(t, firstSeedByte, basics_testing.RandomPQTestScheme().Scheme)
+	return makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, firstSeedByte, basics_testing.RandomSigSchemeTest().Scheme)
 }
 
-func makePQDelegatedLogicSigTxnForScheme(t *testing.T, firstSeedByte byte, scheme protocol.PQScheme) transactions.SignedTxn {
+func makeSaltedKeySigDelegatedLogicSigTxnForScheme(t *testing.T, firstSeedByte byte, scheme protocol.SigScheme) transactions.SignedTxn {
 	t.Helper()
 
-	signer, authorizer, pqSig := makePQSigFieldsForScheme(t, firstSeedByte, scheme)
+	signer, authorizer, sksig := makeSaltedKeySigFieldsForScheme(t, firstSeedByte, scheme)
 	ops, err := logic.AssembleStringWithVersion("int 1", 1)
 	require.NoError(t, err)
 
-	signature, err := signer.Sign(logic.PQDelegatedProgram{Addr: authorizer, Program: ops.Program})
+	signature, err := signer.Sign(logic.SKsigDelegatedProgram{Addr: authorizer, Program: ops.Program})
 	require.NoError(t, err)
-	pqSig.Signature = signature
+	sksig.Signature = signature
 
 	return transactions.SignedTxn{
 		Txn: createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, authorizer, basics.Address{1}),
 		Lsig: transactions.LogicSig{
 			Logic: ops.Program,
-			PQsig: pqSig,
+			SKsig: sksig,
 		},
 	}
 }
@@ -266,13 +266,13 @@ func generateMultiSigTxn(numTxs, numAccs int, blockRound basics.Round, t *testin
 		signed[i].Txn = txs[i]
 
 		// create multi sig that 2 out of 3 has signed the txn
-		var sigs [2]crypto.MultisigSig
+		var sigs [2]transactions.MultisigSig
 		for j := 0; j < 2; j++ {
-			msig, err := crypto.MultisigSign(txs[i], crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
+			msig, err := transactions.MultisigSign(txs[i], crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
 			require.NoError(t, err)
 			sigs[j] = msig
 		}
-		msig, err := crypto.MultisigAssemble(sigs[:])
+		msig, err := transactions.MultisigAssemble(sigs[:])
 		require.NoError(t, err)
 		signed[i].Msig = msig
 		u += 100
@@ -291,7 +291,7 @@ func generateMultiSigAccounts(t *testing.T, numAccs int) ([]*crypto.SignatureSec
 
 	// create multiAccounts
 	for i := 0; i < numAccs; i += 3 {
-		multiSigAdd, err := crypto.MultisigAddrGen(1, 2, pks[i:i+3])
+		multiSigAdd, err := transactions.MultisigAddrGen(1, 2, pks[i:i+3])
 		require.NoError(t, err)
 		multiAddress[i/3] = basics.Address(multiSigAdd)
 	}
@@ -385,10 +385,10 @@ func TestTxnValidationEncodeDecode(t *testing.T) {
 	}
 }
 
-func TestTxnValidationPQSig(t *testing.T) {
+func TestTxnValidationSaltedKeySig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	stxn := makePQSignedTxn(t, 0)
+	stxn := makeSKsigSignedTxn(t, 0)
 	dummyLedger := DummyLedgerForSignature{}
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 
@@ -396,41 +396,41 @@ func TestTxnValidationPQSig(t *testing.T) {
 	require.NoError(t, err)
 
 	disabledBlkHdr := createDummyBlockHeader(protocol.ConsensusV41)
-	require.False(t, config.Consensus[disabledBlkHdr.CurrentProtocol].PQSchemeEnabled(stxn.PQsig.Scheme))
+	require.False(t, transactions.SigSchemeEnabled(config.Consensus[disabledBlkHdr.CurrentProtocol], stxn.SKsig.Scheme))
 
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
-	require.ErrorIs(t, err, crypto.ErrPQSchemeNotEnabled)
+	require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 	requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
 }
 
-func TestTxnValidationEd25519PQSig(t *testing.T) {
+func TestTxnValidationEd25519SaltedKeySig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
-	stxn := makePQSignedTxnForScheme(t, 0, protocol.PQSchemeEd25519)
+	stxn := makeSKsigSignedTxnForScheme(t, 0, protocol.SigSchemeEd25519)
 
 	_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.NoError(t, err)
 
-	stxn.PQsig.Signature = slices.Clone(stxn.PQsig.Signature)
-	stxn.PQsig.Signature[0] ^= 1
+	stxn.SKsig.Signature = slices.Clone(stxn.SKsig.Signature)
+	stxn.SKsig.Signature[0] ^= 1
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 }
 
-func TestTxnValidationEd25519PQDelegatedLogicSig(t *testing.T) {
+func TestTxnValidationEd25519SaltedKeySigDelegatedLogicSig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
-	stxn := makePQDelegatedLogicSigTxnForScheme(t, 1, protocol.PQSchemeEd25519)
+	stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 1, protocol.SigSchemeEd25519)
 
 	_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.NoError(t, err)
 
-	stxn.Lsig.PQsig.Signature = slices.Clone(stxn.Lsig.PQsig.Signature)
-	stxn.Lsig.PQsig.Signature[0] ^= 1
+	stxn.Lsig.SKsig.Signature = slices.Clone(stxn.Lsig.SKsig.Signature)
+	stxn.Lsig.SKsig.Signature[0] ^= 1
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 	requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
@@ -440,8 +440,8 @@ func TestTxnValidationMixedEd25519Batch(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	regularSigner := keypair()
-	edSigner, edAuthorizer, edPQSig := makePQSigFieldsForScheme(t, 2, protocol.PQSchemeEd25519)
-	falconSigner, falconAuthorizer, falconPQSig := makePQSigFieldsForScheme(t, 3, protocol.PQSchemeFalcon1024)
+	edSigner, edAuthorizer, edSaltedKeySig := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeEd25519)
+	falconSigner, falconAuthorizer, falconSaltedKeySig := makeSaltedKeySigFieldsForScheme(t, 3, protocol.SigSchemeFalcon1024)
 	minFee := config.Consensus[protocol.ConsensusFuture].MinTxnFee
 	txns := []transactions.Transaction{
 		createPayTransaction(minFee, 40, 60, 1, basics.Address(regularSigner.SignatureVerifier), basics.Address{1}),
@@ -459,26 +459,26 @@ func TestTxnValidationMixedEd25519Batch(t *testing.T) {
 
 	edSignature, err := edSigner.Sign(txns[1])
 	require.NoError(t, err)
-	edPQSig.Signature = edSignature
+	edSaltedKeySig.Signature = edSignature
 	falconSignature, err := falconSigner.Sign(txns[2])
 	require.NoError(t, err)
-	falconPQSig.Signature = falconSignature
+	falconSaltedKeySig.Signature = falconSignature
 	stxns := []transactions.SignedTxn{
 		txns[0].Sign(regularSigner),
-		{Txn: txns[1], PQsig: edPQSig},
-		{Txn: txns[2], PQsig: falconPQSig},
+		{Txn: txns[1], SKsig: edSaltedKeySig},
+		{Txn: txns[2], SKsig: falconSaltedKeySig},
 	}
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	_, err = TxnGroup(stxns, &blkHdr, nil, &DummyLedgerForSignature{})
 	require.NoError(t, err)
 
-	stxns[1].PQsig.Signature[0] ^= 1
+	stxns[1].SKsig.Signature[0] ^= 1
 	_, err = TxnGroup(stxns, &blkHdr, nil, &DummyLedgerForSignature{})
 	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 }
 
-func TestTxnValidationEd25519PQSigRejectsWrongLengths(t *testing.T) {
+func TestTxnValidationEd25519SaltedKeySigRejectsWrongLengths(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	tests := []struct {
@@ -486,76 +486,262 @@ func TestTxnValidationEd25519PQSigRejectsWrongLengths(t *testing.T) {
 		mutate func(*transactions.SignedTxn)
 	}{
 		{"public-key", func(stxn *transactions.SignedTxn) {
-			stxn.PQsig.PublicKey = slices.Clone(stxn.PQsig.PublicKey[:len(stxn.PQsig.PublicKey)-1])
-			stxn.Txn.Sender = stxn.PQsig.Address()
+			stxn.SKsig.PublicKey = slices.Clone(stxn.SKsig.PublicKey[:len(stxn.SKsig.PublicKey)-1])
+			stxn.Txn.Sender = stxn.SKsig.Address()
 		}},
 		{"signature", func(stxn *transactions.SignedTxn) {
-			stxn.PQsig.Signature = slices.Clone(stxn.PQsig.Signature[:len(stxn.PQsig.Signature)-1])
+			stxn.SKsig.Signature = slices.Clone(stxn.SKsig.Signature[:len(stxn.SKsig.Signature)-1])
 		}},
 	}
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			stxn := makePQSignedTxnForScheme(t, 4, protocol.PQSchemeEd25519)
+			stxn := makeSKsigSignedTxnForScheme(t, 4, protocol.SigSchemeEd25519)
 			test.mutate(&stxn)
 			_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})
-			require.ErrorContains(t, err, "pq signature validation failed")
+			require.ErrorContains(t, err, "salted-key signature validation failed")
 			require.ErrorIs(t, err, crypto.ErrSigInvalid)
 			requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
 		})
 	}
 }
 
-// TestTxnValidationPQSigSchemeBoundary pins the per-scheme enablement boundary
+// TestTxnValidationSaltedKeySigSchemeBoundary pins the per-scheme enablement boundary
 // at the released ConsensusV42, where only falcon-1024 is enabled.
-func TestTxnValidationPQSigSchemeBoundary(t *testing.T) {
+func TestTxnValidationSaltedKeySigSchemeBoundary(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	v42 := config.Consensus[protocol.ConsensusV42]
-	require.True(t, v42.PQSchemeEnabled(protocol.PQSchemeFalcon1024))
-	require.False(t, v42.PQSchemeEnabled(protocol.PQSchemeFalcon512))
-	require.False(t, v42.PQSchemeEnabled(protocol.PQSchemeEd25519))
+	require.True(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeFalcon1024))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeFalcon512))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeEd25519))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA44))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA65))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA87))
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusV42)
 	dummyLedger := DummyLedgerForSignature{}
 
 	// Falcon-1024 is the positive control; the loop below covers schemes disabled in v42.
 	t.Run("falcon-1024-txn", func(t *testing.T) {
-		stxn := makePQSignedTxnForScheme(t, 0, protocol.PQSchemeFalcon1024)
+		stxn := makeSKsigSignedTxnForScheme(t, 0, protocol.SigSchemeFalcon1024)
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 		require.NoError(t, err)
 	})
 
 	t.Run("falcon-1024-lsig", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxnForScheme(t, 1, protocol.PQSchemeFalcon1024)
+		stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 1, protocol.SigSchemeFalcon1024)
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 		require.NoError(t, err)
 	})
 
-	for i, scheme := range []protocol.PQScheme{protocol.PQSchemeFalcon512, protocol.PQSchemeEd25519} {
+	for i, scheme := range []protocol.SigScheme{
+		protocol.SigSchemeFalcon512, protocol.SigSchemeEd25519,
+		protocol.SigSchemeMLDSA44, protocol.SigSchemeMLDSA65, protocol.SigSchemeMLDSA87,
+	} {
 		t.Run(scheme.String()+"-txn", func(t *testing.T) {
-			stxn := makePQSignedTxnForScheme(t, byte(i+2), scheme)
+			stxn := makeSKsigSignedTxnForScheme(t, byte(i+2), scheme)
 
 			_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-			require.ErrorContains(t, err, "pq signature validation failed")
-			require.ErrorIs(t, err, crypto.ErrPQSchemeNotEnabled)
+			require.ErrorContains(t, err, "salted-key signature validation failed")
+			require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 			requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
 		})
 
 		t.Run(scheme.String()+"-lsig", func(t *testing.T) {
-			stxn := makePQDelegatedLogicSigTxnForScheme(t, byte(i+4), scheme)
+			stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, byte(i+4), scheme)
 
 			_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-			require.ErrorContains(t, err, "pq delegated logic signature validation failed")
-			require.ErrorIs(t, err, crypto.ErrPQSchemeNotEnabled)
+			require.ErrorContains(t, err, "salted-key signature delegation validation failed")
+			require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 			requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
 		})
 	}
 }
 
-func TestTxnValidationPQSigWithAuthAddr(t *testing.T) {
+// amendTxGroupID sets the group ID that a group of more than one transaction
+// must carry.
+func amendTxGroupID(stxns []transactions.SignedTxn) []transactions.SignedTxn {
+	var group transactions.TxGroup
+	for i := range stxns {
+		group.TxGroupHashes = append(group.TxGroupHashes, crypto.Digest(stxns[i].ID()))
+	}
+	groupID := crypto.HashObj(group)
+	for i := range stxns {
+		stxns[i].Txn.Group = groupID
+	}
+	return stxns
+}
+
+// makeSaltedLogicSigTxn builds a transaction authorized by an ls-scheme SaltedKeySig: the
+// program stands in for the public key, its encoded arguments for the
+// signature, and the address commits to both scheme and program.
+func makeSaltedLogicSigTxn(t *testing.T, source string, args transactions.LogicSigArgs) transactions.SignedTxn {
+	t.Helper()
+
+	ops, err := logic.AssembleString(source)
+	require.NoError(t, err)
+
+	salt, authorizer, err := basics.CanonicalAddressSalt(protocol.SigSchemeLogicSig, ops.Program)
+	require.NoError(t, err)
+
+	return transactions.SignedTxn{
+		Txn: createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, authorizer, basics.Address{1}),
+		SKsig: transactions.SaltedKeySig{
+			Scheme:    protocol.SigSchemeLogicSig,
+			Salt:      salt,
+			PublicKey: ops.Program,
+			Signature: transactions.EncodeLogicSigArgs(args),
+		},
+	}
+}
+
+func TestTxnValidationLogicSigSaltedKeySig(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	dummyLedger := DummyLedgerForSignature{}
+	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+
+	// A program with no arguments authorizes on its own. Its empty Signature is
+	// a complete proof, not a missing one.
+	stxn := makeSaltedLogicSigTxn(t, "int 1", nil)
+	require.Empty(t, stxn.SKsig.Signature)
+	_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+	require.NoError(t, err)
+
+	// The arguments reach the program's arg opcodes.
+	withArgs := makeSaltedLogicSigTxn(t, `arg 0; byte "open"; ==`, transactions.LogicSigArgs{[]byte("open")})
+	_, err = TxnGroup([]transactions.SignedTxn{withArgs}, &blkHdr, nil, &dummyLedger)
+	require.NoError(t, err)
+
+	// Anyone may rewrite the arguments, since nothing signs them, but only the
+	// ones the program accepts get it to approve.
+	wrongArgs := withArgs
+	wrongArgs.SKsig.Signature = transactions.EncodeLogicSigArgs(transactions.LogicSigArgs{[]byte("shut")})
+	_, err = TxnGroup([]transactions.SignedTxn{wrongArgs}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "rejected by logic")
+	requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
+
+	// SaltedKeySig lsig args, are paddable like Lsig.Args and the rule against unread
+	// arguments applies to them too.
+	padded := withArgs
+	padded.SKsig.Signature = transactions.EncodeLogicSigArgs(transactions.LogicSigArgs{[]byte("open"), []byte("junk")})
+	require.Equal(t, withArgs.ID(), padded.ID())
+	_, err = TxnGroup([]transactions.SignedTxn{padded}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "arg[1] of 2 was not accessed")
+	requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
+
+	// An unread argument below the highest one read must be empty.
+	skips := makeSaltedLogicSigTxn(t, `arg 1; byte "open"; ==`, transactions.LogicSigArgs{{}, []byte("open")})
+	_, err = TxnGroup([]transactions.SignedTxn{skips}, &blkHdr, nil, &dummyLedger)
+	require.NoError(t, err)
+	skips.SKsig.Signature = transactions.EncodeLogicSigArgs(transactions.LogicSigArgs{[]byte("junk"), []byte("open")})
+	_, err = TxnGroup([]transactions.SignedTxn{skips}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "arg[0] of 2 was not accessed")
+
+	// A rejecting program authorizes nothing, even though its address is right.
+	reject := makeSaltedLogicSigTxn(t, "int 0", nil)
+	_, err = TxnGroup([]transactions.SignedTxn{reject}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "rejected by logic")
+
+	// The address commits to the program, so another program cannot spend here.
+	swapped := stxn
+	other, err := logic.AssembleString("int 1; int 1; &&")
+	require.NoError(t, err)
+	swapped.SKsig.PublicKey = other.Program
+	_, err = TxnGroup([]transactions.SignedTxn{swapped}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "authorizer mismatch")
+
+	// Nor does the same program under a different salt.
+	resalted := stxn
+	resalted.SKsig.Salt++
+	_, err = TxnGroup([]transactions.SignedTxn{resalted}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "authorizer mismatch")
+
+	// Arguments must be canonically encoded, since nothing signs them and one
+	// set of arguments must not have several spellings.
+	noncanonical := stxn
+	noncanonical.SKsig.Signature = []byte{0x90} // an empty array, which is no args
+	_, err = TxnGroup([]transactions.SignedTxn{noncanonical}, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "not canonically encoded")
+
+	disabledBlkHdr := createDummyBlockHeader(protocol.ConsensusV42)
+	require.False(t, config.Consensus[disabledBlkHdr.CurrentProtocol].EnableSigSchemeLogicSig)
+	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "not enabled")
+}
+
+// TestLogicSigSaltedKeySigArgAccessGating checks that the rule against unread
+// arguments applies to an ls-scheme SaltedKeySig only where consensus requires it. The
+// two are enabled together in vFuture, but they are separate parameters, so a
+// version that enabled ls without the rule would let its arguments be padded,
+// just as Lsig.Args could be before the rule.
+func TestLogicSigSaltedKeySigArgAccessGating(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	// Not parallel: this registers a consensus version, and parallel tests read
+	// config.Consensus.
+
+	lenient := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, lenient.EnableSigSchemeLogicSig)
+	require.True(t, lenient.RequireLogicSigArgAccess)
+	lenient.RequireLogicSigArgAccess = false
+	lenientVersion := protocol.ConsensusVersion("test-ls-without-arg-access")
+	config.Consensus[lenientVersion] = lenient
+	defer delete(config.Consensus, lenientVersion)
+
+	dummyLedger := DummyLedgerForSignature{}
+	padded := makeSaltedLogicSigTxn(t, `arg 0; byte "open"; ==`,
+		transactions.LogicSigArgs{[]byte("open"), []byte("junk")})
+
+	lenientHdr := createDummyBlockHeader(lenientVersion)
+	_, err := TxnGroup([]transactions.SignedTxn{padded}, &lenientHdr, nil, &dummyLedger)
+	require.NoError(t, err)
+
+	strictHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	_, err = TxnGroup([]transactions.SignedTxn{padded}, &strictHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "arg[1] of 2 was not accessed")
+	requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
+}
+
+// TestLogicSigSaltedKeySigBudget checks that an ls-scheme program draws on the group's
+// pooled LogicSig budget. NewSigEvalParams decides whether to allocate that pool
+// by looking for programs, and an ls transaction carries one with an empty Lsig,
+// so a pool it does not count would leave each program a fresh unpooled budget.
+func TestLogicSigSaltedKeySigBudget(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	dummyLedger := DummyLedgerForSignature{}
+	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.EnableLogicSigCostPooling)
+
+	budget := func(cost uint64) transactions.SignedTxn {
+		return makeSaltedLogicSigTxn(t, fmt.Sprintf("#pragma version 6\nglobal OpcodeBudget; int %d; ==", cost), nil)
+	}
+
+	// In a group of two the pool is twice LogicSigMaxCost, less the cost of the
+	// global opcode itself. The first program sees the whole pool and the second
+	// sees what the first left, three opcodes later.
+	pooled := 2*proto.LogicSigMaxCost - 1
+	group := amendTxGroupID([]transactions.SignedTxn{budget(pooled), budget(pooled - 3)})
+	_, err := TxnGroup(group, &blkHdr, nil, &dummyLedger)
+	require.NoError(t, err)
+
+	// Had the pool not been allocated, each program would have started from a
+	// fresh LogicSigMaxCost of its own.
+	// The note keeps the two otherwise identical transactions from being
+	// rejected as duplicates before either program runs.
+	unpooled := proto.LogicSigMaxCost - 1
+	second := budget(unpooled)
+	second.Txn.Note = []byte{1}
+	group = amendTxGroupID([]transactions.SignedTxn{budget(unpooled), second})
+	_, err = TxnGroup(group, &blkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "rejected by logic")
+}
+
+func TestTxnValidationSaltedKeySigWithAuthAddr(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	_, addrs, _ := generateAccounts(3)
@@ -563,12 +749,12 @@ func TestTxnValidationPQSigWithAuthAddr(t *testing.T) {
 	dummyLedger := DummyLedgerForSignature{}
 
 	txn := createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, addrs[0], addrs[1])
-	pqAuthorizer, pqSig := makePQSigForTxn(t, 8, &txn)
+	saltedAuthorizer, sksig := makeSaltedKeySigForTxn(t, 8, &txn)
 
 	stxn := transactions.SignedTxn{
 		Txn:      txn,
-		AuthAddr: pqAuthorizer,
-		PQsig:    pqSig,
+		AuthAddr: saltedAuthorizer,
+		SKsig:    sksig,
 	}
 
 	_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
@@ -577,18 +763,18 @@ func TestTxnValidationPQSigWithAuthAddr(t *testing.T) {
 	stxn.AuthAddr = basics.Address{}
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
-	require.ErrorContains(t, err, "pq signature authorizer mismatch")
+	require.ErrorContains(t, err, "salted-key signature authorizer mismatch")
 }
 
-func TestTxnValidationEd25519SigWithPQSenderAuthAddr(t *testing.T) {
+func TestTxnValidationEd25519SigWithSaltedSenderAuthAddr(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	secrets, addrs, _ := generateAccounts(2)
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
 
-	pqSender, _ := makePQSigForTxn(t, 9, nil)
-	txn := createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, pqSender, addrs[1])
+	saltedSender, _ := makeSaltedKeySigForTxn(t, 9, nil)
+	txn := createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, saltedSender, addrs[1])
 
 	stxn := txn.Sign(secrets[0])
 	require.Equal(t, addrs[0], stxn.AuthAddr)
@@ -601,10 +787,10 @@ func TestTxnValidationEd25519SigWithPQSenderAuthAddr(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestTxnValidationPQSigEncodeDecode(t *testing.T) {
+func TestTxnValidationSaltedKeySigEncodeDecode(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	stxn := makePQSignedTxn(t, 1)
+	stxn := makeSKsigSignedTxn(t, 1)
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
 
@@ -613,152 +799,157 @@ func TestTxnValidationPQSigEncodeDecode(t *testing.T) {
 	var decoded transactions.SignedTxn
 	require.NoError(t, protocol.Decode(encoded, &decoded))
 	require.Equal(t, stxn.Txn, decoded.Txn)
-	require.True(t, stxn.PQsig.Equal(decoded.PQsig))
+	require.True(t, stxn.SKsig.Equal(decoded.SKsig))
 
 	_, err := TxnGroup([]transactions.SignedTxn{decoded}, &blkHdr, nil, &dummyLedger)
 	require.NoError(t, err)
 }
 
-func TestTxnValidationPQSigRejectsMalformedProof(t *testing.T) {
+func TestTxnValidationSaltedKeySigRejectsMalformedProof(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
 
 	t.Run("public-key", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 2)
-		stxn.PQsig.PublicKey = slices.Clone(stxn.PQsig.PublicKey[:len(stxn.PQsig.PublicKey)-1])
-		stxn.Txn.Sender = stxn.PQsig.Address()
+		stxn := makeSKsigSignedTxn(t, 2)
+		stxn.SKsig.PublicKey = slices.Clone(stxn.SKsig.PublicKey[:len(stxn.SKsig.PublicKey)-1])
+		stxn.Txn.Sender = stxn.SKsig.Address()
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
-		require.ErrorContains(t, err, "pq signature validation failed")
+		require.ErrorContains(t, err, "salted-key signature validation failed")
 	})
 
 	t.Run("signature", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 3)
-		stxn.PQsig.Signature = make([]byte, crypto.MaxPQSignatureSize+1)
+		stxn := makeSKsigSignedTxn(t, 3)
+		stxn.SKsig.Signature = make([]byte, transactions.SaltedKeySigMaxSize()+1)
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
-		require.ErrorContains(t, err, "pq signature validation failed")
+		require.ErrorContains(t, err, "salted-key signature validation failed")
 	})
 }
 
-func TestTxnValidationPQDelegatedLogicSig(t *testing.T) {
+func TestTxnValidationSaltedKeySigDelegatedLogicSig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
 
-	stxn := makePQDelegatedLogicSigTxn(t, 10)
+	stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 10)
 	_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.NoError(t, err)
 
-	stxn = makePQDelegatedLogicSigTxn(t, 11)
+	stxn = makeSaltedKeySigDelegatedLogicSigTxn(t, 11)
 	_, addrs, _ := generateAccounts(1)
 	stxn.Txn.Sender = addrs[0]
-	stxn.AuthAddr = stxn.Lsig.PQsig.Address()
+	stxn.AuthAddr = stxn.Lsig.SKsig.Address()
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	require.NoError(t, err)
 }
 
-func TestTxnValidationPQDelegatedLogicSigRejectsInvalidProof(t *testing.T) {
+func TestTxnValidationSaltedKeySigDelegatedLogicSigRejectsInvalidProof(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	disabledBlkHdr := createDummyBlockHeader(protocol.ConsensusV41)
 	dummyLedger := DummyLedgerForSignature{}
 
-	requireLogicPQSigError := func(t *testing.T, err error, contains string) {
+	requireLogicSaltedKeySigError := func(t *testing.T, err error, contains string) {
 		t.Helper()
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
 		if !errors.Is(err, crypto.ErrBatchHasFailedSigs) {
-			require.ErrorContains(t, err, "pq delegated logic signature validation failed")
+			require.ErrorContains(t, err, "salted-key signature delegation validation failed")
 		}
 		require.ErrorContains(t, err, contains)
 	}
 
-	t.Run("wrong-authorizer", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 12)
-		stxn.Txn.Sender = basics.Address{2}
+	for _, ts := range basics_testing.SigSchemeTests {
+		scheme := ts.Scheme
+		t.Run(ts.Name, func(t *testing.T) {
+			t.Run("wrong-authorizer", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 12, scheme)
+				stxn.Txn.Sender = basics.Address{2}
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, "pq signature authorizer mismatch")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
+			})
 
-	t.Run("wrong-program", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 13)
-		ops, err := logic.AssembleStringWithVersion("int 2", 1)
-		require.NoError(t, err)
-		stxn.Lsig.Logic = ops.Program
+			t.Run("wrong-program", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 13, scheme)
+				ops, err := logic.AssembleStringWithVersion("int 2", 1)
+				require.NoError(t, err)
+				stxn.Lsig.Logic = ops.Program
 
-		_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, invalidPQSigErrText(stxn.Lsig.PQsig))
-	})
+				_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
 
-	t.Run("wrong-signature", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 14)
-		stxn.Lsig.PQsig.Signature[0] ^= 1
+			t.Run("wrong-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 14, scheme)
+				stxn.Lsig.SKsig.Signature[0] ^= 1
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, invalidPQSigErrText(stxn.Lsig.PQsig))
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
 
-	t.Run("malformed-public-key", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 15)
-		stxn.Lsig.PQsig.PublicKey = slices.Clone(stxn.Lsig.PQsig.PublicKey[:len(stxn.Lsig.PQsig.PublicKey)-1])
+			t.Run("malformed-public-key", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 15, scheme)
+				stxn.Lsig.SKsig.PublicKey = slices.Clone(stxn.Lsig.SKsig.PublicKey[:len(stxn.Lsig.SKsig.PublicKey)-1])
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, "pq signature authorizer mismatch")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
+			})
 
-	t.Run("empty-signature", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 16)
-		stxn.Lsig.PQsig.Signature = nil
+			t.Run("empty-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 16, scheme)
+				stxn.Lsig.SKsig.Signature = nil
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, "pq signature is empty")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature is empty")
+			})
 
-	t.Run("malformed-signature", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 17)
-		stxn.Lsig.PQsig.Signature = make([]byte, crypto.MaxPQSignatureSize+1)
+			t.Run("malformed-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 17, scheme)
+				stxn.Lsig.SKsig.Signature = make([]byte, transactions.SaltedKeySigMaxSize()+1)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, crypto.ErrSigInvalid.Error())
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "too large for scheme")
+			})
 
-	t.Run("disabled-scheme", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 18)
+			t.Run("disabled-scheme", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 18, scheme)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, crypto.ErrPQSchemeNotEnabled.Error())
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, transactions.ErrSigSchemeNotEnabled.Error())
+			})
 
-	t.Run("replay-different-salt", func(t *testing.T) {
-		stxn := makePQDelegatedLogicSigTxn(t, 19)
-		originalAuthorizer := stxn.Lsig.PQsig.Address()
-		stxn.Lsig.PQsig.Salt++
-		stxn.Txn.Sender = stxn.Lsig.PQsig.Address()
-		require.NotEqual(t, originalAuthorizer, stxn.Txn.Sender)
+			t.Run("replay-different-salt", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 19, scheme)
+				originalAuthorizer := stxn.Lsig.SKsig.Address()
+				stxn.Lsig.SKsig.Salt++
+				stxn.Txn.Sender = stxn.Lsig.SKsig.Address()
+				require.NotEqual(t, originalAuthorizer, stxn.Txn.Sender)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicPQSigError(t, err, invalidPQSigErrText(stxn.Lsig.PQsig))
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
+		})
+	}
 }
 
-func TestTxnValidationPQDelegatedLogicSigSignsRawProgram(t *testing.T) {
+func TestTxnValidationSaltedKeySigDelegatedLogicSigSignsRawProgram(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 	dummyLedger := DummyLedgerForSignature{}
 
-	signer, authorizer, pqSig := makePQSigFields(t, 20)
+	signer, authorizer, sksig := makeSaltedKeySigFields(t, 20)
 	ops, err := logic.AssembleStringWithVersion("int 1", 1)
 	require.NoError(t, err)
 
-	delegation := logic.PQDelegatedProgram{Addr: authorizer, Program: ops.Program}
+	delegation := logic.SKsigDelegatedProgram{Addr: authorizer, Program: ops.Program}
 	rawSignature, err := signer.SignBytes(crypto.HashRep(delegation))
 	require.NoError(t, err)
 
@@ -768,12 +959,12 @@ func TestTxnValidationPQDelegatedLogicSigSignsRawProgram(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, viaSign, rawSignature)
 
-	pqSig.Signature = rawSignature
+	sksig.Signature = rawSignature
 	stxn := transactions.SignedTxn{
 		Txn: createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, authorizer, basics.Address{1}),
 		Lsig: transactions.LogicSig{
 			Logic: ops.Program,
-			PQsig: pqSig,
+			SKsig: sksig,
 		},
 	}
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
@@ -787,10 +978,10 @@ func TestTxnValidationPQDelegatedLogicSigSignsRawProgram(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, digestSignature, rawSignature)
 
-	stxn.Lsig.PQsig.Signature = digestSignature
+	stxn.Lsig.SKsig.Signature = digestSignature
 	_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 	requireTxGroupErrorReason(t, err, TxGroupErrorReasonLogicSigFailed)
-	require.ErrorContains(t, err, invalidPQSigErrText(pqSig))
+	require.ErrorContains(t, err, invalidSaltedKeySigErrText(sksig))
 }
 
 func TestTxnValidationEmptySig(t *testing.T) {
@@ -804,7 +995,7 @@ func TestTxnValidationEmptySig(t *testing.T) {
 		}
 
 		txn.Sig = crypto.Signature{}
-		txn.Msig = crypto.MultisigSig{}
+		txn.Msig = transactions.MultisigSig{}
 		txn.Lsig = transactions.LogicSig{}
 		if verifyTxnGroup([]transactions.SignedTxn{txn}, blockHeader) == nil {
 			t.Errorf("transaction %#v verified without sig", txn)
@@ -1301,8 +1492,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Sig = tmpSig
 
 	///// Sig + multiSig
-	txnGroups[0][0].Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1319,8 +1510,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	///// MultiSig + logic
 	txnGroups[0][0].Sig = crypto.Signature{}
 	txnGroups[0][0].Lsig.Logic = op.Program
-	txnGroups[0][0].Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1334,8 +1525,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Sig = crypto.Signature{}
 	txnGroups[0][0].Lsig.Logic = op.Program
 	txnGroups[0][0].Lsig.Sig = tmpSig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1344,8 +1535,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.Msig.Subsigs = nil
 
 	/////  logic with sig and LMsig
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1355,13 +1546,13 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.LMsig.Subsigs = nil
 
 	/////  logic with Msig and LMsig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x3},
 		Sig: crypto.Signature{0x4},
 	}
@@ -1370,48 +1561,48 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.Msig.Subsigs = nil
 	txnGroups[0][0].Lsig.LMsig.Subsigs = nil
 
-	// The remaining cases carry a LogicSig.PQsig, so they need a consensus
-	// version with PQ schemes enabled to reach the checks under test.
-	pqBlkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	// The remaining cases carry a LogicSig.SKsig, so they need a consensus
+	// version with signature schemes enabled to reach the checks under test.
+	saltedKeySigBlkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
 
-	/////  logic with sig and PQsig
+	/////  logic with sig and SKsig
 	txnGroups[0][0].Lsig.Sig = tmpSig
-	txnGroups[0][0].Lsig.PQsig = transactions.PQSig{Scheme: protocol.PQSchemeFalcon1024}
-	_, err = TxnGroup(txnGroups[0], &pqBlkHdr, nil, &dummyLedger)
+	txnGroups[0][0].Lsig.SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}
+	_, err = TxnGroup(txnGroups[0], &saltedKeySigBlkHdr, nil, &dummyLedger)
 	require.ErrorContains(t, err, "should have only one type of delegation signature")
 	txnGroups[0][0].Lsig.Sig = crypto.Signature{}
 
-	/////  logic with Msig and PQsig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	/////  logic with Msig and SKsig
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
-	_, err = TxnGroup(txnGroups[0], &pqBlkHdr, nil, &dummyLedger)
+	_, err = TxnGroup(txnGroups[0], &saltedKeySigBlkHdr, nil, &dummyLedger)
 	require.ErrorContains(t, err, "should have only one type of delegation signature")
 	txnGroups[0][0].Lsig.Msig.Subsigs = nil
 
-	/////  logic with LMsig and PQsig
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	/////  logic with LMsig and SKsig
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
-	_, err = TxnGroup(txnGroups[0], &pqBlkHdr, nil, &dummyLedger)
+	_, err = TxnGroup(txnGroups[0], &saltedKeySigBlkHdr, nil, &dummyLedger)
 	require.ErrorContains(t, err, "should have only one type of delegation signature")
 	txnGroups[0][0].Lsig.LMsig.Subsigs = nil
 
-	/////  logic with PQsig only is classified as a LogicSig authorization proof
-	_, err = TxnGroup(txnGroups[0], &pqBlkHdr, nil, &dummyLedger)
-	require.ErrorContains(t, err, "pq delegated logic signature validation failed")
+	/////  logic with SKsig only is classified as a LogicSig authorization proof
+	_, err = TxnGroup(txnGroups[0], &saltedKeySigBlkHdr, nil, &dummyLedger)
+	require.ErrorContains(t, err, "salted-key signature delegation validation failed")
 
-	/////  before PQ schemes exist, the same LogicSig.PQsig fails the scheme check
-	prePQBlkHdr := createDummyBlockHeader(protocol.ConsensusV41)
-	_, err = TxnGroup(txnGroups[0], &prePQBlkHdr, nil, &dummyLedger)
-	require.ErrorIs(t, err, crypto.ErrPQSchemeNotEnabled)
+	/////  before any signature scheme exists, the same LogicSig.SKsig fails the scheme check
+	preSaltedKeySigBlkHdr := createDummyBlockHeader(protocol.ConsensusV41)
+	_, err = TxnGroup(txnGroups[0], &preSaltedKeySigBlkHdr, nil, &dummyLedger)
+	require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 }
 
-func TestTxnGroupPQSigMixedSignatures(t *testing.T) {
+func TestTxnGroupSaltedKeySigMixedSignatures(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
@@ -1420,17 +1611,17 @@ func TestTxnGroupPQSigMixedSignatures(t *testing.T) {
 	op, err := logic.AssembleString("int 1")
 	require.NoError(t, err)
 
-	t.Run("empty-pq-no-other-signature", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 4)
-		stxn.PQsig = transactions.PQSig{}
+	t.Run("empty-sksig-no-other-signature", func(t *testing.T) {
+		stxn := makeSKsigSignedTxn(t, 4)
+		stxn.SKsig = transactions.SaltedKeySig{}
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
 		require.ErrorIs(t, err, errTxnSigHasNoSig)
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonHasNoSig)
 	})
 
-	t.Run("pq-plus-sig", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 5)
+	t.Run("sksig-plus-sig", func(t *testing.T) {
+		stxn := makeSKsigSignedTxn(t, 5)
 		stxn.Sig = keypair().Sign(stxn.Txn)
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
@@ -1438,9 +1629,9 @@ func TestTxnGroupPQSigMixedSignatures(t *testing.T) {
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
 	})
 
-	t.Run("pq-plus-msig", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 6)
-		stxn.Msig.Subsigs = []crypto.MultisigSubsig{{
+	t.Run("sksig-plus-msig", func(t *testing.T) {
+		stxn := makeSKsigSignedTxn(t, 6)
+		stxn.Msig.Subsigs = []transactions.MultisigSubsig{{
 			Key: crypto.PublicKey{0x1},
 			Sig: crypto.Signature{0x2},
 		}}
@@ -1450,8 +1641,8 @@ func TestTxnGroupPQSigMixedSignatures(t *testing.T) {
 		requireTxGroupErrorReason(t, err, TxGroupErrorReasonSigNotWellFormed)
 	})
 
-	t.Run("pq-plus-lsig", func(t *testing.T) {
-		stxn := makePQSignedTxn(t, 7)
+	t.Run("sksig-plus-lsig", func(t *testing.T) {
+		stxn := makeSKsigSignedTxn(t, 7)
 		stxn.Lsig.Logic = op.Program
 
 		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
@@ -1471,7 +1662,7 @@ func TestTxnGroupLogicOnlyAccountRemainsUnchanged(t *testing.T) {
 		Txn: createPayTransaction(config.Consensus[protocol.ConsensusCurrentVersion].MinTxnFee, 40, 60, 1, sender, basics.Address{1}),
 		Lsig: transactions.LogicSig{
 			Logic: ops.Program,
-			PQsig: transactions.PQSig{},
+			SKsig: transactions.SaltedKeySig{},
 		},
 	}
 
@@ -1728,13 +1919,13 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 			program = logic.Program(op.Program)
 		}
 		// create multi sig that 2 out of 3 has signed the txn
-		var sigs [2]crypto.MultisigSig
+		var sigs [2]transactions.MultisigSig
 		for j := 0; j < 2; j++ {
-			msig, err := crypto.MultisigSign(program, crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
+			msig, err := transactions.MultisigSign(program, crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
 			require.NoError(t, err)
 			sigs[j] = msig
 		}
-		msig, err := crypto.MultisigAssemble(sigs[:])
+		msig, err := transactions.MultisigAssemble(sigs[:])
 		require.NoError(t, err)
 		if useLMsig {
 			signedTxn[i].Lsig.LMsig = msig
@@ -2045,18 +2236,6 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 		return makeSignedTxnWithOrphanLsig(proto, transactions.LogicSig{Args: args})
 	}
 
-	amendTxGroupID := func(stxns []transactions.SignedTxn) []transactions.SignedTxn {
-		var group transactions.TxGroup
-		for i := range stxns {
-			group.TxGroupHashes = append(group.TxGroupHashes, crypto.Digest(stxns[i].ID()))
-		}
-		groupID := crypto.HashObj(group)
-		for i := range stxns {
-			stxns[i].Txn.Group = groupID
-		}
-		return stxns
-	}
-
 	t.Run("v18: singleton still limited by legacy size pool", func(t *testing.T) {
 		program := makeProgram(v18, int(v18.LogicSigMaxSize)+1)
 		err := verifyGroupForProtocol(protocol.ConsensusV18, []transactions.SignedTxn{makeLogicSigTxn(program, nil)})
@@ -2117,9 +2296,9 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 			lsig transactions.LogicSig
 		}{
 			{name: "sig", lsig: transactions.LogicSig{Sig: lsigSig}},
-			{name: "msig", lsig: transactions.LogicSig{Msig: crypto.MultisigSig{Version: 1}}},
-			{name: "lmsig", lsig: transactions.LogicSig{LMsig: crypto.MultisigSig{Version: 1}}},
-			{name: "pqsig", lsig: transactions.LogicSig{PQsig: transactions.PQSig{Scheme: protocol.PQSchemeFalcon1024}}},
+			{name: "msig", lsig: transactions.LogicSig{Msig: transactions.MultisigSig{Version: 1}}},
+			{name: "lmsig", lsig: transactions.LogicSig{LMsig: transactions.MultisigSig{Version: 1}}},
+			{name: "pqsig", lsig: transactions.LogicSig{SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}}},
 		}
 
 		for _, test := range tests {
@@ -2276,15 +2455,15 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 	t.Run("MultisigToSingleSig", func(t *testing.T) {
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 		require.NoError(t, err)
 
 		// Sign in multisig context
-		var msig crypto.MultisigSig
+		var msig transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			msig, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secrets[0])
 		} else { // v40: use Program directly
-			msig, err = crypto.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secrets[0])
 		}
 		require.NoError(t, err)
 
@@ -2309,13 +2488,13 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 		// Create multisig with same key
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 		require.NoError(t, err)
 
 		// Try to use single sig in multisig
 		stxn := makeTestTxn(basics.Address(msigAddr))
-		msigWithSingleSig := crypto.MultisigSig{Version: 1, Threshold: 1,
-			Subsigs: []crypto.MultisigSubsig{{Key: secrets[0].SignatureVerifier, Sig: singleSig}},
+		msigWithSingleSig := transactions.MultisigSig{Version: 1, Threshold: 1,
+			Subsigs: []transactions.MultisigSubsig{{Key: secrets[0].SignatureVerifier, Sig: singleSig}},
 		}
 
 		if useLMsig { // >=v41: use LMsig field
@@ -2334,29 +2513,29 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		pks1 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier, secrets[2].SignatureVerifier}
 		pks2 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
 
-		msigAddr1, err := crypto.MultisigAddrGen(1, 2, pks1)
+		msigAddr1, err := transactions.MultisigAddrGen(1, 2, pks1)
 		require.NoError(t, err)
-		msigAddr2, err := crypto.MultisigAddrGen(1, 2, pks2)
+		msigAddr2, err := transactions.MultisigAddrGen(1, 2, pks2)
 		require.NoError(t, err)
 
 		// Sign for each multisig
-		var sig1, sig2 crypto.MultisigSig
+		var sig1, sig2 transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			sig1, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr1, Program: program}, msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr1, Program: program}, msigAddr1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr2, Program: program}, msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr2, Program: program}, msigAddr2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		} else { // v40: use Program directly
-			sig1, err = crypto.MultisigSign(logic.Program(program), msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.Program(program), msigAddr1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = crypto.MultisigSign(logic.Program(program), msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.Program(program), msigAddr2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		}
 
 		// Try to mix signatures from different multisigs
 		stxn := makeTestTxn(basics.Address(msigAddr2))
-		mixedMsig := crypto.MultisigSig{Version: 1, Threshold: 2,
-			Subsigs: []crypto.MultisigSubsig{
+		mixedMsig := transactions.MultisigSig{Version: 1, Threshold: 2,
+			Subsigs: []transactions.MultisigSubsig{
 				{Key: secrets[0].SignatureVerifier, Sig: sig1.Subsigs[0].Sig}, // from msigAddr1
 				{Key: secrets[1].SignatureVerifier, Sig: sig2.Subsigs[1].Sig}, // from msigAddr2
 			},
@@ -2380,16 +2559,16 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		}
 
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 2, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 2, pks)
 		require.NoError(t, err)
 
 		// Sign with address binding
-		sig1, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[0])
+		sig1, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[0])
 		require.NoError(t, err)
-		sig2, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[1])
+		sig2, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[1])
 		require.NoError(t, err)
 
-		msig, err := crypto.MultisigAssemble([]crypto.MultisigSig{sig1, sig2})
+		msig, err := transactions.MultisigAssemble([]transactions.MultisigSig{sig1, sig2})
 		require.NoError(t, err)
 
 		// Create a transaction
@@ -2434,14 +2613,14 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 	secret := crypto.GenerateSignatureSecrets(seed)
 	pks := []crypto.PublicKey{secret.SignatureVerifier}
 
-	msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+	msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 	require.NoError(t, err)
 
 	// Sign with both methods
-	msig, err := crypto.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secret)
+	msig, err := transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
-	lmsig, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secret)
+	lmsig, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
 	// Create test transaction

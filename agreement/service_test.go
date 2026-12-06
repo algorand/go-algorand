@@ -21,14 +21,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"reflect"
 	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-deadlock"
@@ -39,6 +42,7 @@ import (
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/logging"
+	"github.com/algorand/go-algorand/logging/logspec"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 	"github.com/algorand/go-algorand/util/db"
@@ -152,6 +156,12 @@ type testingNetwork struct {
 	crownedNodes      map[nodeID]bool
 	relayNodes        map[nodeID]bool
 	interceptFn       multicastInterceptFn
+
+	// disconnectsIgnored turns peer disconnect hints into counted no-ops, so a
+	// test can inject deliberately invalid messages without partitioning the
+	// network it is observing.
+	disconnectsIgnored bool
+	ignoredDisconnects int
 }
 
 type testingNetworkEndpoint struct {
@@ -392,8 +402,30 @@ func (n *testingNetwork) disconnect(a nodeID, b nodeID) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	if n.disconnectsIgnored {
+		n.ignoredDisconnects++
+		return
+	}
 	n.connected[a][b] = false
 	n.connected[b][a] = false
+}
+
+func (n *testingNetwork) ignoreDisconnects() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.disconnectsIgnored = true
+}
+
+func (n *testingNetwork) ignoredDisconnectCount() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.ignoredDisconnects
+}
+
+func (n *testingNetwork) restoreDisconnects() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.disconnectsIgnored = false
 }
 
 // Set the given list of nodes as a partition; heal whatever previous
@@ -480,10 +512,17 @@ func (e *testingNetworkEndpoint) Messages(tag protocol.Tag) <-chan Message {
 		return e.voteMessages
 	case protocol.VoteBundleTag:
 		return e.bundleMessages
-	case protocol.ProposalPayloadTag:
-		return e.payloadMessages
 	default:
 		panic("bad messages call")
+	}
+}
+
+func (e *testingNetworkEndpoint) NextProposal(ctx context.Context) (Message, bool) {
+	select {
+	case m, ok := <-e.payloadMessages:
+		return m, ok
+	case <-ctx.Done():
+		return Message{}, false
 	}
 }
 
@@ -566,18 +605,37 @@ func (m *activityMonitor) waitForActivity() {
 	<-m.activity
 }
 
+// waitForQuiet blocks until no coservice has pending work. A finishing
+// pseudonode can leave a stale quiet signal, so we check busy before returning
+// and drain leftover signals.
 func (m *activityMonitor) waitForQuiet() {
-	select {
-	case <-m.quiet:
-	case <-time.After(10 * time.Second):
-		m.dump()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case <-m.quiet:
+		case <-timeout:
+			m.dump()
 
-		var buf [1000000]byte
-		n := runtime.Stack(buf[:], true)
-		fmt.Println("Printing goroutine dump of size", n)
-		fmt.Println(string(buf[:n]))
+			var buf [1000000]byte
+			n := runtime.Stack(buf[:], true)
+			fmt.Println("Printing goroutine dump of size", n)
+			fmt.Println(string(buf[:n]))
 
-		panic("timed out waiting for quiet...")
+			panic("timed out waiting for quiet...")
+		}
+
+		m.Lock()
+		if !m.busy {
+			for len(m.activity) > 0 {
+				<-m.activity
+			}
+			for len(m.quiet) > 0 {
+				<-m.quiet
+			}
+			m.Unlock()
+			return
+		}
+		m.Unlock()
 	}
 }
 
@@ -2222,8 +2280,9 @@ func TestAgreementLargePeriods(t *testing.T) {
 }
 
 type testSuspendableBlockValidator struct {
-	mu deadlock.Mutex
-	x  chan struct{}
+	mu      deadlock.Mutex
+	x       chan struct{}
+	pending int // calls currently blocked inside Validate
 }
 
 func makeTestSuspendableBlockValidator() (v *testSuspendableBlockValidator) {
@@ -2236,10 +2295,22 @@ func makeTestSuspendableBlockValidator() (v *testSuspendableBlockValidator) {
 func (v *testSuspendableBlockValidator) Validate(ctx context.Context, e bookkeeping.Block) (ValidatedBlock, error) {
 	v.mu.Lock()
 	ch := v.x
+	v.pending++
 	v.mu.Unlock()
 
 	<-ch
+
+	v.mu.Lock()
+	v.pending--
+	v.mu.Unlock()
 	return testValidatedBlock{Inside: e}, nil
+}
+
+// pendingValidations returns the number of Validate calls blocked by suspend.
+func (v *testSuspendableBlockValidator) pendingValidations() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.pending
 }
 
 // returns a channel which when closed terminates validation
@@ -2510,6 +2581,127 @@ func TestAgreementCertificateDoesNotStallSingleRelay(t *testing.T) {
 	}
 }
 
+// persistFailureHook calls notify when an agreement service logs a failed
+// crash-state write.
+type persistFailureHook struct {
+	notify func()
+}
+
+func (h persistFailureHook) Levels() []logrus.Level {
+	return []logrus.Level{logrus.ErrorLevel}
+}
+
+func (h persistFailureHook) Fire(e *logrus.Entry) error {
+	if e.Data["Type"] == logspec.Persisted.String() {
+		h.notify()
+	}
+	return nil
+}
+
+// A failed crash-state write must not stop a node whose keys were not selected
+// for the step. checkpointAction.do reports the failure on the persistStateDone
+// channel, and pseudonodeVotesTask.execute reads that channel only when it has
+// verified votes to send.
+func TestAgreementPersistenceFailureUnselectedNode(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	const numNodes = 4
+	_, baseLedger, cleanupFn, services, clocks, ledgers, activityMonitor := setupAgreement(t, numNodes, disabled, makeTestLedger)
+	defer cleanupFn()
+	startRound := baseLedger.NextRound()
+	version, err := baseLedger.ConsensusVersion(startRound)
+	require.NoError(t, err)
+
+	// Node 0 keeps its participation key but has no stake, so it is never
+	// selected and its pseudonode never reads persistStateDone.
+	node0 := services[0].KeyManager.(*recordingKeyManager).keys[0].Parent
+	for _, l := range ledgers {
+		tl := l.(*testLedger)
+		acct := tl.state[node0]
+		acct.MicroAlgos = basics.MicroAlgos{}
+		tl.state[node0] = acct
+	}
+
+	// checkpointAction.do logs a failed write at error level just before it
+	// sends the error on persistStateDone.
+	checkpointFailed := make(chan struct{})
+	node0Log := logging.NewLogger()
+	node0Log.SetOutput(io.Discard)
+	node0Log.AddHook(persistFailureHook{notify: sync.OnceFunc(func() { close(checkpointFailed) })})
+	services[0].log = makeServiceLogger(node0Log)
+
+	for i := 0; i < numNodes; i++ {
+		services[i].Start()
+	}
+	// Node 0 is shut down below. If it is stuck, its goroutines stay parked.
+	defer func() {
+		stopped := make(chan struct{})
+		go func() {
+			for i := 1; i < numNodes; i++ {
+				services[i].Shutdown()
+			}
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Errorf("nodes 1-%d did not shut down", numNodes-1)
+		}
+	}()
+	activityMonitor.waitForActivity()
+	activityMonitor.waitForQuiet()
+	zeroes := expectNewPeriod(t, clocks, 0)
+
+	// One round with a working crash database.
+	runRound(t, clocks, activityMonitor, zeroes, FilterTimeout(0, version))
+	r := ledgers[0].NextRound()
+	require.Equal(t, startRound+1, r)
+
+	// Node 0's next crash-state write fails. runRound would wait in
+	// waitForQuiet, which panics if node 0 is stuck, so fire the filter timeout
+	// directly and poll instead.
+	services[0].Accessor.Close()
+	for i := range clocks {
+		clocks[i].(*testingClock).prepareToFire()
+	}
+	for i := range clocks {
+		clocks[i].(*testingClock).fire(TimeoutFilter)
+	}
+	select {
+	case <-checkpointFailed:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "node 0's crash-state write did not fail")
+	}
+	require.Eventually(t, func() bool {
+		for i := 1; i < numNodes; i++ {
+			if ledgers[i].NextRound() <= r {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "nodes 1-%d did not complete round %d", numNodes-1, r)
+	require.Eventually(t, func() bool {
+		return ledgers[0].NextRound() > r
+	}, 10*time.Second, 10*time.Millisecond, "node 0 did not complete round %d after its crash-state write failed", r)
+	// A node stuck in checkpointAction.do never goes quiet. Waiting for quiet
+	// also leaves no vote verification results pending, which can keep
+	// Service.Shutdown from returning.
+	require.Eventually(t, func() bool {
+		return activityMonitor.total() == 0
+	}, 10*time.Second, 10*time.Millisecond, "the nodes did not go quiet after node 0's crash-state write failed")
+
+	stopped := make(chan struct{})
+	go func() {
+		services[0].Shutdown()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "node 0 did not shut down after its crash-state write failed")
+	}
+}
+
 func TestAgreementServiceStartDeadline(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
@@ -2558,4 +2750,132 @@ func TestAgreementServiceStartDeadline(t *testing.T) {
 	}
 	require.Equal(t, testConsensusParams.AgreementFilterTimeoutPeriod0, demuxSignal.Deadline.Duration)
 	require.Equal(t, baseLedger.NextRound(), demuxSignal.CurrentRound)
+}
+
+// total returns the number of outstanding coservice tasks across all nodes.
+func (m *activityMonitor) total() uint {
+	m.Lock()
+	defer m.Unlock()
+	return m.sum()
+}
+
+// TestAgreementFutureBundlesDoNotCancelPayloadVerification checks that bundles
+// from far-future periods, which pass freshness while still unauthenticated,
+// cannot cancel the round's pending payload verification when the crypto
+// verifier admits them. Payload validation is suspended so the pending
+// verifications are observable, invalid future-period bundles are injected, and
+// the round is then expected to finish once validation resumes. Before bundle
+// verification contexts were isolated from the bundle's period, admitting each
+// bundle cancelled every pending vote and payload verification for the round.
+func TestAgreementFutureBundlesDoNotCancelPayloadVerification(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	numNodes := 5
+	validator := makeTestSuspendableBlockValidator()
+	baseNetwork, baseLedger, cleanupFn, services, clocks, ledgers, activityMonitor := setupAgreementWithValidator(t, numNodes, disabled, validator, makeTestLedger)
+	startRound := baseLedger.NextRound()
+	version, _ := baseLedger.ConsensusVersion(baseLedger.NextRound())
+	defer cleanupFn()
+
+	// The injected bundles fail verification, and every receiver responds by
+	// asking the network to disconnect the sender. Counting those hints instead
+	// of honoring them keeps the network intact and gives a completion signal.
+	baseNetwork.ignoreDisconnects()
+
+	for i := 0; i < numNodes; i++ {
+		services[i].Start()
+	}
+	// Shutdown waits for the crypto verifier workers, so it must run after any
+	// suspended validation has been released (see the deferred resume below)
+	// and before cleanupFn closes the databases, including on a failed assertion.
+	var shutdownOnce sync.Once
+	shutdown := func() {
+		shutdownOnce.Do(func() {
+			for i := 0; i < numNodes; i++ {
+				services[i].Shutdown()
+			}
+		})
+	}
+	defer shutdown()
+	activityMonitor.waitForActivity()
+	activityMonitor.waitForQuiet()
+	zeroes := expectNewPeriod(t, clocks, 0)
+
+	// run two rounds
+	for j := 0; j < 2; j++ {
+		zeroes = runRound(t, clocks, activityMonitor, zeroes, FilterTimeout(0, version))
+	}
+
+	// Suspend validation and pocket the next round's payloads, so the round
+	// starts with its proposal votes known but no payload delivered yet.
+	pocket := make(chan multicastParams, 100)
+	resumeValidation := validator.suspend()
+	var resumeOnce sync.Once
+	resume := func() { resumeOnce.Do(func() { close(resumeValidation) }) }
+	// Deferred after shutdown, so it runs first and unblocks the verifier workers.
+	defer resume()
+	closeFn := baseNetwork.pocketAllCompound(pocket) // (takes effect next round)
+	triggerGlobalTimeout(FilterTimeout(0, version), TimeoutFilter, clocks, activityMonitor)
+	zeroes = expectNewPeriod(t, clocks, zeroes)
+	baseNetwork.repairAll()
+	closeFn()
+
+	attackedRound := ledgers[0].NextRound()
+	for i := 0; i < numNodes; i++ {
+		require.Equal(t, attackedRound, ledgers[i].NextRound())
+	}
+
+	// Release the payloads. Only the winning proposal keeps an assembler on
+	// each node, so every node other than its proposer starts exactly one
+	// payload verification and blocks inside the suspended validator.
+	baseNetwork.prepareAllMulticast()
+	for p := range pocket {
+		baseNetwork.multicast(p.tag, p.data, p.source, p.exclude)
+	}
+	baseNetwork.finishAllMulticast()
+	activityMonitor.waitForActivity()
+
+	expectedPending := numNodes - 1
+	settled := func() bool {
+		return validator.pendingValidations() == expectedPending && activityMonitor.total() == uint(expectedPending)
+	}
+	require.Eventually(t, settled, 10*time.Second, 10*time.Millisecond, "payload verifications did not settle")
+
+	// Inject invalid bundles from far-future periods. They are fresh for the
+	// current round, so every node admits them to bundle verification.
+	const numBundles = 3
+	attackers := []nodeID{0, 1} // between them, every node receives each bundle
+	for i := 0; i < numBundles; i++ {
+		ub := unauthenticatedBundle{Round: attackedRound, Period: period(1000 + i), Step: soft}
+		data := protocol.Encode(&ub)
+		for _, src := range attackers {
+			baseNetwork.multicast(protocol.VoteBundleTag, data, src, src)
+		}
+	}
+	expectedDisconnects := numBundles * len(attackers) * (numNodes - 1)
+	require.Eventually(t, func() bool {
+		return baseNetwork.ignoredDisconnectCount() == expectedDisconnects && settled()
+	}, 10*time.Second, 10*time.Millisecond, "bundle injection did not settle")
+
+	// The injected bundles are fully processed, so the recovery below runs with
+	// ordinary disconnect handling.
+	baseNetwork.restoreDisconnects()
+
+	// Resume validation. With the payload verifications intact, the filter
+	// timeout leads to soft and cert thresholds and the round ends.
+	resume()
+	activityMonitor.waitForQuiet()
+	triggerGlobalTimeout(FilterTimeout(0, version), TimeoutFilter, clocks, activityMonitor)
+	zeroes = expectNewPeriod(t, clocks, zeroes)
+
+	// one more ordinary round to show the network is healthy afterwards
+	zeroes = runRound(t, clocks, activityMonitor, zeroes, FilterTimeout(0, version))
+
+	shutdown()
+
+	const expectNumRounds = 5
+	for i := 0; i < numNodes; i++ {
+		require.Equal(t, startRound+round(expectNumRounds), ledgers[i].NextRound(), "did not progress %d rounds", expectNumRounds)
+	}
+	sanityCheck(startRound, expectNumRounds, ledgers)
 }

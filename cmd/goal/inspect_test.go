@@ -66,7 +66,7 @@ func TestInspect(t *testing.T) {
 	crypto.RandBytes(full.Sig[:])
 	full.Msig.Version = uint8(crypto.RandUint64())
 	full.Msig.Threshold = uint8(crypto.RandUint64())
-	full.Msig.Subsigs = make([]crypto.MultisigSubsig, 2)
+	full.Msig.Subsigs = make([]transactions.MultisigSubsig, 2)
 	crypto.RandBytes(full.Msig.Subsigs[0].Key[:])
 	crypto.RandBytes(full.Msig.Subsigs[0].Sig[:])
 	crypto.RandBytes(full.Msig.Subsigs[1].Key[:])
@@ -91,17 +91,17 @@ func TestInspect(t *testing.T) {
 	_, err = inspectTxn(full)
 	require.NoError(t, err)
 
-	var pqSigned transactions.SignedTxn
-	pqSigned.Txn.Type = protocol.PaymentTx
-	crypto.RandBytes(pqSigned.Txn.Sender[:])
-	crypto.RandBytes(pqSigned.Txn.Receiver[:])
-	pqSigned.PQsig = transactions.PQSig{
-		Scheme:    protocol.PQSchemeFalcon1024,
+	var sksigSigned transactions.SignedTxn
+	sksigSigned.Txn.Type = protocol.PaymentTx
+	crypto.RandBytes(sksigSigned.Txn.Sender[:])
+	crypto.RandBytes(sksigSigned.Txn.Receiver[:])
+	sksigSigned.SKsig = transactions.SaltedKeySig{
+		Scheme:    protocol.SigSchemeFalcon1024,
 		Salt:      7,
 		PublicKey: []byte{1, 2, 3},
 		Signature: []byte{4, 5, 6},
 	}
-	_, err = inspectTxn(pqSigned)
+	_, err = inspectTxn(sksigSigned)
 	require.NoError(t, err)
 
 	var delegated transactions.SignedTxn
@@ -110,11 +110,11 @@ func TestInspect(t *testing.T) {
 	delegated.Lsig.Logic = []byte{1}
 	delegated.Lsig.LMsig.Version = uint8(crypto.RandUint64())
 	delegated.Lsig.LMsig.Threshold = uint8(crypto.RandUint64())
-	delegated.Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
+	delegated.Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
 	crypto.RandBytes(delegated.Lsig.LMsig.Subsigs[0].Key[:])
 	crypto.RandBytes(delegated.Lsig.LMsig.Subsigs[0].Sig[:])
-	delegated.Lsig.PQsig = transactions.PQSig{
-		Scheme:    protocol.PQSchemeFalcon1024,
+	delegated.Lsig.SKsig = transactions.SaltedKeySig{
+		Scheme:    protocol.SigSchemeFalcon1024,
 		Salt:      2,
 		PublicKey: []byte{7, 8, 9},
 		Signature: []byte{10, 11, 12},

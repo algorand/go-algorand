@@ -14,19 +14,35 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
 
-package crypto
+package util
 
-import "errors"
+import (
+	"os"
+	"path/filepath"
+	"testing"
 
-var (
-	errInvalidVersion           = errors.New("Invalid version")
-	errInvalidAddress           = errors.New("Invalid address")
-	errInvalidThreshold         = errors.New("Invalid threshold")
-	errInvalidNumberOfSignature = errors.New("Invalid number of signatures")
-	errKeyNotExist              = errors.New("Key does not exist")
-	errKeysNotMatch             = errors.New("Public key lists do not match")
-	errInvalidDuplicates        = errors.New("Invalid duplicates")
-	errInvalidNumberOfSig       = errors.New("invalid number of signatures to add")
+	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
-var errUnknownVersion = errors.New("unknown version")
+func TestIsEmptyWalkErrors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	if IsEmpty(filepath.Join(dir, "missing")) {
+		t.Fatal("missing path reported empty")
+	}
+	if !IsEmpty(dir) {
+		t.Fatal("empty directory reported nonempty")
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if IsEmpty(filepath.Join(file, "child")) {
+		t.Fatal("invalid path reported empty")
+	}
+	if IsEmpty(dir) {
+		t.Fatal("directory containing a file reported empty")
+	}
+}

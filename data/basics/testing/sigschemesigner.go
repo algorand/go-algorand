@@ -17,6 +17,8 @@
 package testing
 
 import (
+	"crypto/mldsa"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -27,9 +29,9 @@ import (
 	"github.com/algorand/go-algorand/protocol"
 )
 
-// PQSigner adapts a PQ scheme's concrete signer to a byte-oriented API so tests
+// SigSchemeSigner adapts a signature scheme's concrete signer to a byte-oriented API so tests
 // can treat all schemes uniformly.
-type PQSigner interface {
+type SigSchemeSigner interface {
 	Sign(message crypto.Hashable) ([]byte, error)
 	SignBytes(data []byte) ([]byte, error)
 	Verify(message crypto.Hashable, sig []byte) error
@@ -84,8 +86,7 @@ func (s ed25519Signer) SignBytes(data []byte) ([]byte, error) {
 	return sig[:], nil
 }
 func (s ed25519Signer) Verify(message crypto.Hashable, sig []byte) error {
-	verifier, _ := crypto.LookupPQScheme(protocol.PQSchemeEd25519)
-	return verifier.Verify(message, s.PublicKey(), sig)
+	return crypto.Ed25519SchemeVerifier{}.Verify(message, s.PublicKey(), sig)
 }
 func (s ed25519Signer) VerifyBytes(data []byte, sig []byte) error {
 	if len(sig) != len(crypto.Signature{}) || !s.SignatureVerifier.VerifyBytes(data, crypto.Signature(sig)) {
@@ -97,100 +98,150 @@ func (s ed25519Signer) PublicKey() []byte {
 	return slices.Clone(s.SignatureVerifier[:])
 }
 
-// PQTestScheme carries one PQ scheme's test metadata.
-type PQTestScheme struct {
-	// Name is a human-readable scheme name, suitable for subtest names.
-	Name             string
-	Scheme           protocol.PQScheme
-	MaxSignatureSize int
+// mldsaSigner signs deterministically, so that, as for the other schemes,
+// Sign(message) equals SignBytes(HashRep(message)).
+type mldsaSigner struct {
+	key      *mldsa.PrivateKey
+	verifier crypto.SigSchemeVerifier
 }
 
-// PQTestSchemes lists the supported PQ schemes with their test metadata, for
-// tests that exercise every scheme.
-var PQTestSchemes = []PQTestScheme{
-	{
-		Name:             "falcon-1024",
-		Scheme:           protocol.PQSchemeFalcon1024,
-		MaxSignatureSize: crypto.Falcon1024MaxSignatureSize,
-	},
-	{
-		Name:             "falcon-512",
-		Scheme:           protocol.PQSchemeFalcon512,
-		MaxSignatureSize: crypto.Falcon512MaxSignatureSize,
-	},
-	{
-		Name:             "ed25519",
-		Scheme:           protocol.PQSchemeEd25519,
-		MaxSignatureSize: len(crypto.Signature{}),
-	},
+func (s mldsaSigner) Sign(message crypto.Hashable) ([]byte, error) {
+	return s.SignBytes(crypto.HashRep(message))
+}
+func (s mldsaSigner) SignBytes(data []byte) ([]byte, error) {
+	return s.key.SignDeterministic(data, nil)
+}
+func (s mldsaSigner) Verify(message crypto.Hashable, sig []byte) error {
+	return s.verifier.Verify(message, s.PublicKey(), sig)
+}
+func (s mldsaSigner) VerifyBytes(data []byte, sig []byte) error {
+	if err := mldsa.Verify(s.key.PublicKey(), data, sig, nil); err != nil {
+		return fmt.Errorf("%w: %w", crypto.ErrSigInvalid, err)
+	}
+	return nil
+}
+func (s mldsaSigner) PublicKey() []byte {
+	return s.key.PublicKey().Bytes()
 }
 
-// PQTestSchemeInfo returns the PQTestSchemes entry for scheme, failing the
-// test on an unknown scheme.
-func PQTestSchemeInfo(t testing.TB, scheme protocol.PQScheme) PQTestScheme {
+func makeMLDSASigner(t testing.TB, firstSeedByte byte, params mldsa.Parameters, verifier crypto.SigSchemeVerifier) SigSchemeSigner {
 	t.Helper()
 
-	for _, tc := range PQTestSchemes {
+	seed := make([]byte, mldsa.PrivateKeySize)
+	seed[0] = firstSeedByte
+	key, err := mldsa.NewPrivateKey(params, seed)
+	require.NoError(t, err)
+	return mldsaSigner{key: key, verifier: verifier}
+}
+
+// SigSchemeTest carries one signature scheme's test metadata.
+type SigSchemeTest struct {
+	// Name is a human-readable scheme name, suitable for subtest names.
+	Name   string
+	Scheme protocol.SigScheme
+}
+
+// SigSchemeTests lists the supported signature schemes with their test metadata, for
+// tests that exercise every scheme. It leaves out ls, which has no key to sign with.
+var SigSchemeTests = []SigSchemeTest{
+	{
+		Name:   "falcon-1024",
+		Scheme: protocol.SigSchemeFalcon1024,
+	},
+	{
+		Name:   "falcon-512",
+		Scheme: protocol.SigSchemeFalcon512,
+	},
+	{
+		Name:   "ed25519",
+		Scheme: protocol.SigSchemeEd25519,
+	},
+	{
+		Name:   "ml-dsa-44",
+		Scheme: protocol.SigSchemeMLDSA44,
+	},
+	{
+		Name:   "ml-dsa-65",
+		Scheme: protocol.SigSchemeMLDSA65,
+	},
+	{
+		Name:   "ml-dsa-87",
+		Scheme: protocol.SigSchemeMLDSA87,
+	},
+}
+
+// SigSchemeTestInfo returns the SigSchemeTests entry for scheme, failing the
+// test on an unknown scheme.
+func SigSchemeTestInfo(t testing.TB, scheme protocol.SigScheme) SigSchemeTest {
+	t.Helper()
+
+	for _, tc := range SigSchemeTests {
 		if tc.Scheme == scheme {
 			return tc
 		}
 	}
 	t.Fatalf("unknown scheme %s", scheme)
-	return PQTestScheme{}
+	return SigSchemeTest{}
 }
 
-// RandomPQTestScheme randomly picks one of PQTestSchemes.
-func RandomPQTestScheme() PQTestScheme {
+// RandomSigSchemeTest randomly picks one of SigSchemeTests.
+func RandomSigSchemeTest() SigSchemeTest {
 	var selector [1]byte
 	crypto.RandBytes(selector[:])
-	return PQTestSchemes[int(selector[0])%len(PQTestSchemes)]
+	return SigSchemeTests[int(selector[0])%len(SigSchemeTests)]
 }
 
-// MakePQSigner builds a wrapped signer for the given scheme from a
+// MakeSigSchemeSigner builds a wrapped signer for the given scheme from a
 // deterministic seed.
-func MakePQSigner(t testing.TB, firstSeedByte byte, scheme protocol.PQScheme) PQSigner {
+func MakeSigSchemeSigner(t testing.TB, firstSeedByte byte, scheme protocol.SigScheme) SigSchemeSigner {
 	t.Helper()
 
 	var seed crypto.FalconSeed
 	seed[0] = firstSeedByte
 	switch scheme {
-	case protocol.PQSchemeFalcon1024:
+	case protocol.SigSchemeFalcon1024:
 		signer, err := crypto.GenerateFalcon1024Signer(seed)
 		require.NoError(t, err)
 		return falcon1024Signer{signer}
-	case protocol.PQSchemeFalcon512:
+	case protocol.SigSchemeFalcon512:
 		signer, err := crypto.GenerateFalcon512Signer(seed)
 		require.NoError(t, err)
 		return falcon512Signer{signer}
-	case protocol.PQSchemeEd25519:
+	case protocol.SigSchemeEd25519:
 		return ed25519Signer{crypto.GenerateSignatureSecrets(crypto.Seed{firstSeedByte})}
+	case protocol.SigSchemeMLDSA44:
+		return makeMLDSASigner(t, firstSeedByte, mldsa.MLDSA44(), crypto.MLDSA44SchemeVerifier{})
+	case protocol.SigSchemeMLDSA65:
+		return makeMLDSASigner(t, firstSeedByte, mldsa.MLDSA65(), crypto.MLDSA65SchemeVerifier{})
+	case protocol.SigSchemeMLDSA87:
+		return makeMLDSASigner(t, firstSeedByte, mldsa.MLDSA87(), crypto.MLDSA87SchemeVerifier{})
 	}
 	t.Fatalf("unknown scheme %s", scheme)
 	return nil
 }
 
-// PQTestAccount is a PQ-addressed test account: a wrapped signer plus its
-// canonical PQ address derivation.
-type PQTestAccount struct {
-	Signer    PQSigner
-	Scheme    protocol.PQScheme
+// SaltedKeySigTestAccount is a test account authorized through SaltedKeySig: a wrapped signer plus its
+// canonical salted address derivation.
+type SaltedKeySigTestAccount struct {
+	Signer    SigSchemeSigner
+	Scheme    protocol.SigScheme
 	Address   basics.Address
-	Salt      basics.PQAddressSalt
+	Salt      basics.AddressSalt
 	PublicKey []byte
 }
 
-// MakePQTestAccount builds a PQTestAccount for the given scheme from a
+// MakeSaltedKeySigTestAccount builds a SaltedKeySigTestAccount for the given scheme from a
 // deterministic seed, deriving the canonical salt and address for its public
 // key.
-func MakePQTestAccount(t testing.TB, firstSeedByte byte, scheme protocol.PQScheme) PQTestAccount {
+func MakeSaltedKeySigTestAccount(t testing.TB, firstSeedByte byte, scheme protocol.SigScheme) SaltedKeySigTestAccount {
 	t.Helper()
 
-	signer := MakePQSigner(t, firstSeedByte, scheme)
+	signer := MakeSigSchemeSigner(t, firstSeedByte, scheme)
 	publicKey := signer.PublicKey()
-	salt, address, err := basics.CanonicalPQAddressSalt(scheme, publicKey)
+	salt, address, err := basics.CanonicalAddressSalt(scheme, publicKey)
 	require.NoError(t, err)
 
-	return PQTestAccount{
+	return SaltedKeySigTestAccount{
 		Signer:    signer,
 		Scheme:    scheme,
 		Address:   address,

@@ -70,6 +70,11 @@ type roundCowParent interface {
 	kvGet(key string) ([]byte, bool, error)
 	GetStateProofVerificationContext(stateProofLastAttestedRound basics.Round) (*ledgercore.StateProofVerificationContext, error)
 	GenesisHash() crypto.Digest
+
+	// recordCreatedApp passes word of an app created in this block down to
+	// the roundCowBase, which then knows that the app's account had no
+	// resources as of the previous block.
+	recordCreatedApp(aidx basics.AppIndex)
 }
 
 // When adding new fields make sure to clear them in the roundCowState.recycle() as well to avoid dirty state
@@ -100,6 +105,11 @@ type roundCowState struct {
 	prevTotals ledgercore.AccountTotals
 
 	feesCollected basics.MicroAlgos
+
+	// generate mirrors BlockEvaluator.generate: true while assembling a block
+	// (pool admission, block assembly, simulation), false while validating
+	// one. Policies that must never affect validation consult it.
+	generate bool
 }
 
 var childPool = sync.Pool{
@@ -287,6 +297,7 @@ func (cb *roundCowState) child(hint int) *roundCowState {
 	ch.lookupParent = cb
 	ch.commitParent = cb
 	ch.proto = cb.proto
+	ch.generate = cb.generate
 	ch.mods.PopulateStateDelta(cb.mods.Hdr, cb.mods.PrevTimestamp, hint, cb.mods.StateProofNext)
 
 	if ch.sdeltas == nil {
@@ -356,6 +367,7 @@ func (cb *roundCowState) reset() {
 	clear(cb.compatibilityGetKeyCache)
 	cb.prevTotals = ledgercore.AccountTotals{}
 	cb.feesCollected = basics.MicroAlgos{}
+	cb.generate = false
 }
 
 // recycle resets the roundcowstate and returns it to the sync.Pool

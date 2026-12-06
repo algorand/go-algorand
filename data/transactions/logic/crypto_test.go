@@ -17,14 +17,21 @@
 package logic
 
 import (
+	"bytes"
+	"compress/gzip"
+	stdcrypto "crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
+	stdsha3 "crypto/sha3"
 	"crypto/sha512"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/big"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +39,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/secp256k1"
 	"github.com/algorand/go-algorand/data/basics"
@@ -151,24 +159,24 @@ func TestMimc(t *testing.T) {
 	t.Parallel()
 
 	type PreImageTestVector struct {
-		PreImage      string
-		ShouldSucceed bool
+		PreImage string
+		Error    string // expected in the panic, or empty if the hash should succeed
 	}
 	preImageTestVectors := []PreImageTestVector{
 		{"0x",
-			false}, // zero-length input
+			"the input data cannot be empty"}, // zero-length input
 		{"0x23a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b5042535",
-			true}, // 32 bytes, less than modulus
+			""}, // 32 bytes, less than modulus
 		{"0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000002",
-			false}, // 32 bytes, more than modulus
+			"invalid mimc input"}, // 32 bytes, more than modulus
 		{"0xdeadf00d",
-			false}, // less than 32 byte
+			"the input data must be a multiple of 32 bytes"}, // less than 32 byte
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b504253530644e72e131a029b85045b68181585d2833e84879b9709143e1f593ef676981",
-			true}, // 32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, less than modulus
+			""}, // 32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, less than modulus
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b504253573eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000002",
-			false}, //  32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, more than modulus
+			"invalid mimc input"}, //  32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, more than modulus
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b5042535abba",
-			false}, // 32 bytes, less than modulus | 32 bytes, less than modulus | less than 32 bytes
+			"the input data must be a multiple of 32 bytes"}, // 32 bytes, less than modulus | 32 bytes, less than modulus | less than 32 bytes
 	}
 
 	circuitHashTestVectors := map[string][]string{
@@ -201,10 +209,10 @@ func TestMimc(t *testing.T) {
 mimc %s
 byte 0x%x
 ==`, preImageTestVector.PreImage, config, circuitHash)
-			if preImageTestVector.ShouldSucceed {
+			if preImageTestVector.Error == "" {
 				testAccepts(t, progText, 11)
 			} else {
-				testPanics(t, progText, 11)
+				testPanics(t, progText, 11, preImageTestVector.Error)
 			}
 		}
 	}
@@ -229,24 +237,24 @@ func TestPoseidon2(t *testing.T) {
 	t.Parallel()
 
 	type PreImageTestVector struct {
-		PreImage      string
-		ShouldSucceed bool
+		PreImage string
+		Error    string // expected in the panic, or empty if the hash should succeed
 	}
 	preImageTestVectors := []PreImageTestVector{
 		{"0x",
-			false}, // zero-length input
+			"the input data cannot be empty"}, // zero-length input
 		{"0x23a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b5042535",
-			true}, // 32 bytes, less than modulus
+			""}, // 32 bytes, less than modulus
 		{"0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000002",
-			false}, // 32 bytes, more than modulus
+			"invalid poseidon2 input"}, // 32 bytes, more than modulus
 		{"0xdeadf00d",
-			false}, // less than 32 byte
+			"the input data must be a multiple of 32 bytes"}, // less than 32 byte
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b504253530644e72e131a029b85045b68181585d2833e84879b9709143e1f593ef676981",
-			true}, // 32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, less than modulus
+			""}, // 32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, less than modulus
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b504253573eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000002",
-			false}, //  32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, more than modulus
+			"invalid poseidon2 input"}, //  32 bytes, less than modulus | 32 bytes, less than modulus | 32 bytes, more than modulus
 		{"0x183de351a72141d79c51a27d10405549c98302cb2536c5968deeb3cba635121723a950068dd3d1e21cee48e7919be7ae32cdef70311fc486336ea9d4b5042535abba",
-			false}, // 32 bytes, less than modulus | 32 bytes, less than modulus | less than 32 bytes
+			"the input data must be a multiple of 32 bytes"}, // 32 bytes, less than modulus | 32 bytes, less than modulus | less than 32 bytes
 	}
 
 	circuitHashTestVectors := map[string][]string{
@@ -279,10 +287,10 @@ func TestPoseidon2(t *testing.T) {
 poseidon2 %s
 byte 0x%x
 ==`, preImageTestVector.PreImage, config, circuitHash)
-			if preImageTestVector.ShouldSucceed {
+			if preImageTestVector.Error == "" {
 				testAccepts(t, progText, poseidon2Version)
 			} else {
-				testPanics(t, progText, poseidon2Version)
+				testPanics(t, progText, poseidon2Version, preImageTestVector.Error)
 			}
 		}
 	}
@@ -366,6 +374,17 @@ func falconVerifyBench(b *testing.B, config FalconConfig, msg []byte) string {
 		msg, sig, pk, config)
 }
 
+// mldsaVerifyBench builds a BenchmarkVerify entry for mldsa_verify, with its
+// inputs in a bytecblock, since benchmarkOperation repeats the operation 2000
+// times.
+func mldsaVerifyBench(b *testing.B, config MLDSAConfig, msg []byte) []string {
+	pk, sig := mldsaTestSign(b, config, msg, nil)
+	return []string{"mldsa_verify " + config.String(),
+		fmt.Sprintf("bytecblock 0x%x 0x%x 0x%x 0x", msg, sig, pk),
+		fmt.Sprintf("bytec_0; bytec_1; bytec_2; bytec_3; mldsa_verify %s; assert", config),
+		"int 1"}
+}
+
 // BenchmarkVerify is useful to see relative speeds of various crypto verify functions
 func BenchmarkVerify(b *testing.B) {
 	benchMsg, err := hex.DecodeString("62fdfc072182654f163f5f0f9a621d729566c74d0aa413bf009c9800418c19cd")
@@ -398,6 +417,8 @@ ecdsa_verify Secp256r1
 assert`, "int 1"},
 		{"falcon_verify FalconDet1024", "", falconVerifyBench(b, FalconDet1024, benchMsg), "int 1"},
 		{"falcon_verify FalconDet512", "", falconVerifyBench(b, FalconDet512, benchMsg), "int 1"},
+		mldsaVerifyBench(b, MLDSA44, benchMsg),
+		mldsaVerifyBench(b, MLDSA65, benchMsg),
 		{"vrf_verify", "", `byte 0x72
 byte 0xae5b66bdf04b4c010bfe32b2fc126ead2107b697634f6f7337b9bff8785ee111200095ece87dde4dbe87343f6df3b107d91798c8a7eb1245d3bb9c5aafb093358c13e6ae1111a55717e895fd15f99f07
 byte 0x3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c
@@ -658,23 +679,23 @@ byte 0x%s
 	copy(pkTampered2, pk)
 
 	var decompressTests = []struct {
-		key  []byte
-		pass bool
+		key []byte
+		err string // expected in the panic, or empty if decompression should succeed
 	}{
-		{pk, true},
-		{pkTampered1, false},
-		{pkTampered2, false},
+		{pk, ""},
+		{pkTampered1, "invalid pubkey"},
+		{pkTampered2, "invalid pubkey"},
 	}
 	for i, test := range decompressTests {
 		innerSource := source
-		t.Run(fmt.Sprintf("decompress/pass=%v", test.pass), func(t *testing.T) {
+		t.Run(fmt.Sprintf("decompress/pass=%v", test.err == ""), func(t *testing.T) {
 			t.Parallel()
 			t.Log("decompressTests i", i)
 			src := fmt.Sprintf(innerSource, hex.EncodeToString(test.key), hex.EncodeToString(x), hex.EncodeToString(y))
-			if test.pass {
+			if test.err == "" {
 				testAccepts(t, src, 5)
 			} else {
-				testPanics(t, notrack(src), 5)
+				testPanics(t, notrack(src), 5, test.err)
 			}
 		})
 	}
@@ -781,7 +802,7 @@ ecdsa_verify Secp256k1`, hex.EncodeToString(r), hex.EncodeToString(s), hex.Encod
 	ops := testProg(t, source, 5)
 	var txn transactions.SignedTxn
 	txn.Lsig.Logic = ops.Program
-	pass, err := EvalSignature(0, defaultSigParamsWithVersion(5, txn))
+	pass, _, err := EvalSignatureProgram(txn.Lsig.Logic, nil, 0, defaultSigParamsWithVersion(5, txn))
 	require.NoError(t, err)
 	require.True(t, pass)
 }
@@ -813,23 +834,23 @@ byte 0x%s
 	copy(pkTampered2, pk)
 
 	var decompressTests = []struct {
-		key  []byte
-		pass bool
+		key []byte
+		err string // expected in the panic, or empty if decompression should succeed
 	}{
-		{pk, true},
-		{pkTampered1, false},
-		{pkTampered2, false},
+		{pk, ""},
+		{pkTampered1, "invalid compressed pubkey"},
+		{pkTampered2, "invalid compressed pubkey"},
 	}
 	for i, test := range decompressTests {
 		innerSource := source
-		t.Run(fmt.Sprintf("decompress/pass=%v", test.pass), func(t *testing.T) {
+		t.Run(fmt.Sprintf("decompress/pass=%v", test.err == ""), func(t *testing.T) {
 			t.Parallel()
 			t.Log("decompressTests i", i)
 			src := fmt.Sprintf(innerSource, hex.EncodeToString(test.key), hex.EncodeToString(x), hex.EncodeToString(y))
-			if test.pass {
+			if test.err == "" {
 				testAccepts(t, src, fidoVersion)
 			} else {
-				testPanics(t, notrack(src), fidoVersion)
+				testPanics(t, notrack(src), fidoVersion, test.err)
 			}
 		})
 	}
@@ -889,7 +910,7 @@ ecdsa_verify Secp256r1`, hex.EncodeToString(r), hex.EncodeToString(s), hex.Encod
 	ops := testProg(t, source, fidoVersion)
 	var txn transactions.SignedTxn
 	txn.Lsig.Logic = ops.Program
-	pass, err := EvalSignature(0, defaultSigParamsWithVersion(fidoVersion, txn))
+	pass, _, err := EvalSignatureProgram(txn.Lsig.Logic, nil, 0, defaultSigParamsWithVersion(fidoVersion, txn))
 	require.NoError(t, err)
 	require.True(t, pass)
 }
@@ -1042,7 +1063,7 @@ ed25519verify`, pkStr), AssemblerMaxVersion)
 		txn.Lsig.Logic = programs[i]
 		txn.Lsig.Args = [][]byte{data[i][:], signatures[i][:]}
 		ep := defaultSigParams(txn)
-		pass, err := EvalSignature(0, ep)
+		pass, _, err := EvalSignatureProgram(txn.Lsig.Logic, txn.Lsig.Args, 0, ep)
 		if !pass {
 			b.Log(hex.EncodeToString(programs[i]))
 			b.Log(ep.Trace.String())
@@ -1127,7 +1148,7 @@ func benchmarkEcdsa(b *testing.B, source string, curve EcdsaCurve) {
 		txn.Lsig.Logic = data[i].programs
 		txn.Lsig.Args = [][]byte{data[i].msg[:], data[i].r, data[i].s, data[i].x, data[i].y, data[i].pk, {uint8(data[i].v)}}
 		ep := defaultSigParams(txn)
-		pass, err := EvalSignature(0, ep)
+		pass, _, err := EvalSignatureProgram(txn.Lsig.Logic, txn.Lsig.Args, 0, ep)
 		if !pass {
 			b.Log(hex.EncodeToString(data[i].programs))
 			b.Log(ep.Trace.String())
@@ -1203,12 +1224,308 @@ int 1`
 	})
 }
 
-// enablePQSchemes turns on every PQ scheme, which the logic test protos
-// otherwise leave disabled.
-func enablePQSchemes(ep *EvalParams) *EvalParams {
+// mldsaTestKey returns a fixed key for config.
+func mldsaTestKey(tb testing.TB, config MLDSAConfig) *mldsa.PrivateKey {
+	fs, ok := mldsaConfigSpecByField(config)
+	require.True(tb, ok)
+	sk, err := mldsa.NewPrivateKey(fs.params, slices.Repeat([]byte{byte(config) + 1}, mldsa.PrivateKeySize))
+	require.NoError(tb, err)
+	return sk
+}
+
+// mldsaTestSign signs msg under ctx, deterministically, with a fixed key for
+// config.
+func mldsaTestSign(tb testing.TB, config MLDSAConfig, msg, ctx []byte) (pk, sig []byte) {
+	sk := mldsaTestKey(tb, config)
+	sig, err := sk.SignDeterministic(msg, &mldsa.Options{Context: string(ctx)})
+	require.NoError(tb, err)
+	return sk.PublicKey().Bytes(), sig
+}
+
+// mldsaArgsProgram takes mldsa_verify's inputs from LogicSig args, so that
+// their lengths are not known at assembly time.
+func mldsaArgsProgram(config MLDSAConfig) string {
+	return "arg 0; arg 1; arg 2; arg 3; mldsa_verify " + config.String()
+}
+
+func TestMLDSAVerify(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, config := range []MLDSAConfig{MLDSA44, MLDSA65} {
+		t.Run(config.String(), func(t *testing.T) {
+			t.Parallel()
+			yes := testProg(t, mldsaArgsProgram(config), mldsaVersion)
+			no := testProg(t, mldsaArgsProgram(config)+"; !", mldsaVersion)
+			for _, msgLen := range []int{0, 1, 32, maxStringSize} {
+				for _, ctxLen := range []int{0, 1, mldsaMaxContextSize} {
+					msg := make([]byte, msgLen)
+					crypto.RandBytes(msg)
+					ctx := make([]byte, ctxLen)
+					crypto.RandBytes(ctx)
+					pk, sig := mldsaTestSign(t, config, msg, ctx)
+					randomized, err := mldsaTestKey(t, config).Sign(nil, msg, &mldsa.Options{Context: string(ctx)})
+					require.NoError(t, err)
+
+					for _, sig := range [][]byte{sig, randomized} {
+						var txn transactions.SignedTxn
+						txn.Lsig.Args = [][]byte{msg, sig, pk, ctx}
+						testLogicBytes(t, yes.Program, defaultSigParams(txn))
+						testLogicBytes(t, no.Program, defaultSigParams(txn), "REJECT")
+
+						// Flipping a bit of any input, at the same length,
+						// fails verification.
+						for _, arg := range txn.Lsig.Args {
+							if len(arg) == 0 {
+								continue
+							}
+							arg[0] ^= 1
+							testLogicBytes(t, yes.Program, defaultSigParams(txn), "REJECT")
+							testLogicBytes(t, no.Program, defaultSigParams(txn))
+							arg[0] ^= 1
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestMLDSAVerifyExternalMu checks that a signature made through the
+// external-mu interface (RFC 9881), with mu computed here from FIPS 204's
+// definition, verifies against the original message.
+func TestMLDSAVerifyExternalMu(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, config := range []MLDSAConfig{MLDSA44, MLDSA65} {
+		sk := mldsaTestKey(t, config)
+		pk := sk.PublicKey().Bytes()
+		msg := []byte("signed by a remote signer that only sees mu")
+		ctx := []byte("context")
+
+		// tr = H(pk, 64), and mu = H(tr || M', 64) where M' = 0 || |ctx| || ctx || M.
+		h := stdsha3.NewSHAKE256()
+		h.Write(stdsha3.SumSHAKE256(pk, 64))
+		h.Write([]byte{0, byte(len(ctx))})
+		h.Write(ctx)
+		h.Write(msg)
+		mu := make([]byte, 64)
+		h.Read(mu)
+		sig, err := sk.Sign(nil, mu, stdcrypto.MLDSAMu)
+		require.NoError(t, err)
+
+		ops := testProg(t, mldsaArgsProgram(config), mldsaVersion)
+		var txn transactions.SignedTxn
+		txn.Lsig.Args = [][]byte{msg, sig, pk, ctx}
+		testLogicBytes(t, ops.Program, defaultSigParams(txn))
+		txn.Lsig.Args = [][]byte{msg, sig, pk, nil}
+		testLogicBytes(t, ops.Program, defaultSigParams(txn), "REJECT")
+	}
+}
+
+// TestMLDSAVerifyStack checks that mldsa_verify consumes exactly its four
+// arguments, in both modes.
+func TestMLDSAVerifyStack(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	msg := []byte("stack")
+	ctx := []byte("ctx")
+	pk, sig := mldsaTestSign(t, MLDSA44, msg, ctx)
+	source := fmt.Sprintf(`int 7; byte 0x%x; byte 0x%x; byte 0x%x; byte 0x%x; mldsa_verify MLDSA44
+assert; int 7; ==`, msg, sig, pk, ctx)
+	testLogic(t, source, mldsaVersion, defaultSigParams())
+
+	// An app call has a 700 budget, so it takes six pooled calls.
+	call := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
+	apps := func(n int) ([]string, []transactions.SignedTxn) {
+		return append([]string{source}, make([]string, n-1)...), slices.Repeat([]transactions.SignedTxn{call}, n)
+	}
+	programs, group := apps(5)
+	testApps(t, programs, group, nil, nil, exp(0, "dynamic cost budget exceeded, executing mldsa_verify"))
+	programs, group = apps(6)
+	testApps(t, programs, group, nil, nil)
+}
+
+// TestMLDSAVerifyCost pins mldsa_verify's costs, which grow with the message
+// but not the context, and checks that eval charges exactly that, whether or
+// not the signature is valid.
+func TestMLDSAVerifyCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// cost by message length
+	costs := map[MLDSAConfig]map[int]int{
+		MLDSA44: {0: 3700, 1: 3705, 64: 3705, 65: 3710, maxStringSize: 4020},
+		MLDSA65: {0: 5850, 1: 5855, 64: 5855, 65: 5860, maxStringSize: 6170},
+	}
+	for cfg, byLength := range costs {
+		// End the program at mldsa_verify, so that the four arg opcodes,
+		// costing 1 each, are its only other cost.
+		program := testProg(t, mldsaArgsProgram(cfg), mldsaVersion).Program
+		program = program[:bytes.IndexByte(program, 0xe8)+2]
+
+		for msgLen, cost := range byLength {
+			for _, ctxLen := range []int{0, mldsaMaxContextSize} {
+				msg := make([]byte, msgLen)
+				ctx := make([]byte, ctxLen)
+				pk, sig := mldsaTestSign(t, cfg, msg, ctx)
+				invalid := slices.Clone(sig)
+				invalid[0] ^= 1
+				for _, s := range [][]byte{sig, invalid} {
+					args := [][]byte{msg, s, pk, ctx}
+					withBudget := func(budget int) *EvalParams {
+						var txn transactions.SignedTxn
+						txn.Lsig.Logic = program
+						txn.Lsig.Args = args
+						return optSigParams(func(p *config.ConsensusParams) { p.LogicSigMaxCost = uint64(budget) }, txn)
+					}
+					name := fmt.Sprintf("%s msg=%d ctx=%d", cfg, msgLen, ctxLen)
+					pass, cx, err := EvalSignatureProgram(program, args, 0, withBudget(4+cost))
+					require.NoError(t, err, name)
+					require.Equal(t, bytes.Equal(s, sig), pass, name)
+					require.Equal(t, 4+cost, cx.Cost(), name)
+
+					_, _, err = EvalSignatureProgram(program, args, 0, withBudget(4+cost-1))
+					require.ErrorContains(t, err, fmt.Sprintf("dynamic cost budget exceeded, executing mldsa_verify (%d): local program cost was 4", cost), name)
+				}
+			}
+		}
+	}
+}
+
+func TestMLDSAVerifyInputs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	testProg(t, "arg 0; arg 1; arg 2; arg 3; mldsa_verify", mldsaVersion,
+		exp(1, "mldsa_verify expects 1 immediate argument"))
+	testProg(t, "arg 0; arg 1; arg 2; arg 3; mldsa_verify MLDSA87", mldsaVersion,
+		exp(1, "mldsa_verify unknown field: \"MLDSA87\""))
+	testProg(t, mldsaArgsProgram(MLDSA44), mldsaVersion-1,
+		exp(1, "mldsa_verify opcode was introduced in v14"))
+
+	for _, config := range []MLDSAConfig{MLDSA44, MLDSA65} {
+		fs, ok := mldsaConfigSpecByField(config)
+		require.True(t, ok)
+		pkLen, sigLen := fs.params.PublicKeySize(), fs.params.SignatureSize()
+		msg := []byte("inputs")
+		pk, sig := mldsaTestSign(t, config, msg, nil)
+
+		// Constants of the wrong length are caught by the assembler.
+		constants := func(sigLen, pkLen, ctxLen int) string {
+			return fmt.Sprintf("byte 0x01; byte 0x%s; byte 0x%s; byte 0x%s; mldsa_verify %s",
+				strings.Repeat("aa", sigLen), strings.Repeat("bb", pkLen), strings.Repeat("cc", ctxLen), config)
+		}
+		testProg(t, constants(sigLen, pkLen, mldsaMaxContextSize), mldsaVersion)
+		testProg(t, constants(sigLen-1, pkLen, 0), mldsaVersion,
+			exp(1, fmt.Sprintf("...wanted type [%d]byte got [%d]byte", sigLen, sigLen-1)))
+		testProg(t, constants(sigLen, pkLen+1, 0), mldsaVersion,
+			exp(1, fmt.Sprintf("...wanted type [%d]byte got [%d]byte", pkLen, pkLen+1)))
+		testProg(t, constants(sigLen, pkLen, mldsaMaxContextSize+1), mldsaVersion,
+			exp(1, "...wanted type [<=255]byte got [256]byte"))
+
+		// Inputs of unknown length are checked when the opcode runs.
+		ops := testProg(t, mldsaArgsProgram(config), mldsaVersion)
+		run := func(sig, pk, ctx []byte, problem string) {
+			var txn transactions.SignedTxn
+			txn.Lsig.Args = [][]byte{msg, sig, pk, ctx}
+			testLogicBytes(t, ops.Program, defaultSigParams(txn), problem)
+		}
+		run(sig, pk, nil, "")
+		run(sig[:sigLen-1], pk, nil, fmt.Sprintf("invalid signature size %d != %d", sigLen-1, sigLen))
+		run(append(slices.Clone(sig), 0), pk, nil, fmt.Sprintf("invalid signature size %d != %d", sigLen+1, sigLen))
+		run(sig, pk[:pkLen-1], nil, fmt.Sprintf("invalid public key size %d != %d", pkLen-1, pkLen))
+		run(sig, append(slices.Clone(pk), 0), nil, fmt.Sprintf("invalid public key size %d != %d", pkLen+1, pkLen))
+		run(sig, pk, make([]byte, mldsaMaxContextSize+1), "context too long 256 > 255")
+
+		// A parameter set the opcode does not know has no cost, so a program
+		// that names one is rejected before mldsa_verify runs.
+		bad := slices.Clone(ops.Program)
+		imm := bytes.IndexByte(bad, 0xe8) + 1
+		require.Equal(t, byte(config), bad[imm])
+		bad[imm] = byte(invalidMLDSAConfig)
+		var txn transactions.SignedTxn
+		txn.Lsig.Args = [][]byte{msg, sig, pk, nil}
+		testLogicBytes(t, bad, defaultSigParams(txn), "mldsa_verify reported non-positive cost", "mldsa_verify returned 0 cost")
+	}
+}
+
+// TestMLDSAVerifyVectors runs a selection of Wycheproof and NIST ACVP vectors,
+// described in testdata/mldsa_vectors.json.gz, through the opcode. Vectors
+// whose message exceeds the AVM's value size are skipped. Go's own tests run
+// the full sets against crypto/mldsa; these check how the opcode uses it.
+func TestMLDSAVerifyVectors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	f, err := os.Open("testdata/mldsa_vectors.json.gz")
+	require.NoError(t, err)
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	require.NoError(t, err)
+	var vectors struct {
+		Cases []struct {
+			ParameterSet string `json:"parameterSet"`
+			Source       string `json:"source"`
+			TcID         int    `json:"tcId"`
+			Expect       string `json:"expect"`
+			PK           string `json:"pk"`
+			Msg          string `json:"msg"`
+			Ctx          string `json:"ctx"`
+			Sig          string `json:"sig"`
+		} `json:"cases"`
+	}
+	require.NoError(t, json.NewDecoder(gz).Decode(&vectors))
+	unhex := func(s string) []byte {
+		b, err := hex.DecodeString(s)
+		require.NoError(t, err)
+		return b
+	}
+
+	configs := map[string]MLDSAConfig{"ML-DSA-44": MLDSA44, "ML-DSA-65": MLDSA65}
+	ran := 0
+	for _, v := range vectors.Cases {
+		config, ok := configs[v.ParameterSet]
+		msg := unhex(v.Msg)
+		if !ok || len(msg) > maxStringSize {
+			continue
+		}
+		ran++
+		desc := fmt.Sprintf("%s %s tcId %d", v.ParameterSet, v.Source, v.TcID)
+		program := testProg(t, mldsaArgsProgram(config), mldsaVersion).Program
+		args := [][]byte{msg, unhex(v.Sig), unhex(v.PK), unhex(v.Ctx)}
+		var txn transactions.SignedTxn
+		txn.Lsig.Logic = program
+		txn.Lsig.Args = args
+		pass, _, err := EvalSignatureProgram(program, args, 0, defaultSigParams(txn))
+		switch v.Expect {
+		case "valid":
+			require.NoError(t, err, desc)
+			require.True(t, pass, desc)
+		case "invalid":
+			require.NoError(t, err, desc)
+			require.False(t, pass, desc)
+		case "malformed":
+			require.Error(t, err, desc)
+		default:
+			require.Fail(t, "unknown expectation", desc)
+		}
+	}
+	require.Equal(t, 25, ran)
+}
+
+// enableSigSchemes turns on every SaltedKeySig scheme, which the logic test
+// protos otherwise leave disabled.
+func enableSigSchemes(ep *EvalParams) *EvalParams {
 	ep.Proto.EnablePQSchemeFalcon1024 = true
-	ep.Proto.EnablePQSchemeFalcon512 = true
-	ep.Proto.EnablePQSchemeEd25519 = true
+	ep.Proto.EnableSigSchemeFalcon512 = true
+	ep.Proto.EnableSigSchemeEd25519 = true
+	ep.Proto.EnableSigSchemeMLDSA44 = true
+	ep.Proto.EnableSigSchemeMLDSA65 = true
+	ep.Proto.EnableSigSchemeMLDSA87 = true
+	ep.Proto.EnableSigSchemeLogicSig = true
 	return ep
 }
 
@@ -1225,83 +1542,81 @@ func verifyTxnSigTxn(sender basics.Address) transactions.Transaction {
 	return txn
 }
 
+// verifyTxnSigPads fills out a group of 16 app calls, so that the pooled budget
+// covers verify_txn_sig for every scheme.
+func verifyTxnSigPads() []transactions.SignedTxn {
+	pads := make([]transactions.SignedTxn, 15)
+	for i := range pads {
+		pads[i].Txn.Type = protocol.ApplicationCallTx
+	}
+	return pads
+}
+
+// verifyTxnSigEnvelope signs txn with acct and wraps the signature in a
+// SaltedKeySig envelope.
+func verifyTxnSigEnvelope(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, txn transactions.Transaction) []byte {
+	sig, err := acct.Signer.Sign(txn)
+	require.NoError(t, err)
+	return protocol.Encode(&transactions.SaltedKeySig{
+		Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
+	})
+}
+
 // TestVerifyTxnSig confirms that verify_txn_sig accepts a signature over the
 // current transaction's bytes to sign by the given address, and rejects it once
-// the transaction or address changes, in both modes and for each scheme
-// (including every scheme a pqsig envelope can carry).
+// the transaction or address changes, in both modes and for each scheme whose
+// envelope fits on the stack.
 func TestVerifyTxnSig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	type tcase struct {
-		name string
-		addr basics.Address
-		sig  func(transactions.Transaction) []byte
-	}
-
-	var cases []tcase
-	for i, pq := range basics_testing.PQTestSchemes {
-		acct := basics_testing.MakePQTestAccount(t, byte(i+1), pq.Scheme)
-		cases = append(cases, tcase{
-			name: "pqsig/" + pq.Name,
-			addr: acct.Address,
-			sig: func(txn transactions.Transaction) []byte {
-				sig, err := acct.Signer.Sign(txn)
-				require.NoError(t, err)
-				return protocol.Encode(&transactions.PQSig{
-					Scheme:    acct.Scheme,
-					Salt:      acct.Salt,
-					PublicKey: acct.PublicKey,
-					Signature: sig,
-				})
-			},
-		})
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			txn := verifyTxnSigTxn(tc.addr)
+	for i, ss := range basics_testing.SigSchemeTests {
+		t.Run(ss.Name, func(t *testing.T) {
+			acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), ss.Scheme)
+			txn := verifyTxnSigTxn(acct.Address)
+			if len(verifyTxnSigEnvelope(t, acct, txn)) > maxStringSize {
+				t.Skipf("%s envelope exceeds the stack's %d byte limit", ss.Name, maxStringSize)
+			}
 			altered := txn
 			altered.Fee = basics.MicroAlgos{Raw: 1001}
 
 			src := fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				tc.sig(txn), tc.addr[:])
+				verifyTxnSigEnvelope(t, acct, txn), acct.Address[:])
 			ops := testProg(t, src, verifyTxnSigVersion)
 
 			// LogicSig mode
 			stxn := transactions.SignedTxn{Txn: txn}
-			testLogicBytes(t, ops.Program, enablePQSchemes(defaultSigParams(stxn)))
+			testLogicBytes(t, ops.Program, enableSigSchemes(defaultSigParams(stxn)))
 			stxn.Txn = altered
-			testLogicBytes(t, ops.Program, enablePQSchemes(defaultSigParams(stxn)), "REJECT")
+			testLogicBytes(t, ops.Program, enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 
 			// App mode, with extra app calls in the group to pool enough
 			// budget. testAppFull (unlike testAppBytes) does not reset the
 			// pool down to a single app's budget.
-			pad := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
 			stxn.Txn = txn
 			testAppFull(t, ops.Program, 0, txn.ApplicationID,
-				enablePQSchemes(defaultAppParams(stxn, pad, pad)))
+				enableSigSchemes(defaultAppParams(append([]transactions.SignedTxn{stxn}, verifyTxnSigPads()...)...)))
 			stxn.Txn = altered
 			testAppFull(t, ops.Program, 0, altered.ApplicationID,
-				enablePQSchemes(defaultAppParams(stxn, pad, pad)), "REJECT")
+				enableSigSchemes(defaultAppParams(append([]transactions.SignedTxn{stxn}, verifyTxnSigPads()...)...)), "REJECT")
 
 			// A valid signature over the txn, claimed for another address, fails.
-			other := tc.addr
+			other := acct.Address
 			other[0] ^= 0x01
 			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				tc.sig(txn), other[:])
+				verifyTxnSigEnvelope(t, acct, txn), other[:])
 			stxn.Txn = txn
 			testLogicBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
-				enablePQSchemes(defaultSigParams(stxn)), "REJECT")
+				enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 
 			// Salt is part of the address binding, not the signed message.
-			var envelope transactions.PQSig
-			require.NoError(t, protocol.Decode(tc.sig(txn), &envelope))
+			var envelope transactions.SaltedKeySig
+			require.NoError(t, protocol.Decode(verifyTxnSigEnvelope(t, acct, txn), &envelope))
 			envelope.Salt ^= 0x01
 			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				protocol.Encode(&envelope), tc.addr[:])
+				protocol.Encode(&envelope), acct.Address[:])
 			testLogicBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
-				enablePQSchemes(defaultSigParams(stxn)), "REJECT")
+				enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 		})
 	}
 }
@@ -1312,7 +1627,7 @@ func TestVerifyTxnSigErrors(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	testProg(t, "arg 0; arg 1; verify_txn_sig pqsig", verifyTxnSigVersion,
+	testProg(t, "arg 0; arg 1; verify_txn_sig sksig", verifyTxnSigVersion,
 		exp(1, "verify_txn_sig expects 0 immediate arguments"))
 	testProg(t, "arg 0; arg 1; verify_txn_sig", verifyTxnSigVersion-1,
 		exp(1, "verify_txn_sig opcode was introduced in v14"))
@@ -1320,59 +1635,62 @@ func TestVerifyTxnSigErrors(t *testing.T) {
 	testProg(t, "arg 0; byte 0x1234; verify_txn_sig", verifyTxnSigVersion,
 		exp(1, "...wanted type address got [2]byte"))
 
-	pq := testProg(t, "arg 0; arg 1; verify_txn_sig", verifyTxnSigVersion)
+	prog := testProg(t, "arg 0; arg 1; verify_txn_sig", verifyTxnSigVersion)
 
 	var stxn transactions.SignedTxn
 	stxn.Lsig.Args = [][]byte{make([]byte, 64), make([]byte, 31)}
-	testLogicBytes(t, pq.Program, defaultSigParams(stxn), "invalid address size 31 != 32")
+	testLogicBytes(t, prog.Program, defaultSigParams(stxn), "invalid address size 31 != 32")
 
-	// A pqsig envelope that does not decode, or decodes with trailing bytes, fails.
+	// An envelope that does not decode, or decodes with trailing bytes, fails.
 	stxn.Lsig.Args = [][]byte{{0x01, 0x02}, make([]byte, 32)}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)), "invalid pqsig")
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "invalid sksig")
 
-	acct := basics_testing.MakePQTestAccount(t, 1, protocol.PQSchemeFalcon1024)
+	acct := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeFalcon1024)
 	txn := verifyTxnSigTxn(acct.Address)
 	sig, err := acct.Signer.Sign(txn)
 	require.NoError(t, err)
-	envelope := protocol.Encode(&transactions.PQSig{
-		Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
-	})
+	envelope := verifyTxnSigEnvelope(t, acct, txn)
 	stxn = transactions.SignedTxn{Txn: txn}
 	stxn.Lsig.Args = [][]byte{append(slices.Clone(envelope), 0x00), acct.Address[:]}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)), "invalid pqsig: 1 trailing bytes")
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "invalid sksig: 1 trailing bytes")
 
 	// The well-formed envelope passes, but only while its scheme is enabled.
 	stxn.Lsig.Args = [][]byte{envelope, acct.Address[:]}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)))
-	testLogicBytes(t, pq.Program, defaultSigParams(stxn), "pq signature scheme not enabled")
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)))
+	testLogicBytes(t, prog.Program, defaultSigParams(stxn), "signature scheme not enabled")
 
 	// An empty envelope names no scheme.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.PQSig{}), acct.Address[:]}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)), "pq signature is blank")
+	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{}), acct.Address[:]}
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "salted-key signature is blank")
 	// An envelope with an unknown scheme.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.PQSig{
-		Scheme: protocol.PQScheme{'z', 'z'}, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
+	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
+		Scheme: protocol.SigScheme{'z', 'z'}, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
 	}), acct.Address[:]}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)), "pq signature scheme not supported")
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "signature scheme not supported")
+	// An ls envelope carries a program, not a signature.
+	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
+		Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{0x0c, 0x81, 0x01},
+	}), acct.Address[:]}
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "ls scheme is not a signature")
 	// An empty signature in a valid envelope just fails to verify.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.PQSig{
+	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
 		Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey,
 	}), acct.Address[:]}
-	testLogicBytes(t, pq.Program, enablePQSchemes(defaultSigParams(stxn)), "REJECT")
+	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 }
 
 // TestVerifyTxnSigCostsCoverSchemes confirms that verifyTxnSigCosts prices
-// exactly the schemes crypto.LookupPQScheme knows, by checking every possible
-// scheme tag.
+// exactly the schemes transactions.SigSchemeSupported accepts, other than ls,
+// by checking every possible scheme tag.
 func TestVerifyTxnSigCostsCoverSchemes(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	for i := range 1 << 16 {
-		s := protocol.PQScheme{byte(i >> 8), byte(i)}
-		_, known := crypto.LookupPQScheme(s)
-		priced := slices.ContainsFunc(verifyTxnSigCosts, func(c pqSchemeCost) bool { return c.scheme == s })
-		require.Equal(t, known, priced, "scheme %s", s)
+		s := protocol.SigScheme{byte(i >> 8), byte(i)}
+		verifiable := transactions.SigSchemeSupported(s) && s != protocol.SigSchemeLogicSig
+		priced := slices.ContainsFunc(verifyTxnSigCosts, func(c sigSchemeCost) bool { return c.scheme == s })
+		require.Equal(t, verifiable, priced, "scheme %s", s)
 	}
 }
 
@@ -1384,15 +1702,18 @@ func TestVerifyTxnSigCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	base := map[protocol.PQScheme]int{
-		protocol.PQSchemeEd25519:    1900,
-		protocol.PQSchemeFalcon1024: 1700,
-		protocol.PQSchemeFalcon512:  850,
+	base := map[protocol.SigScheme]int{
+		protocol.SigSchemeEd25519:    1900,
+		protocol.SigSchemeFalcon1024: 1700,
+		protocol.SigSchemeFalcon512:  850,
+		protocol.SigSchemeMLDSA44:    3700,
+		protocol.SigSchemeMLDSA65:    5850,
+		protocol.SigSchemeMLDSA87:    9700,
 	}
-	require.Len(t, verifyTxnSigCosts, len(basics_testing.PQTestSchemes))
+	require.Len(t, verifyTxnSigCosts, len(basics_testing.SigSchemeTests))
 
 	spec := OpsByName[verifyTxnSigVersion]["verify_txn_sig"]
-	require.Equal(t, "ed=1900; f1=1700; f5=850; plus 4 per 32 bytes of the transaction's bytes to sign and the public key",
+	require.Equal(t, "ed=1900; f1=1700; f5=850; m4=3700; m6=5850; m8=9700; plus 4 per 32 bytes of the transaction's bytes to sign and the public key",
 		spec.DocCost(verifyTxnSigVersion))
 
 	// lengthCost is the charge for txn's bytes to sign, "TX" || msgpack(txn),
@@ -1402,31 +1723,21 @@ func TestVerifyTxnSigCost(t *testing.T) {
 	}
 	cost := func(txn transactions.Transaction, envelope []byte) int {
 		cx := &EvalContext{
-			EvalParams: enablePQSchemes(defaultSigParams()),
+			EvalParams: enableSigSchemes(defaultSigParams()),
 			txn:        &transactions.SignedTxnWithAD{SignedTxn: transactions.SignedTxn{Txn: txn}},
 		}
 		return spec.OpDetails.Cost(cx, []stackValue{{Bytes: envelope}, {Bytes: make([]byte, 32)}})
 	}
 
-	for i, pq := range basics_testing.PQTestSchemes {
-		t.Run(pq.Name, func(t *testing.T) {
-			want, ok := base[pq.Scheme]
-			require.True(t, ok, "no expected verify_txn_sig cost for %s", pq.Name)
-			// Every scheme needs an entry; an unpriced scheme makes the op fail.
-			require.True(t, slices.ContainsFunc(verifyTxnSigCosts,
-				func(c pqSchemeCost) bool { return c.scheme == pq.Scheme }))
+	for i, ss := range basics_testing.SigSchemeTests {
+		t.Run(ss.Name, func(t *testing.T) {
+			want, ok := base[ss.Scheme]
+			require.True(t, ok, "no expected verify_txn_sig cost for %s", ss.Name)
 
-			acct := basics_testing.MakePQTestAccount(t, byte(i+1), pq.Scheme)
+			acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), ss.Scheme)
 			txn := verifyTxnSigTxn(acct.Address)
-			envelope := func(txn transactions.Transaction) []byte {
-				sig, err := acct.Signer.Sign(txn)
-				require.NoError(t, err)
-				return protocol.Encode(&transactions.PQSig{
-					Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
-				})
-			}
 			pk := acct.PublicKey
-			require.Equal(t, want+lengthCost(txn, pk), cost(txn, envelope(txn)))
+			require.Equal(t, want+lengthCost(txn, pk), cost(txn, verifyTxnSigEnvelope(t, acct, txn)))
 
 			// A bigger transaction costs more, by its length alone.
 			big := txn
@@ -1435,20 +1746,25 @@ func TestVerifyTxnSigCost(t *testing.T) {
 			grown := lengthCost(big, pk) - lengthCost(txn, pk)
 			require.GreaterOrEqual(t, grown, 4*1024/32)
 			require.LessOrEqual(t, grown, 4*1024/32+4)
-			require.Equal(t, want+lengthCost(big, pk), cost(big, envelope(big)))
+			require.Equal(t, want+lengthCost(big, pk), cost(big, verifyTxnSigEnvelope(t, acct, big)))
+
+			if len(verifyTxnSigEnvelope(t, acct, big)) > maxStringSize {
+				return // the envelope can't be pushed, so there is no evaluation to check
+			}
 
 			// The charge in a real evaluation matches, including the two pushes.
 			// autosalt is off so that no salting intcblock adds to the cost.
-			src := fmt.Sprintf("#pragma autosalt false\nbyte 0x%x; byte 0x%x; verify_txn_sig", envelope(big), acct.Address[:])
-			pad := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
-			ep := enablePQSchemes(defaultAppParams(transactions.SignedTxn{Txn: big}, pad, pad))
+			src := fmt.Sprintf("#pragma autosalt false\nbyte 0x%x; byte 0x%x; verify_txn_sig",
+				verifyTxnSigEnvelope(t, acct, big), acct.Address[:])
+			ep := enableSigSchemes(defaultAppParams(append([]transactions.SignedTxn{{Txn: big}}, verifyTxnSigPads()...)...))
 			before := *ep.PooledApplicationBudget
 			testAppFull(t, testProg(t, src, verifyTxnSigVersion).Program, 0, big.ApplicationID, ep)
 			require.Equal(t, 2+want+lengthCost(big, pk), before-*ep.PooledApplicationBudget)
 
-			// Two app calls pool 1400, which covers only the cheaper schemes.
-			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig", envelope(txn), acct.Address[:])
-			ep = enablePQSchemes(defaultAppParams(transactions.SignedTxn{Txn: txn}, pad))
+			// Two app calls pool 1400, which covers only the cheapest schemes.
+			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig", verifyTxnSigEnvelope(t, acct, txn), acct.Address[:])
+			pad := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
+			ep = enableSigSchemes(defaultAppParams(transactions.SignedTxn{Txn: txn}, pad))
 			var problems []string
 			if 2+want+lengthCost(txn, pk) > 2*700 {
 				problems = []string{"dynamic cost budget exceeded, executing verify_txn_sig"}
@@ -1461,20 +1777,21 @@ func TestVerifyTxnSigCost(t *testing.T) {
 	for _, envelope := range [][]byte{
 		nil,
 		{0x01, 0x02},
-		append(protocol.Encode(&transactions.PQSig{Scheme: protocol.PQSchemeFalcon512}), 0x00),
-		protocol.Encode(&transactions.PQSig{}),
-		protocol.Encode(&transactions.PQSig{Scheme: protocol.PQScheme{'z', 'z'}}),
+		append(protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon512}), 0x00),
+		protocol.Encode(&transactions.SaltedKeySig{}),
+		protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigScheme{'z', 'z'}}),
+		protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{0x0c}}),
 	} {
 		require.Equal(t, 1, cost(transactions.Transaction{}, envelope))
 	}
 	// So is a known scheme that is not enabled.
 	cx := &EvalContext{EvalParams: defaultSigParams(), txn: &transactions.SignedTxnWithAD{}}
 	require.Equal(t, 1, spec.OpDetails.Cost(cx, []stackValue{
-		{Bytes: protocol.Encode(&transactions.PQSig{Scheme: protocol.PQSchemeFalcon512})}, {Bytes: make([]byte, 32)}}))
+		{Bytes: protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon512})}, {Bytes: make([]byte, 32)}}))
 
 	// In a real evaluation, the op's error surfaces even when the budget could
 	// not have covered a valid envelope.
 	src := "#pragma autosalt false\nbyte 0x0102; byte 0x" + strings.Repeat("33", 32) + "; verify_txn_sig"
 	testAppBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
-		enablePQSchemes(defaultAppParams()), "invalid pqsig")
+		enableSigSchemes(defaultAppParams()), "invalid sksig")
 }

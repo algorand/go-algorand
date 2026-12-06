@@ -19,7 +19,9 @@ package logic
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/sha256"
+	stdsha3 "crypto/sha3"
 	"crypto/sha512"
 	"errors"
 	"fmt"
@@ -134,7 +136,7 @@ func opSHA256(cx *EvalContext) error {
 // The NIST SHA3-256 is implemented for compatibility with ICON
 func opSHA3_256(cx *EvalContext) error {
 	last := len(cx.Stack) - 1
-	hash := sha3.Sum256(cx.Stack[last].Bytes)
+	hash := stdsha3.Sum256(cx.Stack[last].Bytes)
 	cx.Stack[last].Bytes = hash[:]
 	return nil
 }
@@ -225,18 +227,66 @@ func opFalconVerify(cx *EvalContext) error {
 	return falconVerify(cx, FalconConfig(cx.program[cx.pc+1]))
 }
 
-type pqSchemeCost struct {
-	scheme protocol.PQScheme
+// opMLDSAVerify verifies a pure ML-DSA (FIPS 204) signature. Inputs of the wrong
+// length fail the program, as in ed25519verify_bare, rather than returning 0
+// as FIPS 204 3.6.2 describes. Either way they cannot verify.
+func opMLDSAVerify(cx *EvalContext) error {
+	last := len(cx.Stack) - 1 // index of context
+	prev := last - 1          // index of PK
+	pprev := prev - 1         // index of signature
+	ppprev := pprev - 1       // index of data
+
+	config := MLDSAConfig(cx.program[cx.pc+1])
+	fs, ok := mldsaConfigSpecByField(config)
+	if !ok { // no version check yet, both configs appeared at once
+		return fmt.Errorf("invalid mldsa config %s", config)
+	}
+
+	pk := cx.Stack[prev].Bytes
+	if len(pk) != fs.params.PublicKeySize() {
+		return fmt.Errorf("invalid public key size %d != %d", len(pk), fs.params.PublicKeySize())
+	}
+	sig := cx.Stack[pprev].Bytes
+	if len(sig) != fs.params.SignatureSize() {
+		return fmt.Errorf("invalid signature size %d != %d", len(sig), fs.params.SignatureSize())
+	}
+	context := cx.Stack[last].Bytes
+	if len(context) > mldsaMaxContextSize {
+		return fmt.Errorf("context too long %d > %d", len(context), mldsaMaxContextSize)
+	}
+
+	key, err := mldsa.NewPublicKey(fs.params, pk)
+	if err != nil {
+		// Every correctly sized encoding is a valid public key, so this
+		// means the ML-DSA implementation itself is unavailable.
+		return err
+	}
+	// Once the lengths and context are checked, Verify fails only if the
+	// signature is invalid.
+	valid := mldsa.Verify(key, cx.Stack[ppprev].Bytes, sig, &mldsa.Options{Context: string(context)}) == nil
+
+	cx.Stack[ppprev] = boolToSV(valid)
+	cx.Stack = cx.Stack[:pprev]
+	return nil
+}
+
+type sigSchemeCost struct {
+	scheme protocol.SigScheme
 	cost   int
 }
 
-// verifyTxnSigCosts are the base costs of verify_txn_sig for each PQSig scheme,
-// matching the costs of the standalone opcodes that verify the same schemes.
-// Every scheme in crypto.LookupPQScheme must appear here.
-var verifyTxnSigCosts = []pqSchemeCost{
-	{protocol.PQSchemeEd25519, 1900},    // ed25519verify
-	{protocol.PQSchemeFalcon1024, 1700}, // falcon_verify FalconDet1024
-	{protocol.PQSchemeFalcon512, 850},   // falcon_verify FalconDet512
+// verifyTxnSigCosts are the base costs of verify_txn_sig for each SaltedKeySig
+// scheme, matching the costs of the standalone opcodes that verify the same
+// schemes. mldsa_verify has no ML-DSA-87 configuration, so its cost is
+// extrapolated from benchmarks against ML-DSA-44 and ML-DSA-65. Every scheme
+// that transactions.SigSchemeSupported accepts, except ls, must appear here.
+var verifyTxnSigCosts = []sigSchemeCost{
+	{protocol.SigSchemeEd25519, 1900},    // ed25519verify
+	{protocol.SigSchemeFalcon1024, 1700}, // falcon_verify FalconDet1024
+	{protocol.SigSchemeFalcon512, 850},   // falcon_verify FalconDet512
+	{protocol.SigSchemeMLDSA44, 3700},    // mldsa_verify MLDSA44
+	{protocol.SigSchemeMLDSA65, 5850},    // mldsa_verify MLDSA65
+	{protocol.SigSchemeMLDSA87, 9700},    // about 1.65x the time of ML-DSA-65
 }
 
 // Every scheme hashes the whole signed message, and deriving the address from
@@ -247,32 +297,36 @@ var verifyTxnSigCosts = []pqSchemeCost{
 const verifyTxnSigChunkCost = 4
 const verifyTxnSigChunkSize = 32
 
-// verifyTxnSigArgs decodes and validates verify_txn_sig's arguments, the PQSig
-// envelope and address at the top of stack. An envelope that is malformed, or
-// names an unknown or disabled scheme, is a malformed argument, not merely a
-// signature that fails to verify.
-func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.PQSig, basics.Address, error) {
+// verifyTxnSigArgs decodes and validates verify_txn_sig's arguments, the
+// SaltedKeySig envelope and address at the top of stack. An envelope that is
+// malformed, or names an unknown, disabled, or ls scheme, is a malformed
+// argument, not merely a signature that fails to verify. ls is rejected because
+// it authorizes by evaluating a program, not by checking signature bytes.
+func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.SaltedKeySig, basics.Address, error) {
 	last := len(stack) - 1 // index of address
 	prev := last - 1       // index of signature
 
-	var pqsig transactions.PQSig
+	var sksig transactions.SaltedKeySig
 	var addr basics.Address
 	if len(stack[last].Bytes) != len(addr) {
-		return pqsig, addr, fmt.Errorf("invalid address size %d != %d", len(stack[last].Bytes), len(addr))
+		return sksig, addr, fmt.Errorf("invalid address size %d != %d", len(stack[last].Bytes), len(addr))
 	}
 	copy(addr[:], stack[last].Bytes)
 
-	rem, err := pqsig.UnmarshalMsg(stack[prev].Bytes)
+	rem, err := sksig.UnmarshalMsg(stack[prev].Bytes)
 	if err != nil {
-		return pqsig, addr, fmt.Errorf("invalid pqsig: %w", err)
+		return sksig, addr, fmt.Errorf("invalid sksig: %w", err)
 	}
 	if len(rem) != 0 {
-		return pqsig, addr, fmt.Errorf("invalid pqsig: %d trailing bytes", len(rem))
+		return sksig, addr, fmt.Errorf("invalid sksig: %d trailing bytes", len(rem))
 	}
-	if err := pqsig.ValidateScheme(*cx.Proto); err != nil {
-		return pqsig, addr, fmt.Errorf("invalid pqsig: %w", err)
+	if err := sksig.ValidateScheme(*cx.Proto); err != nil {
+		return sksig, addr, fmt.Errorf("invalid sksig: %w", err)
 	}
-	return pqsig, addr, nil
+	if sksig.IsLogicSig() {
+		return sksig, addr, fmt.Errorf("invalid sksig: %s scheme is not a signature", sksig.Scheme)
+	}
+	return sksig, addr, nil
 }
 
 // unpricedVerifyTxnSigCost is charged for a valid scheme missing from
@@ -281,20 +335,21 @@ func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.PQSig, 
 // TestVerifyTxnSigCostsCoverSchemes ensures it is never charged.
 const unpricedVerifyTxnSigCost = math.MaxInt
 
-// verifyTxnSigCost charges verify_txn_sig by the scheme named in its PQSig
-// envelope, plus the length of the transaction's bytes to sign and of the
-// envelope's public key. Invalid arguments cost 1, because opVerifyTxnSig
-// rejects exactly the same arguments, so the program fails immediately.
+// verifyTxnSigCost charges verify_txn_sig by the scheme named in its
+// SaltedKeySig envelope, plus the length of the transaction's bytes to sign and
+// of the envelope's public key. Invalid arguments cost 1, because
+// opVerifyTxnSig rejects exactly the same arguments, so the program fails
+// immediately. checkStep relies on this, since blankStack holds no address.
 func verifyTxnSigCost(cx *EvalContext, stack []stackValue) int {
-	pqsig, _, err := verifyTxnSigArgs(cx, stack)
+	sksig, _, err := verifyTxnSigArgs(cx, stack)
 	if err != nil {
 		return 1
 	}
-	i := slices.IndexFunc(verifyTxnSigCosts, func(c pqSchemeCost) bool { return c.scheme == pqsig.Scheme })
+	i := slices.IndexFunc(verifyTxnSigCosts, func(c sigSchemeCost) bool { return c.scheme == sksig.Scheme })
 	if i < 0 {
 		return unpricedVerifyTxnSigCost
 	}
-	hashed := len(protocol.Transaction) + len(protocol.Encode(&cx.txn.Txn)) + len(pqsig.PublicKey)
+	hashed := len(protocol.Transaction) + len(protocol.Encode(&cx.txn.Txn)) + len(sksig.PublicKey)
 	return verifyTxnSigCosts[i].cost + verifyTxnSigChunkCost*basics.DivCeil(hashed, verifyTxnSigChunkSize)
 }
 
@@ -307,19 +362,19 @@ func verifyTxnSigCostDoc() string {
 		strings.Join(costs, "; "), verifyTxnSigChunkCost, verifyTxnSigChunkSize)
 }
 
-// opVerifyTxnSig verifies a PQSig envelope over the current transaction, as it
-// would be signed for submission (crypto.HashRep, "TX" || msgpack(txn)), by
-// the address on top of the stack. The signed bytes are computed internally
+// opVerifyTxnSig verifies a SaltedKeySig envelope over the current transaction,
+// as it would be signed for submission (crypto.HashRep, "TX" || msgpack(txn)),
+// by the address on top of the stack. The signed bytes are computed internally
 // and never placed on the stack.
 func opVerifyTxnSig(cx *EvalContext) error {
 	last := len(cx.Stack) - 1 // index of address
 	prev := last - 1          // index of signature
 
-	pqsig, addr, err := verifyTxnSigArgs(cx, cx.Stack)
+	sksig, addr, err := verifyTxnSigArgs(cx, cx.Stack)
 	if err != nil {
 		return err
 	}
-	cx.Stack[prev] = boolToSV(pqsig.Verify(*cx.Proto, cx.txn.Txn, addr) == nil)
+	cx.Stack[prev] = boolToSV(sksig.Verify(*cx.Proto, cx.txn.Txn, addr) == nil)
 	cx.Stack = cx.Stack[:last]
 	return nil
 }

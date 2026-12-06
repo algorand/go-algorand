@@ -34,7 +34,7 @@ func TestLogicSigBlankAndHasProgram(t *testing.T) {
 	nonblankSig := crypto.Signature{}
 	nonblankSig[0] = 1
 
-	pqFixture := makePQSigTestFixture(t, 13, protocol.PQSchemeFalcon1024)
+	sksigFixture := makeSaltedKeySigTestFixture(t, 13, protocol.SigSchemeFalcon1024)
 
 	tests := []struct {
 		name       string
@@ -61,15 +61,15 @@ func TestLogicSigBlankAndHasProgram(t *testing.T) {
 		},
 		{
 			name: "multisig",
-			lsig: LogicSig{Msig: crypto.MultisigSig{Version: 1}},
+			lsig: LogicSig{Msig: MultisigSig{Version: 1}},
 		},
 		{
 			name: "logic multisig",
-			lsig: LogicSig{LMsig: crypto.MultisigSig{Version: 1}},
+			lsig: LogicSig{LMsig: MultisigSig{Version: 1}},
 		},
 		{
 			name: "pqsig",
-			lsig: LogicSig{PQsig: pqFixture.pqSig},
+			lsig: LogicSig{SKsig: sksigFixture.sksig},
 		},
 	}
 
@@ -81,15 +81,15 @@ func TestLogicSigBlankAndHasProgram(t *testing.T) {
 	}
 }
 
-func TestLogicSigPQSigMsgpackRoundTrip(t *testing.T) {
+func TestLogicSigSaltedKeySigMsgpackRoundTrip(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	for _, fixture := range makePQSigTestFixtures(t, 11) {
+	for _, fixture := range makeSaltedKeySigTestFixtures(t, 11) {
 		t.Run(fixture.name, func(t *testing.T) {
 			lsig := LogicSig{
 				Logic: []byte{1, 32, 1},
 				Args:  [][]byte{{2, 3}},
-				PQsig: fixture.pqSig,
+				SKsig: fixture.sksig,
 			}
 
 			var decoded LogicSig
@@ -101,7 +101,7 @@ func TestLogicSigPQSigMsgpackRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLogicSigBlankPQSigOmitted(t *testing.T) {
+func TestLogicSigBlankSaltedKeySigOmitted(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	lsig := LogicSig{Logic: []byte{1}}

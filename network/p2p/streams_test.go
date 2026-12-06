@@ -234,7 +234,7 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	// a direct tracked spawn (as done by DialPeersUntilTargetCount) is accepted before close.
 	// its NewStream call is the second one and fails immediately, so the handler finishes
 	// quickly, but close() below must still account for it.
-	require.True(t, sm.goHandleConnected(conn))
+	require.True(t, sm.goHandleConnected(conn, false))
 
 	closeDone := make(chan struct{})
 	go func() {
@@ -260,7 +260,7 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	// after close, Connected must not spawn new handlers...
 	sm.Connected(nil, conn)
 	// ...nor may a direct tracked spawn be accepted...
-	require.False(t, sm.goHandleConnected(conn))
+	require.False(t, sm.goHandleConnected(conn, false))
 	// ...and inbound streams must be rejected without dispatching to the handler.
 	inConn := newMockConn(lowPeer, highPeer, network.DirInbound)
 	stream := newMockStream(inConn, testProto, network.DirInbound)
@@ -303,7 +303,7 @@ func TestStream_CloseTimeout(t *testing.T) {
 		return nil, errors.New("test: failed to open stream")
 	}
 
-	require.True(t, sm.goHandleConnected(conn))
+	require.True(t, sm.goHandleConnected(conn, false))
 	select {
 	case <-newStreamStarted:
 	case <-time.After(5 * time.Second):
