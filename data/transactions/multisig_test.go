@@ -134,6 +134,68 @@ func TestMultisigAddrGenVectors(t *testing.T) {
 		addr, err = MultisigAddrGenWithSubsigs(1, tc.threshold, subsigs)
 		require.NoError(t, err)
 		require.Equal(t, tc.addr, basics.Address(addr).String())
+
+		address, err := MultisigSig{Version: 1, Threshold: tc.threshold, Subsigs: subsigs}.Address()
+		require.NoError(t, err)
+		require.Equal(t, tc.addr, address.String())
+	}
+}
+
+// TestMultisigAddressErrors checks that MultisigSig.Address, MultisigAddrGen and
+// MultisigAddrGenWithSubsigs reject the same versions and thresholds.
+func TestMultisigAddressErrors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	keys := []crypto.PublicKey{repeatedKey(1), repeatedKey(2), repeatedKey(3)}
+	for _, tc := range []struct {
+		version   uint8
+		threshold uint64
+		keys      []crypto.PublicKey
+		err       error
+	}{
+		{0, 2, keys, errUnknownVersion},
+		{3, 2, keys, errUnknownVersion},
+		{1, 0, keys, errInvalidThreshold},
+		{1, 4, keys, errInvalidThreshold},
+		{1, 256, keys, errInvalidThreshold},
+		{1, 1, nil, errInvalidThreshold},
+	} {
+		msig := MultisigPreimageFromPKs(tc.version, tc.threshold, tc.keys)
+		_, err := msig.Address()
+		require.ErrorIs(t, err, tc.err, "version %d, threshold %d, %d keys", tc.version, tc.threshold, len(tc.keys))
+		_, err = MultisigAddrGen(tc.version, tc.threshold, tc.keys)
+		require.ErrorIs(t, err, tc.err, "version %d, threshold %d, %d keys", tc.version, tc.threshold, len(tc.keys))
+		_, err = MultisigAddrGenWithSubsigs(tc.version, tc.threshold, msig.Subsigs)
+		require.ErrorIs(t, err, tc.err, "version %d, threshold %d, %d keys", tc.version, tc.threshold, len(tc.keys))
+	}
+
+	// A version 1 multisig has an address until it holds a field beyond version 1.
+	for name, change := range map[string]func(*MultisigSig){
+		"salt":         func(m *MultisigSig) { m.Salt = 1 },
+		"extra weight": func(m *MultisigSig) { m.Subsigs[1].ExtraWeight = 1 },
+		"sksig":        func(m *MultisigSig) { m.Subsigs[1].SKsig.Salt = 1 },
+	} {
+		msig := MultisigPreimageFromPKs(1, 2, keys)
+		_, err := msig.Address()
+		require.NoError(t, err, name)
+		change(&msig)
+		_, err = msig.Address()
+		require.ErrorIs(t, err, errUnsupportedField, name)
+	}
+}
+
+// MultisigVerify knows version 1 only: a valid multisig no longer verifies once its version
+// is another one, for the same address, threshold, keys and signatures.
+func TestMultisigVerifyUnknownVersion(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	addr, msig := oneOfN(t, 3, msg)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
+
+	for _, version := range []uint8{0, 2, 3, math.MaxUint8} {
+		msig.Version = version
+		require.ErrorIs(t, MultisigVerify(msg, addr, msig), errUnknownVersion, "version %d", version)
 	}
 }
 

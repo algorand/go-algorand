@@ -148,26 +148,43 @@ func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
 	return protocol.MultisigAddress, preimage
 }
 
-// MultisigAddrGen identifes the exact group, version,
-// and devices (Public keys) that it requires to sign
-// Hash("MultisigAddr" || version uint8 || threshold uint8 || PK1 || PK2 || ...)
-func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
-	if version != 1 {
-		err = errUnknownVersion
-		return
+// Address returns the authorizer address for the MultisigSig. It returns an error for an
+// unknown version, a threshold or subsigs that the version does not allow, or a field beyond
+// version 1 in version 1.
+func (msig MultisigSig) Address() (basics.Address, error) {
+	switch msig.Version {
+	case 1:
+		// The version 1 address takes only the version 1 fields of msig.
+		if msig.hasFieldBeyondVersion1() {
+			return basics.Address{}, errUnsupportedField
+		}
+		return multisigV1Address(msig.Threshold, msig.Subsigs)
+	default:
+		return basics.Address{}, errUnknownVersion
 	}
+}
 
+// multisigV1Address returns the address of a version 1 multisig:
+// Hash("MultisigAddr" || 0x01 || threshold[1] || Key_1[32] || ... || Key_n[32])
+func multisigV1Address(threshold uint64, subsigs []MultisigSubsig) (basics.Address, error) {
 	// The preimage holds the threshold in one byte.
-	if threshold == 0 || threshold > math.MaxUint8 || len(pk) == 0 || threshold > uint64(len(pk)) {
-		err = errInvalidThreshold
-		return
+	if threshold == 0 || threshold > math.MaxUint8 || len(subsigs) == 0 || threshold > uint64(len(subsigs)) {
+		return basics.Address{}, errInvalidThreshold
 	}
 
-	buffer := multisigAddrPreimage{version, byte(threshold)}
-	for _, pki := range pk {
-		buffer = append(buffer, pki[:]...)
+	preimage := multisigAddrPreimage{1, byte(threshold)}
+	for i := range subsigs {
+		preimage = append(preimage, subsigs[i].Key[:]...)
 	}
-	return crypto.HashObj(buffer), nil
+	return basics.Address(crypto.HashObj(preimage)), nil
+}
+
+// MultisigAddrGen identifes the exact group, version,
+// and devices (Public keys) that it requires to sign.
+// Only version 1 is supported.
+func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
+	subsigs := MultisigPreimageFromPKs(version, threshold, pk).Subsigs
+	return MultisigAddrGenWithSubsigs(version, threshold, subsigs)
 }
 
 // MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
@@ -180,17 +197,8 @@ func MultisigAddrGenWithSubsigs(version uint8, threshold uint64,
 		return
 	}
 
-	// The preimage holds the threshold in one byte.
-	if threshold == 0 || threshold > math.MaxUint8 || len(subsigs) == 0 || threshold > uint64(len(subsigs)) {
-		err = errInvalidThreshold
-		return
-	}
-
-	buffer := multisigAddrPreimage{version, byte(threshold)}
-	for _, subsigsi := range subsigs {
-		buffer = append(buffer, subsigsi.Key[:]...)
-	}
-	return crypto.HashObj(buffer), nil
+	v1addr, err := multisigV1Address(threshold, subsigs)
+	return crypto.Digest(v1addr), err
 }
 
 // MultisigSign is for each device individually signs the digest
@@ -313,12 +321,16 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		return errInvalidNumberOfSignature
 	}
 
+	if sig.Version != 1 {
+		return errUnknownVersion
+	}
+
 	// check the address is correct
-	addrnew, err := MultisigAddrGenWithSubsigs(sig.Version, sig.Threshold, sig.Subsigs)
+	addrnew, err := multisigV1Address(sig.Threshold, sig.Subsigs)
 	if err != nil {
 		return err
 	}
-	if addr != addrnew {
+	if addr != crypto.Digest(addrnew) {
 		return errInvalidAddress
 	}
 
