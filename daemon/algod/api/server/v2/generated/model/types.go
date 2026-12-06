@@ -4,17 +4,16 @@
 package model
 
 import (
-	"encoding/json"
-
 	"github.com/algorand/go-algorand/data/basics"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for AccountSigType.
 const (
-	AccountSigTypeLsig AccountSigType = "lsig"
-	AccountSigTypeMsig AccountSigType = "msig"
-	AccountSigTypeSig  AccountSigType = "sig"
+	AccountSigTypeLsig  AccountSigType = "lsig"
+	AccountSigTypeMsig  AccountSigType = "msig"
+	AccountSigTypePqsig AccountSigType = "pqsig"
+	AccountSigTypeSig   AccountSigType = "sig"
 )
 
 // Defines values for PeerStatusConnectionType.
@@ -27,6 +26,18 @@ const (
 const (
 	PeerStatusNetworkTypeP2p PeerStatusNetworkType = "p2p"
 	PeerStatusNetworkTypeWs  PeerStatusNetworkType = "ws"
+)
+
+// Defines values for TransactionType.
+const (
+	TransactionTypeAcfg   TransactionType = "acfg"
+	TransactionTypeAfrz   TransactionType = "afrz"
+	TransactionTypeAppl   TransactionType = "appl"
+	TransactionTypeAxfer  TransactionType = "axfer"
+	TransactionTypeHb     TransactionType = "hb"
+	TransactionTypeKeyreg TransactionType = "keyreg"
+	TransactionTypePay    TransactionType = "pay"
+	TransactionTypeStpf   TransactionType = "stpf"
 )
 
 // Defines values for TransactionProofHashtype.
@@ -55,6 +66,7 @@ const (
 	TxTypeAfrz   TxType = "afrz"
 	TxTypeAppl   TxType = "appl"
 	TxTypeAxfer  TxType = "axfer"
+	TxTypeHb     TxType = "hb"
 	TxTypeKeyreg TxType = "keyreg"
 	TxTypePay    TxType = "pay"
 	TxTypeStpf   TxType = "stpf"
@@ -232,6 +244,7 @@ type Account struct {
 	// * sig
 	// * msig
 	// * lsig
+	// * pqsig
 	SigType *AccountSigType `json:"sig-type,omitempty"`
 
 	// Status \[onl\] delegation status of the account's MicroAlgos
@@ -263,6 +276,7 @@ type Account struct {
 // * sig
 // * msig
 // * lsig
+// * pqsig
 type AccountSigType string
 
 // AccountApplicationResource AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.
@@ -300,6 +314,18 @@ type AccountAssetHolding struct {
 	AssetParams *AssetParams `json:"asset-params,omitempty"`
 }
 
+// AccountDeltas Account, application, and asset resource changes in a state delta.
+type AccountDeltas struct {
+	// Accts Modified account balance records.
+	Accts *[]BalanceRecord `json:"Accts,omitempty"`
+
+	// AppResources Modified application parameter and local state records.
+	AppResources *[]AppResourceRecord `json:"AppResources,omitempty"`
+
+	// AssetResources Modified asset parameter and holding records.
+	AssetResources *[]AssetResourceRecord `json:"AssetResources,omitempty"`
+}
+
 // AccountParticipation AccountParticipation describes the parameters used by this account in consensus protocol.
 type AccountParticipation struct {
 	// SelectionParticipationKey \[sel\] Selection public key (if any) currently registered for this round.
@@ -329,6 +355,30 @@ type AccountStateDelta struct {
 	Delta StateDelta `json:"delta"`
 }
 
+// AccountTotals Aggregate Algo balances across online, offline, and non-participating accounts.
+type AccountTotals struct {
+	// Notpart Aggregate Algo amount and reward units for an account status category.
+	Notpart *AlgoCount `json:"notpart,omitempty"`
+
+	// Offline Aggregate Algo amount and reward units for an account status category.
+	Offline *AlgoCount `json:"offline,omitempty"`
+
+	// Online Aggregate Algo amount and reward units for an account status category.
+	Online *AlgoCount `json:"online,omitempty"`
+
+	// Rwdlvl Rewards level.
+	Rwdlvl *uint64 `json:"rwdlvl,omitempty"`
+}
+
+// AlgoCount Aggregate Algo amount and reward units for an account status category.
+type AlgoCount struct {
+	// Mon Total microAlgos.
+	Mon *uint64 `json:"mon,omitempty"`
+
+	// Rwd Total reward units.
+	Rwd *uint64 `json:"rwd,omitempty"`
+}
+
 // AppCallLogs The logged messages from an app call along with the app ID and outer transaction ID. Logs appear in the same order that they were emitted.
 type AppCallLogs struct {
 	// ApplicationIndex The application from which the logs were generated
@@ -339,6 +389,39 @@ type AppCallLogs struct {
 
 	// TxId The transaction ID of the outer app call that lead to these logs
 	TxId string `json:"txId"`
+}
+
+// AppLocalStateDelta Change to an account's local state for an application.
+type AppLocalStateDelta struct {
+	// Deleted True if the local state was deleted.
+	Deleted *bool `json:"Deleted,omitempty"`
+
+	// LocalState Application local state in canonical wire encoding.
+	LocalState *RawAppLocalState `json:"LocalState,omitempty"`
+}
+
+// AppParamsDelta Change to an application's parameters.
+type AppParamsDelta struct {
+	// Deleted True if the application was deleted.
+	Deleted *bool `json:"Deleted,omitempty"`
+
+	// Params Application parameters in canonical wire encoding.
+	Params *RawAppParams `json:"Params,omitempty"`
+}
+
+// AppResourceRecord Application resource delta for a specific account and application index.
+type AppResourceRecord struct {
+	// Addr Account address.
+	Addr *string `json:"Addr,omitempty"`
+
+	// Aidx Application index.
+	Aidx *basics.AppIndex `json:"Aidx,omitempty"`
+
+	// Params Change to an application's parameters.
+	Params *AppParamsDelta `json:"Params,omitempty"`
+
+	// State Change to an account's local state for an application.
+	State *AppLocalStateDelta `json:"State,omitempty"`
 }
 
 // Application Application index and its parameters
@@ -487,6 +570,15 @@ type AssetHolding struct {
 	IsFrozen bool `json:"is-frozen"`
 }
 
+// AssetHoldingDelta Change to an account's asset holding.
+type AssetHoldingDelta struct {
+	// Deleted True if the asset holding was deleted.
+	Deleted *bool `json:"Deleted,omitempty"`
+
+	// Holding Asset holding in canonical wire encoding.
+	Holding *RawAssetHolding `json:"Holding,omitempty"`
+}
+
 // AssetHoldingReference References an asset held by an account.
 type AssetHoldingReference struct {
 	// Account Address of the account holding the asset.
@@ -549,6 +641,30 @@ type AssetParams struct {
 	UrlB64 *[]byte `json:"url-b64,omitempty"`
 }
 
+// AssetParamsDelta Change to an asset's parameters.
+type AssetParamsDelta struct {
+	// Deleted True if the asset was destroyed.
+	Deleted *bool `json:"Deleted,omitempty"`
+
+	// Params Asset parameters in canonical wire encoding.
+	Params *RawAssetParams `json:"Params,omitempty"`
+}
+
+// AssetResourceRecord Asset resource delta for a specific account and asset index.
+type AssetResourceRecord struct {
+	// Addr Account address.
+	Addr *string `json:"Addr,omitempty"`
+
+	// Aidx Asset index.
+	Aidx *basics.AssetIndex `json:"Aidx,omitempty"`
+
+	// Holding Change to an account's asset holding.
+	Holding *AssetHoldingDelta `json:"Holding,omitempty"`
+
+	// Params Change to an asset's parameters.
+	Params *AssetParamsDelta `json:"Params,omitempty"`
+}
+
 // AvmKeyValue Represents an AVM key-value pair in an application store.
 type AvmKeyValue struct {
 	Key []byte `json:"key"`
@@ -567,6 +683,312 @@ type AvmValue struct {
 
 	// Uint uint value.
 	Uint *uint64 `json:"uint,omitempty"`
+}
+
+// BalanceRecord Account balance and participation state in a ledger state delta.
+type BalanceRecord struct {
+	// Addr Account address.
+	Addr *string `json:"Addr,omitempty"`
+
+	// AuthAddr Authorizing address if rekeyed.
+	AuthAddr *string `json:"AuthAddr,omitempty"`
+
+	// IncentiveEligible Whether the account is eligible for block proposer incentives.
+	IncentiveEligible *bool `json:"IncentiveEligible,omitempty"`
+
+	// LastHeartbeat Last round this account sent a heartbeat or went online.
+	LastHeartbeat *basics.Round `json:"LastHeartbeat,omitempty"`
+
+	// LastProposed Last round this account proposed a block.
+	LastProposed *basics.Round `json:"LastProposed,omitempty"`
+
+	// MicroAlgos Account balance in microAlgos.
+	MicroAlgos *uint64 `json:"MicroAlgos,omitempty"`
+
+	// RewardedMicroAlgos Cumulative rewards earned in microAlgos.
+	RewardedMicroAlgos *uint64 `json:"RewardedMicroAlgos,omitempty"`
+
+	// RewardsBase Rewards base for the account.
+	RewardsBase *uint64 `json:"RewardsBase,omitempty"`
+
+	// SelectionID VRF selection public key.
+	SelectionID *[]byte `json:"SelectionID,omitempty"`
+
+	// StateProofID State proof public key.
+	StateProofID *[]byte `json:"StateProofID,omitempty"`
+
+	// Status Account delegation status (0=Offline, 1=Online, 2=NotParticipating).
+	Status *uint64 `json:"Status,omitempty"`
+
+	// TotalAppLocalStates Total opted-in applications.
+	TotalAppLocalStates *uint64 `json:"TotalAppLocalStates,omitempty"`
+
+	// TotalAppParams Total created applications.
+	TotalAppParams *uint64 `json:"TotalAppParams,omitempty"`
+
+	// TotalAppSchema Application state schema in canonical wire encoding.
+	TotalAppSchema *RawStateSchema `json:"TotalAppSchema,omitempty"`
+
+	// TotalAssetParams Total created assets.
+	TotalAssetParams *uint64 `json:"TotalAssetParams,omitempty"`
+
+	// TotalAssets Total opted-in assets.
+	TotalAssets *uint64 `json:"TotalAssets,omitempty"`
+
+	// TotalBoxBytes Total box bytes across applications created by this account.
+	TotalBoxBytes *uint64 `json:"TotalBoxBytes,omitempty"`
+
+	// TotalBoxes Total boxes across applications created by this account.
+	TotalBoxes *uint64 `json:"TotalBoxes,omitempty"`
+
+	// TotalExtraAppPages Total extra application program pages.
+	TotalExtraAppPages *uint64 `json:"TotalExtraAppPages,omitempty"`
+
+	// VoteFirstValid First valid round for participation key.
+	VoteFirstValid *basics.Round `json:"VoteFirstValid,omitempty"`
+
+	// VoteID Root participation public key.
+	VoteID *[]byte `json:"VoteID,omitempty"`
+
+	// VoteKeyDilution Key dilution for participation key.
+	VoteKeyDilution *uint64 `json:"VoteKeyDilution,omitempty"`
+
+	// VoteLastValid Last valid round for participation key.
+	VoteLastValid *basics.Round `json:"VoteLastValid,omitempty"`
+}
+
+// Block Block header data and optional payset of transactions.
+type Block struct {
+	// Bi Bonus incentive for proposing this block, in microAlgos.
+	Bi *uint64 `json:"bi,omitempty"`
+
+	// Ct Congestion tax fee required beyond MinFee for normal transactions in this block.
+	Ct *basics.Micros `json:"ct,omitempty"`
+
+	// Earn Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
+	Earn *uint64 `json:"earn,omitempty"`
+
+	// Fc Sum of all fees paid by transactions in this block, in microAlgos.
+	Fc *uint64 `json:"fc,omitempty"`
+
+	// Fees Address of the FeeSink account.
+	Fees *string `json:"fees,omitempty"`
+
+	// Frac Number of leftover microAlgos after distributing rewards in the next round.
+	Frac *uint64 `json:"frac,omitempty"`
+
+	// Gen Genesis ID to which this block belongs.
+	Gen *string `json:"gen,omitempty"`
+
+	// Gh Genesis hash to which this block belongs.
+	Gh *[]byte `json:"gh,omitempty"`
+
+	// Ld Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
+	Ld *basics.Micros `json:"ld,omitempty"`
+
+	// Nextbefore Last voting round for the next protocol proposal.
+	Nextbefore *basics.Round `json:"nextbefore,omitempty"`
+
+	// Nextproto Next consensus protocol version, if an upgrade is proposed.
+	Nextproto *string `json:"nextproto,omitempty"`
+
+	// Nextswitch Round at which the next protocol version takes effect.
+	Nextswitch *basics.Round `json:"nextswitch,omitempty"`
+
+	// Nextyes Number of approvals for the next protocol proposal.
+	Nextyes *basics.Round `json:"nextyes,omitempty"`
+
+	// Partupdabs Online accounts converted to offline because they were absent from proposing.
+	Partupdabs *[]string `json:"partupdabs,omitempty"`
+
+	// Partupdrmv Online accounts converted to offline because their participation keys expired.
+	Partupdrmv *[]string `json:"partupdrmv,omitempty"`
+
+	// Pp Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
+	Pp *uint64 `json:"pp,omitempty"`
+
+	// Prev Previous block hash.
+	Prev *string `json:"prev,omitempty"`
+
+	// Prev512 Previous block hash using SHA-512.
+	Prev512 *[]byte `json:"prev512,omitempty"`
+
+	// Proto Current consensus protocol version.
+	Proto *string `json:"proto,omitempty"`
+
+	// Prp Address of the block proposer.
+	Prp *string `json:"prp,omitempty"`
+
+	// Rate Number of new microAlgos added to participation stake from rewards at the next round.
+	Rate *uint64 `json:"rate,omitempty"`
+
+	// Rnd Round number.
+	Rnd *basics.Round `json:"rnd,omitempty"`
+
+	// Rwcalr Round at which the rewards rate will be recalculated.
+	Rwcalr *basics.Round `json:"rwcalr,omitempty"`
+
+	// Rwd Address of the RewardsPool account.
+	Rwd *string `json:"rwd,omitempty"`
+
+	// Seed Sortition seed.
+	Seed *[]byte `json:"seed,omitempty"`
+
+	// Spt State proof tracking data keyed by state proof type.
+	Spt *map[string]StateProofTrackingData `json:"spt,omitempty"`
+
+	// Tc Number of the next transaction that will be committed after this block.
+	Tc *uint64 `json:"tc,omitempty"`
+
+	// Ts Block creation timestamp in seconds since epoch.
+	Ts *int64 `json:"ts,omitempty"`
+
+	// Txn Root of transaction Merkle tree using SHA-512/256.
+	Txn *[]byte `json:"txn,omitempty"`
+
+	// Txn256 Root of transaction vector commitment Merkle tree using SHA-256.
+	Txn256 *[]byte `json:"txn256,omitempty"`
+
+	// Txn512 Root of transaction vector commitment Merkle tree using SHA-512.
+	Txn512 *[]byte `json:"txn512,omitempty"`
+
+	// Txns Transactions included in this block. Omitted when header-only is true.
+	Txns *[]SignedTransactionInBlock `json:"txns,omitempty"`
+
+	// Upgradedelay Delay in rounds between upgrade acceptance and execution.
+	Upgradedelay *basics.Round `json:"upgradedelay,omitempty"`
+
+	// Upgradeprop Proposed consensus protocol upgrade version.
+	Upgradeprop *string `json:"upgradeprop,omitempty"`
+
+	// Upgradeyes Indicates a yes vote for the current protocol upgrade proposal.
+	Upgradeyes *bool `json:"upgradeyes,omitempty"`
+}
+
+// BlockCertificate Cryptographic certificate proving agreement was reached on a block. Only included when format is msgpack.
+type BlockCertificate struct {
+	// Eqv Equivocation votes, if any.
+	Eqv *[]EquivocationVoteAuthenticator `json:"eqv,omitempty"`
+
+	// Per Agreement period.
+	Per *uint64 `json:"per,omitempty"`
+
+	// Prop Proposed block value in an agreement certificate.
+	Prop *ProposalValue `json:"prop,omitempty"`
+
+	// Rnd Round number.
+	Rnd *basics.Round `json:"rnd,omitempty"`
+
+	// Step Agreement step.
+	Step *uint64 `json:"step,omitempty"`
+
+	// Vote Votes certifying the block.
+	Vote *[]VoteAuthenticator `json:"vote,omitempty"`
+}
+
+// BlockHeader Block header metadata and state commitments.
+type BlockHeader struct {
+	// Bi Bonus incentive for proposing this block, in microAlgos.
+	Bi *uint64 `json:"bi,omitempty"`
+
+	// Ct Congestion tax fee required beyond MinFee for normal transactions in this block.
+	Ct *basics.Micros `json:"ct,omitempty"`
+
+	// Earn Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
+	Earn *uint64 `json:"earn,omitempty"`
+
+	// Fc Sum of all fees paid by transactions in this block, in microAlgos.
+	Fc *uint64 `json:"fc,omitempty"`
+
+	// Fees Address of the FeeSink account.
+	Fees *string `json:"fees,omitempty"`
+
+	// Frac Number of leftover microAlgos after distributing rewards in the next round.
+	Frac *uint64 `json:"frac,omitempty"`
+
+	// Gen Genesis ID to which this block belongs.
+	Gen *string `json:"gen,omitempty"`
+
+	// Gh Genesis hash to which this block belongs.
+	Gh *[]byte `json:"gh,omitempty"`
+
+	// Ld Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
+	Ld *basics.Micros `json:"ld,omitempty"`
+
+	// Nextbefore Last voting round for the next protocol proposal.
+	Nextbefore *basics.Round `json:"nextbefore,omitempty"`
+
+	// Nextproto Next consensus protocol version, if an upgrade is proposed.
+	Nextproto *string `json:"nextproto,omitempty"`
+
+	// Nextswitch Round at which the next protocol version takes effect.
+	Nextswitch *basics.Round `json:"nextswitch,omitempty"`
+
+	// Nextyes Number of approvals for the next protocol proposal.
+	Nextyes *basics.Round `json:"nextyes,omitempty"`
+
+	// Partupdabs Online accounts converted to offline because they were absent from proposing.
+	Partupdabs *[]string `json:"partupdabs,omitempty"`
+
+	// Partupdrmv Online accounts converted to offline because their participation keys expired.
+	Partupdrmv *[]string `json:"partupdrmv,omitempty"`
+
+	// Pp Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
+	Pp *uint64 `json:"pp,omitempty"`
+
+	// Prev Previous block hash.
+	Prev *string `json:"prev,omitempty"`
+
+	// Prev512 Previous block hash using SHA-512.
+	Prev512 *[]byte `json:"prev512,omitempty"`
+
+	// Proto Current consensus protocol version.
+	Proto *string `json:"proto,omitempty"`
+
+	// Prp Address of the block proposer.
+	Prp *string `json:"prp,omitempty"`
+
+	// Rate Number of new microAlgos added to participation stake from rewards at the next round.
+	Rate *uint64 `json:"rate,omitempty"`
+
+	// Rnd Round number.
+	Rnd *basics.Round `json:"rnd,omitempty"`
+
+	// Rwcalr Round at which the rewards rate will be recalculated.
+	Rwcalr *basics.Round `json:"rwcalr,omitempty"`
+
+	// Rwd Address of the RewardsPool account.
+	Rwd *string `json:"rwd,omitempty"`
+
+	// Seed Sortition seed.
+	Seed *[]byte `json:"seed,omitempty"`
+
+	// Spt State proof tracking data keyed by state proof type.
+	Spt *map[string]StateProofTrackingData `json:"spt,omitempty"`
+
+	// Tc Number of the next transaction that will be committed after this block.
+	Tc *uint64 `json:"tc,omitempty"`
+
+	// Ts Block creation timestamp in seconds since epoch.
+	Ts *int64 `json:"ts,omitempty"`
+
+	// Txn Root of transaction Merkle tree using SHA-512/256.
+	Txn *[]byte `json:"txn,omitempty"`
+
+	// Txn256 Root of transaction vector commitment Merkle tree using SHA-256.
+	Txn256 *[]byte `json:"txn256,omitempty"`
+
+	// Txn512 Root of transaction vector commitment Merkle tree using SHA-512.
+	Txn512 *[]byte `json:"txn512,omitempty"`
+
+	// Upgradedelay Delay in rounds between upgrade acceptance and execution.
+	Upgradedelay *basics.Round `json:"upgradedelay,omitempty"`
+
+	// Upgradeprop Proposed consensus protocol upgrade version.
+	Upgradeprop *string `json:"upgradeprop,omitempty"`
+
+	// Upgradeyes Indicates a yes vote for the current protocol upgrade proposal.
+	Upgradeyes *bool `json:"upgradeyes,omitempty"`
 }
 
 // Box Box name and its content.
@@ -588,6 +1010,15 @@ type BoxDescriptor struct {
 
 	// Value Base64 encoded box value. Present only when the `values` query parameter is set to true.
 	Value *[]byte `json:"value,omitempty"`
+}
+
+// BoxRef Reference to an application box in canonical wire encoding.
+type BoxRef struct {
+	// I Application index (or 1-based foreign app index in apbx).
+	I *uint64 `json:"i,omitempty"`
+
+	// N Box name bytes.
+	N *[]byte `json:"n,omitempty"`
 }
 
 // BoxReference References a box of an application.
@@ -622,8 +1053,24 @@ type DebugSettingsProf struct {
 	MutexRate *uint64 `json:"mutex-rate,omitempty"`
 }
 
+// EquivocationVoteAuthenticator Equivocation vote proof in an agreement certificate.
+type EquivocationVoteAuthenticator struct {
+	// Cred VRF sortition credential for an agreement vote.
+	Cred *UnauthenticatedCredential `json:"cred,omitempty"`
+
+	// Props Pair of conflicting proposal values.
+	Props *[]ProposalValue `json:"props,omitempty"`
+
+	// Sig Pair of conflicting one-time signatures.
+	Sig *[]OneTimeSignature `json:"sig,omitempty"`
+
+	// Snd Voter account address.
+	Snd *string `json:"snd,omitempty"`
+}
+
 // ErrorResponse An error response with optional data field.
 type ErrorResponse struct {
+	// Data Additional structured error data, if any.
 	Data    *map[string]interface{} `json:"data,omitempty"`
 	Message string                  `json:"message"`
 }
@@ -648,6 +1095,12 @@ type EvalDeltaKeyValue struct {
 	Value EvalDelta `json:"value"`
 }
 
+// Falcon1024Verifier Falcon-1024 verifying key.
+type Falcon1024Verifier struct {
+	// K Falcon-1024 public key bytes.
+	K *[]byte `json:"k,omitempty"`
+}
+
 // Genesis defines model for Genesis.
 type Genesis struct {
 	Alloc     []GenesisAllocation `json:"alloc"`
@@ -667,7 +1120,7 @@ type GenesisAllocation struct {
 	Comment string `json:"comment"`
 	State   struct {
 		Algo    uint64  `json:"algo"`
-		Onl     int     `json:"onl"`
+		Onl     uint64  `json:"onl"`
 		Sel     *string `json:"sel,omitempty"`
 		Stprf   *string `json:"stprf,omitempty"`
 		Vote    *string `json:"vote,omitempty"`
@@ -677,12 +1130,111 @@ type GenesisAllocation struct {
 	} `json:"state"`
 }
 
-// LedgerStateDelta Ledger StateDelta object
-type LedgerStateDelta = map[string]interface{}
+// HashFactory Hash function selector for Merkle proofs.
+type HashFactory struct {
+	// T Hash type identifier.
+	T *uint64 `json:"t,omitempty"`
+}
+
+// HeartbeatProof Cryptographic proof for a heartbeat transaction.
+type HeartbeatProof struct {
+	// P First-level ephemeral Ed25519 public key.
+	P *[]byte `json:"p,omitempty"`
+
+	// P1s Signature authenticating the first-level public key.
+	P1s *[]byte `json:"p1s,omitempty"`
+
+	// P2 Second-level ephemeral Ed25519 public key.
+	P2 *[]byte `json:"p2,omitempty"`
+
+	// P2s Signature authenticating the second-level public key.
+	P2s *[]byte `json:"p2s,omitempty"`
+
+	// S Ed25519 signature.
+	S *[]byte `json:"s,omitempty"`
+}
+
+// HeartbeatTxnFields Fields for a heartbeat transaction.
+type HeartbeatTxnFields struct {
+	// A Participating account address this heartbeat is proving liveness for.
+	A *string `json:"a,omitempty"`
+
+	// C True if this heartbeat is eligible for the challenge discount.
+	C *bool `json:"c,omitempty"`
+
+	// Kd Vote key dilution of the account.
+	Kd *uint64 `json:"kd,omitempty"`
+
+	// Prf Cryptographic proof for a heartbeat transaction.
+	Prf *HeartbeatProof `json:"prf,omitempty"`
+
+	// Sd Block seed for the round.
+	Sd *[]byte `json:"sd,omitempty"`
+
+	// Vid Vote participation public key of the account.
+	Vid *[]byte `json:"vid,omitempty"`
+}
+
+// HoldingRef Reference to an account's asset holding by access-list indices.
+type HoldingRef struct {
+	// D Index of the account in the access list.
+	D *uint64 `json:"d,omitempty"`
+
+	// S Index of the asset in the access list.
+	S *uint64 `json:"s,omitempty"`
+}
+
+// IncludedTransactions Metadata for a transaction included in a block.
+type IncludedTransactions struct {
+	// Intra Intra-round index of the transaction in the block.
+	Intra *uint64 `json:"Intra,omitempty"`
+
+	// LastValid Last valid round of the transaction.
+	LastValid *basics.Round `json:"LastValid,omitempty"`
+}
+
+// KvValueDelta Change to a key/value entry in the ledger KV store (such as application boxes).
+type KvValueDelta struct {
+	// Data New value bytes (null/omitted if deleted).
+	Data *[]byte `json:"Data,omitempty"`
+
+	// OldData Previous value bytes (null/omitted if newly created).
+	OldData *[]byte `json:"OldData,omitempty"`
+}
+
+// LedgerStateDelta Ledger StateDelta object describing the state changes for a round or transaction group.
+type LedgerStateDelta struct {
+	// Accts Account, application, and asset resource changes in a state delta.
+	Accts *AccountDeltas `json:"Accts,omitempty"`
+
+	// Creatables Created or deleted assets and applications keyed by creatable index.
+	Creatables *map[string]ModifiedCreatable `json:"Creatables,omitempty"`
+
+	// Hdr Block header metadata and state commitments.
+	Hdr *BlockHeader `json:"Hdr,omitempty"`
+
+	// KvMods Modified key/value pairs in the ledger KV store.
+	KvMods *map[string]KvValueDelta `json:"KvMods,omitempty"`
+
+	// PrevTimestamp Timestamp of the previous block in seconds since epoch.
+	PrevTimestamp *int64 `json:"PrevTimestamp,omitempty"`
+
+	// StateProofNext Next round for which a state proof is expected, if updated by this delta.
+	StateProofNext *basics.Round `json:"StateProofNext,omitempty"`
+
+	// Totals Aggregate Algo balances across online, offline, and non-participating accounts.
+	Totals *AccountTotals `json:"Totals,omitempty"`
+
+	// Txids Transactions included in the block, keyed by transaction ID.
+	Txids *map[string]IncludedTransactions `json:"Txids,omitempty"`
+
+	// Txleases Transaction leases added in this delta mapped to expiration round. Only populated in msgpack format; null in JSON.
+	Txleases *map[string]basics.Round `json:"Txleases,omitempty"`
+}
 
 // LedgerStateDeltaForTransactionGroup Contains a ledger delta for a single transaction group
 type LedgerStateDeltaForTransactionGroup struct {
-	// Delta Ledger StateDelta object
+	// Delta Ledger StateDelta object describing the state changes for a round or transaction group.
 	Delta LedgerStateDelta `json:"Delta"`
 	Ids   []string         `json:"Ids"`
 }
@@ -696,7 +1248,580 @@ type LightBlockHeaderProof struct {
 	Proof []byte `json:"proof"`
 
 	// Treedepth Represents the depth of the tree that is being proven, i.e. the number of edges from a leaf to the root.
-	Treedepth int `json:"treedepth"`
+	Treedepth uint64 `json:"treedepth"`
+}
+
+// LocalsRef Reference to an account's local state for an application by access-list indices.
+type LocalsRef struct {
+	// D Index of the account in the access list.
+	D *uint64 `json:"d,omitempty"`
+
+	// P Index of the application in the access list.
+	P *uint64 `json:"p,omitempty"`
+}
+
+// LogicSignature LogicSig program and optional delegation signature.
+type LogicSignature struct {
+	// Arg Arguments passed to the LogicSig program.
+	Arg *[][]byte `json:"arg,omitempty"`
+
+	// L TEAL program bytecode.
+	L *[]byte `json:"l,omitempty"`
+
+	// Lmsig Multisig signature structure.
+	Lmsig *MultisigSignature `json:"lmsig,omitempty"`
+
+	// Msig Multisig signature structure.
+	Msig *MultisigSignature `json:"msig,omitempty"`
+
+	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
+	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+
+	// Sig Ed25519 signature delegating authority to the program.
+	Sig *[]byte `json:"sig,omitempty"`
+}
+
+// MerkleArrayProof Merkle array proof structure.
+type MerkleArrayProof struct {
+	// Hsh Hash function selector for Merkle proofs.
+	Hsh *HashFactory `json:"hsh,omitempty"`
+
+	// Pth Hashes along the Merkle proof path.
+	Pth *[][]byte `json:"pth,omitempty"`
+
+	// Td Tree depth.
+	Td *uint64 `json:"td,omitempty"`
+}
+
+// MerkleSignature Merkle signature with verifying key and single-leaf proof.
+type MerkleSignature struct {
+	// Idx Index in the vector commitment.
+	Idx *uint64 `json:"idx,omitempty"`
+
+	// Prf Merkle array proof structure.
+	Prf *MerkleArrayProof `json:"prf,omitempty"`
+
+	// Sig Falcon-1024 signature bytes.
+	Sig *[]byte `json:"sig,omitempty"`
+
+	// Vkey Falcon-1024 verifying key.
+	Vkey *Falcon1024Verifier `json:"vkey,omitempty"`
+}
+
+// MerkleSignatureVerifier Merkle signature verifier commitment and lifetime.
+type MerkleSignatureVerifier struct {
+	// Cmt Commitment root of the participant's Merkle signature tree.
+	Cmt *[]byte `json:"cmt,omitempty"`
+
+	// Lf Key lifetime in rounds.
+	Lf *uint64 `json:"lf,omitempty"`
+}
+
+// ModifiedCreatable Creation or deletion record for an application or asset.
+type ModifiedCreatable struct {
+	// Created True if created, false if deleted.
+	Created *bool `json:"Created,omitempty"`
+
+	// Creator Creator account address.
+	Creator *string `json:"Creator,omitempty"`
+
+	// Ctype Creatable type (0=Asset, 1=Application).
+	Ctype *uint64 `json:"Ctype,omitempty"`
+
+	// Ndeltas Number of deltas referencing this creatable.
+	Ndeltas *int `json:"Ndeltas,omitempty"`
+}
+
+// MultisigSignature Multisig signature structure.
+type MultisigSignature struct {
+	// Subsig Ordered list of multisig subsignatures.
+	Subsig []MultisigSubsig `json:"subsig"`
+
+	// Thr Multisig threshold.
+	Thr uint64 `json:"thr"`
+
+	// V Multisig version.
+	V uint64 `json:"v"`
+}
+
+// MultisigSubsig A single public key and optional signature in a multisig.
+type MultisigSubsig struct {
+	// Pk Ed25519 public key.
+	Pk *[]byte `json:"pk,omitempty"`
+
+	// S Ed25519 signature.
+	S *[]byte `json:"s,omitempty"`
+}
+
+// NodeConfig Merged algod node configuration (defaults plus local overrides).
+type NodeConfig struct {
+	// AccountUpdatesStatsInterval AccountUpdatesStatsInterval is the time interval in nanoseconds between accountUpdates telemetry events. (in nanoseconds).
+	AccountUpdatesStatsInterval *int64 `json:"AccountUpdatesStatsInterval,omitempty"`
+
+	// AccountsRebuildSynchronousMode AccountsRebuildSynchronousMode defines the synchronous mode used by the ledger database while the account database is being rebuilt. This is not a typical operational use-case, and is expected to happen only on either startup (after enabling the catchpoint interval, or on certain database upgrades) or during fast catchup. The values specified here and their meanings are identical to the ones in LedgerSynchronousMode.
+	AccountsRebuildSynchronousMode *int64 `json:"AccountsRebuildSynchronousMode,omitempty"`
+
+	// AgreementIncomingBundlesQueueLength AgreementIncomingBundlesQueueLength sets the size of the buffer holding incoming bundles.
+	AgreementIncomingBundlesQueueLength *uint64 `json:"AgreementIncomingBundlesQueueLength,omitempty"`
+
+	// AgreementIncomingProposalsQueueLength AgreementIncomingProposalsQueueLength sets the size of the buffer holding incoming proposals.
+	AgreementIncomingProposalsQueueLength *uint64 `json:"AgreementIncomingProposalsQueueLength,omitempty"`
+
+	// AgreementIncomingVotesQueueLength AgreementIncomingVotesQueueLength sets the size of the buffer holding incoming votes.
+	AgreementIncomingVotesQueueLength *uint64 `json:"AgreementIncomingVotesQueueLength,omitempty"`
+
+	// AnnounceParticipationKey AnnounceParticipationKey specifies that this node should announce its participation key (with the largest stake) to its gossip peers.  This allows peers to prioritize our connection, if necessary, in case of a DoS attack.  Disabling this means that the peers will not have any additional information to allow them to prioritize our connection.
+	AnnounceParticipationKey *bool `json:"AnnounceParticipationKey,omitempty"`
+
+	// Archival Archival nodes retain a full copy of the block history. Non-Archival nodes will delete old blocks and only retain what's need to properly validate blockchain messages (the precise number of recent blocks depends on the consensus parameters. Currently the last 1321 blocks are required). This means that non-Archival nodes require significantly less storage than Archival nodes.  If setting this to true for the first time, the existing ledger may need to be deleted to get the historical values stored as the setting only affects current blocks forward. To do this, shutdown the node and delete all .sqlite files within the data/testnet-version directory, except the crash.sqlite file. Restart the node and wait for the node to sync.
+	Archival *bool `json:"Archival,omitempty"`
+
+	// BaseLoggerDebugLevel BaseLoggerDebugLevel specifies the logging level for algod (node.log). The levels range from 0 (critical error / silent) to 5 (debug / verbose). The default value is 4 ('Info' - fairly verbose).
+	BaseLoggerDebugLevel *uint64 `json:"BaseLoggerDebugLevel,omitempty"`
+
+	// BlockDBDir BlockDBDir is an optional directory to store the block database. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the ColdDataDir.
+	BlockDBDir *string `json:"BlockDBDir,omitempty"`
+
+	// BlockServiceCustomFallbackEndpoints BlockServiceCustomFallbackEndpoints is a comma delimited list of endpoints which the block service uses to redirect the http requests to in case it does not have the round. If empty, the block service will return StatusNotFound (404)
+	BlockServiceCustomFallbackEndpoints *string `json:"BlockServiceCustomFallbackEndpoints,omitempty"`
+
+	// BlockServiceMemCap BlockServiceMemCap is the memory capacity in bytes which is allowed for the block service to use for HTTP block requests. When it exceeds this capacity, it redirects the block requests to a different node
+	BlockServiceMemCap *uint64 `json:"BlockServiceMemCap,omitempty"`
+
+	// BroadcastConnectionsLimit BroadcastConnectionsLimit specifies the number of connections that will receive broadcast (gossip) messages from this node. If the node has more connections than this number, it will send broadcasts to the top connections by priority (outgoing connections first, then by money held by peers based on their participation key). 0 means no outgoing messages (not even transaction broadcasting to outgoing peers). -1 means unbounded (default).
+	BroadcastConnectionsLimit *int64 `json:"BroadcastConnectionsLimit,omitempty"`
+
+	// CadaverDirectory if this is not set, MakeService will attempt to use ColdDataDir instead
+	CadaverDirectory *string `json:"CadaverDirectory,omitempty"`
+
+	// CadaverSizeTarget CadaverSizeTarget specifies the maximum size of the agreement.cfv file in bytes. Once full the file will be renamed to agreement.archive.log and a new agreement.cdv will be created.
+	CadaverSizeTarget *uint64 `json:"CadaverSizeTarget,omitempty"`
+
+	// CatchpointDir CatchpointDir is an optional directory to store catchpoint files, except for the in-progress temp file, which will use the HotDataDir and is not separately configurable. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the ColdDataDir.
+	CatchpointDir *string `json:"CatchpointDir,omitempty"`
+
+	// CatchpointFileHistoryLength CatchpointFileHistoryLength defines how many catchpoint files to store. 0 means don't store any, -1 mean unlimited and positive number suggest the maximum number of most recent catchpoint files to store.
+	CatchpointFileHistoryLength *int64 `json:"CatchpointFileHistoryLength,omitempty"`
+
+	// CatchpointInterval CatchpointInterval sets the interval at which catchpoint are being generated. Setting this to 0 disables the catchpoint from being generated. See CatchpointTracking for more details.
+	CatchpointInterval *uint64 `json:"CatchpointInterval,omitempty"`
+
+	// CatchpointTracking CatchpointTracking determines if catchpoints are going to be tracked. The value is interpreted as follows: A value of -1 means "don't track catchpoints". A value of 1 means "track catchpoints as long as CatchpointInterval > 0". A value of 2 means "track catchpoints and always generate catchpoint files as long as CatchpointInterval > 0". A value of 0 means automatic, which is the default value. In this mode, a non archival node would not track the catchpoints, and an archival node would track the catchpoints as long as CatchpointInterval > 0. Other values of CatchpointTracking would behave as if the default value was provided.
+	CatchpointTracking *int64 `json:"CatchpointTracking,omitempty"`
+
+	// CatchupBlockDownloadRetryAttempts CatchupBlockDownloadRetryAttempts controls the number of attempts the block fetcher would make before giving up on a provided catchpoint.
+	CatchupBlockDownloadRetryAttempts *int64 `json:"CatchupBlockDownloadRetryAttempts,omitempty"`
+
+	// CatchupBlockValidateMode CatchupBlockValidateMode is a development and testing configuration used by the catchup service. It can be used to omit certain validations to speed up the catchup process, or to apply extra validations which are redundant in normal operation. This field is a bit-field with: bit 0: (default 0) 0: verify the block certificate; 1: skip this validation bit 1: (default 0) 0: verify payset committed hash in block header matches payset hash; 1: skip this validation bit 2: (default 0) 0: don't verify the transaction signatures on the block are valid; 1: verify the transaction signatures on block bit 3: (default 0) 0: don't verify that the hash of the recomputed payset matches the hash of the payset committed in the block header; 1: do perform the above verification Note: not all permutations of the above bitset are currently functional. In particular, the ones that are functional are: 0  : default behavior. 3  : speed up catchup by skipping necessary validations 12 : perform all validation methods (normal and additional). These extra tests helps to verify the integrity of the compiled executable against previously used executabled, and would not provide any additional security guarantees.
+	CatchupBlockValidateMode *int64 `json:"CatchupBlockValidateMode,omitempty"`
+
+	// CatchupFailurePeerRefreshRate CatchupFailurePeerRefreshRate is the maximum number of consecutive attempts to catchup after which we replace the peers we're connected to.
+	CatchupFailurePeerRefreshRate *int64 `json:"CatchupFailurePeerRefreshRate,omitempty"`
+
+	// CatchupGossipBlockFetchTimeoutSec CatchupGossipBlockFetchTimeoutSec controls how long the gossip query for fetching a block from a relay would take before giving up and trying another relay.
+	CatchupGossipBlockFetchTimeoutSec *int64 `json:"CatchupGossipBlockFetchTimeoutSec,omitempty"`
+
+	// CatchupHTTPBlockFetchTimeoutSec CatchupHTTPBlockFetchTimeoutSec controls how long the http query for fetching a block from a relay would take before giving up and trying another relay.
+	CatchupHTTPBlockFetchTimeoutSec *int64 `json:"CatchupHTTPBlockFetchTimeoutSec,omitempty"`
+
+	// CatchupLedgerDownloadRetryAttempts CatchupLedgerDownloadRetryAttempts controls the number of attempt the ledger fetching would be attempted before giving up catching up to the provided catchpoint.
+	CatchupLedgerDownloadRetryAttempts *int64 `json:"CatchupLedgerDownloadRetryAttempts,omitempty"`
+
+	// CatchupParallelBlocks CatchupParallelBlocks is the maximum number of blocks that catchup will fetch in parallel. If less than Protocol.SeedLookback, then Protocol.SeedLookback will be used as to limit the catchup. Setting this variable to 0 would disable the catchup
+	CatchupParallelBlocks *uint64 `json:"CatchupParallelBlocks,omitempty"`
+
+	// ColdDataDir ColdDataDir is an optional directory to store data that is infrequently accessed by the node. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the runtime supplied datadir. Individual resources may have their own override specified, which would override this setting for that resource. Setting ColdDataDir to a less critical or cheaper disk allows for basic disc tuning.
+	ColdDataDir *string `json:"ColdDataDir,omitempty"`
+
+	// ConnectionsRateLimitingCount ConnectionsRateLimitingCount is being used along with ConnectionsRateLimitingWindowSeconds to determine if a connection request should be accepted or not. The gossip network examines all the incoming requests in the past ConnectionsRateLimitingWindowSeconds seconds that share the same origin. If the total count exceed the ConnectionsRateLimitingCount value, the connection is refused.
+	ConnectionsRateLimitingCount *uint64 `json:"ConnectionsRateLimitingCount,omitempty"`
+
+	// ConnectionsRateLimitingWindowSeconds ConnectionsRateLimitingWindowSeconds is being used along with ConnectionsRateLimitingCount; see ConnectionsRateLimitingCount description for further information. Providing a zero value in this variable disables the connection rate limiting.
+	ConnectionsRateLimitingWindowSeconds *uint64 `json:"ConnectionsRateLimitingWindowSeconds,omitempty"`
+
+	// CrashDBDir CrashDBDir is an optional directory to persist agreement's consensus participation state. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the HotDataDir
+	CrashDBDir *string `json:"CrashDBDir,omitempty"`
+
+	// DHTMode DHTMode controls the DHT operation mode. Valid values: - "" (default): nodes with a listen address (NetAddress or P2PHybridNetAddress) use "server" mode to be discoverable; other nodes use "client" mode - "server": always operate as DHT server, respond to queries and advertise peer ID - "client": operate as DHT client only, query the DHT without advertising or being discoverable
+	DHTMode *string `json:"DHTMode,omitempty"`
+
+	// DNSBootstrapID DNSBootstrapID specifies the names of a set of DNS SRV records that identify the set of nodes available to connect to. This is applicable to both relay and archival nodes - they are assumed to use the same DNSBootstrapID today. When resolving the bootstrap ID <network> will be replaced by the genesis block's network name. This string uses a URL parsing library and supports optional backup and dedup parameters. 'backup' is used to provide a second DNS entry to use in case the primary is unavailable. dedup is intended to be used to deduplicate SRV records returned from the primary and backup DNS address. If the <name> macro is used in the dedup mask, it must be at the beginning of the expression. This is not typically something a user would configure. For more information see config/dnsbootstrap.go.
+	DNSBootstrapID *string `json:"DNSBootstrapID,omitempty"`
+
+	// DNSSecurityFlags DNSSecurityFlags instructs algod validating DNS responses. Possible fla values 0x00 - disabled 0x01 (dnssecSRV) - validate SRV response 0x02 (dnssecRelayAddr) - validate relays' names to addresses resolution 0x04 (dnssecTelemetryAddr) - validate telemetry and metrics names to addresses resolution 0x08 (dnssecTXT) - validate TXT response ...
+	DNSSecurityFlags *uint64 `json:"DNSSecurityFlags,omitempty"`
+
+	// DeadlockDetection DeadlockDetection controls enabling or disabling deadlock detection. negative (-1) to disable, positive (1) to enable, 0 for default.
+	DeadlockDetection *int64 `json:"DeadlockDetection,omitempty"`
+
+	// DeadlockDetectionThreshold DeadlockDetectionThreshold is the threshold used for deadlock detection, in seconds.
+	DeadlockDetectionThreshold *int64 `json:"DeadlockDetectionThreshold,omitempty"`
+
+	// DisableAPIAuth DisableAPIAuth turns off authentication for public (non-admin) API endpoints.
+	DisableAPIAuth *bool `json:"DisableAPIAuth,omitempty"`
+
+	// DisableLedgerLRUCache DisableLedgerLRUCache disables LRU caches in ledger. Setting it to TRUE might result in significant performance degradation and SHOULD NOT be used for other reasons than testing.
+	DisableLedgerLRUCache *bool `json:"DisableLedgerLRUCache,omitempty"`
+
+	// DisableLocalhostConnectionRateLimit DisableLocalhostConnectionRateLimit controls whether the incoming connection rate limit would apply for connections that are originating from the local machine. Setting this to "true", allow to create large local-machine networks that won't trip the incoming connection limit observed by relays.
+	DisableLocalhostConnectionRateLimit *bool `json:"DisableLocalhostConnectionRateLimit,omitempty"`
+
+	// DisableNetworking DisableNetworking disables all the incoming and outgoing communication a node would perform. This is useful when we have a single-node private network, where there are no other nodes that need to be communicated with. Features like catchpoint catchup would be rendered completely non-operational, and many of the node inner working would be completely dis-functional.
+	DisableNetworking *bool `json:"DisableNetworking,omitempty"`
+
+	// DisableOutgoingConnectionThrottling DisableOutgoingConnectionThrottling disables the connection throttling of the network library, which allow the network library to continuously disconnect relays based on their relative (and absolute) performance.
+	DisableOutgoingConnectionThrottling *bool `json:"DisableOutgoingConnectionThrottling,omitempty"`
+
+	// EnableAccountUpdatesStats EnableAccountUpdatesStats specifies whether or not to emit the AccountUpdates telemetry event.
+	EnableAccountUpdatesStats *bool `json:"EnableAccountUpdatesStats,omitempty"`
+
+	// EnableAgreementReporting EnableAgreementReporting controls the agreement reporting flag. Currently only prints additional period events.
+	EnableAgreementReporting *bool `json:"EnableAgreementReporting,omitempty"`
+
+	// EnableAgreementTimeMetrics EnableAgreementTimeMetrics controls the agreement timing metrics flag.
+	EnableAgreementTimeMetrics *bool `json:"EnableAgreementTimeMetrics,omitempty"`
+
+	// EnableAssembleStats EnableAssembleStats specifies whether or not to emit the AssembleBlockMetrics telemetry event.
+	EnableAssembleStats *bool `json:"EnableAssembleStats,omitempty"`
+
+	// EnableBatchVerification EnableBatchVerification controls whether ed25519 batch verification is enabled
+	EnableBatchVerification *bool `json:"EnableBatchVerification,omitempty"`
+
+	// EnableBlockService EnableBlockService controls whether to enables the block serving service. The functionality of this depends on NetAddress, which must also be provided. This functionality is required for catchup.
+	EnableBlockService *bool `json:"EnableBlockService,omitempty"`
+
+	// EnableDHTProviders EnableDHTProviders enables the DHT for peer discovery and capabilities advertisement.
+	EnableDHTProviders *bool `json:"EnableDHTProviders,omitempty"`
+
+	// EnableDeveloperAPI EnableDeveloperAPI enables teal/compile API endpoint. This functionality is disabled by default.
+	EnableDeveloperAPI *bool `json:"EnableDeveloperAPI,omitempty"`
+
+	// EnableExperimentalAPI EnableExperimentalAPI enables experimental API endpoint. Note that these endpoints have no guarantees in terms of functionality or future support.
+	EnableExperimentalAPI *bool `json:"EnableExperimentalAPI,omitempty"`
+
+	// EnableFollowMode EnableFollowMode launches the node in "follower" mode. This turns off the agreement service, and APIs related to broadcasting transactions, and enables APIs which can retrieve detailed information from ledger caches and can control the ledger round.
+	EnableFollowMode *bool `json:"EnableFollowMode,omitempty"`
+
+	// EnableGossipBlockService EnableGossipBlockService enables the block serving service over the gossip network. The functionality of this depends on NetAddress, which must also be provided. This functionality is required for the relays to perform catchup from nodes.
+	EnableGossipBlockService *bool `json:"EnableGossipBlockService,omitempty"`
+
+	// EnableGossipService EnableGossipService enables the gossip network HTTP websockets endpoint. The functionality of this depends on NetAddress, which must also be provided. This functionality is required for serving gossip traffic.
+	EnableGossipService *bool `json:"EnableGossipService,omitempty"`
+
+	// EnableIncomingMessageFilter EnableIncomingMessageFilter enable the filtering of incoming messages.
+	EnableIncomingMessageFilter *bool `json:"EnableIncomingMessageFilter,omitempty"`
+
+	// EnableLedgerService EnableLedgerService enables the ledger serving service. The functionality of this depends on NetAddress, which must also be provided. This functionality is required for the catchpoint catchup.
+	EnableLedgerService *bool `json:"EnableLedgerService,omitempty"`
+
+	// EnableMetricReporting EnableMetricReporting determines if the metrics service for a node is to be enabled. This setting controls metrics being collected from this specific instance of algod. If any instance has metrics enabled, machine-wide metrics are also collected.
+	EnableMetricReporting *bool `json:"EnableMetricReporting,omitempty"`
+
+	// EnableNetDevMetrics EnableNetDevMetrics exposes network interface total bytes sent/received metrics in /metrics
+	EnableNetDevMetrics *bool `json:"EnableNetDevMetrics,omitempty"`
+
+	// EnableOutgoingNetworkMessageFiltering EnableOutgoingNetworkMessageFiltering enable the filtering of outgoing messages
+	EnableOutgoingNetworkMessageFiltering *bool `json:"EnableOutgoingNetworkMessageFiltering,omitempty"`
+
+	// EnableP2P EnableP2P turns on the peer to peer network. When both EnableP2P and EnableP2PHybridMode (below) are set, EnableP2PHybridMode takes precedence.
+	EnableP2P *bool `json:"EnableP2P,omitempty"`
+
+	// EnableP2PHybridMode EnableP2PHybridMode turns on both websockets and P2P networking. Enabling this setting also requires PublicAddress to be set.
+	EnableP2PHybridMode *bool `json:"EnableP2PHybridMode,omitempty"`
+
+	// EnablePingHandler EnablePingHandler controls whether the gossip node would respond to ping messages with a pong message.
+	EnablePingHandler *bool `json:"EnablePingHandler,omitempty"`
+
+	// EnablePrivateNetworkAccessHeader Respond to Private Network Access preflight requests sent to the node. Useful when a public website is trying to access a node that's hosted on a local network.
+	EnablePrivateNetworkAccessHeader *bool `json:"EnablePrivateNetworkAccessHeader,omitempty"`
+
+	// EnableProcessBlockStats EnableProcessBlockStats specifies whether or not to emit the ProcessBlockMetrics telemetry event.
+	EnableProcessBlockStats *bool `json:"EnableProcessBlockStats,omitempty"`
+
+	// EnableProfiler EnableProfiler enables the go pprof endpoints, should be false if the algod api will be exposed to untrusted individuals
+	EnableProfiler *bool `json:"EnableProfiler,omitempty"`
+
+	// EnableRequestLogger EnableRequestLogger enabled the logging of the incoming requests to the telemetry server.
+	EnableRequestLogger *bool `json:"EnableRequestLogger,omitempty"`
+
+	// EnableRuntimeMetrics EnableRuntimeMetrics exposes Go runtime metrics in /metrics and via node_exporter.
+	EnableRuntimeMetrics *bool `json:"EnableRuntimeMetrics,omitempty"`
+
+	// EnableTopAccountsReporting EnableTopAccountsReporting enable top accounts reporting flag. Deprecated, do not use.
+	EnableTopAccountsReporting *bool `json:"EnableTopAccountsReporting,omitempty"`
+
+	// EnableTxBacklogAppRateLimiting EnableTxBacklogAppRateLimiting controls if an app rate limiter should be attached to the tx backlog enqueue process
+	EnableTxBacklogAppRateLimiting *bool `json:"EnableTxBacklogAppRateLimiting,omitempty"`
+
+	// EnableTxBacklogRateLimiting EnableTxBacklogRateLimiting controls if a rate limiter and congestion manager should be attached to the tx backlog enqueue process if enabled, the over-all TXBacklog Size will be larger by MAX_PEERS*TxBacklogReservedCapacityPerPeer
+	EnableTxBacklogRateLimiting *bool `json:"EnableTxBacklogRateLimiting,omitempty"`
+
+	// EnableTxnEvalTracer EnableTxnEvalTracer turns on features in the BlockEvaluator which collect data on transactions, exposing them via algod APIs. It will store txn deltas created during block evaluation, potentially consuming much larger amounts of memory,
+	EnableTxnEvalTracer *bool `json:"EnableTxnEvalTracer,omitempty"`
+
+	// EnableUsageLog EnableUsageLog enables 10Hz log of CPU and RAM usage. Also adds 'algod_ram_usage` (number of bytes in use) to /metrics
+	EnableUsageLog *bool `json:"EnableUsageLog,omitempty"`
+
+	// EnableVerbosedTransactionSyncLogging EnableVerbosedTransactionSyncLogging enables the transaction sync to write extensive message exchange information to the log file. This option is disabled by default, so that the log files would not grow too rapidly.
+	EnableVerbosedTransactionSyncLogging *bool `json:"EnableVerbosedTransactionSyncLogging,omitempty"`
+
+	// EnableVoteCompression EnableVoteCompression controls whether vote compression is enabled for websocket networks
+	EnableVoteCompression *bool `json:"EnableVoteCompression,omitempty"`
+
+	// EndpointAddress EndpointAddress configures the address the node listens to for REST API calls. Specify an IP and port or just port. For example, 127.0.0.1:0 will listen on a random port on the localhost (preferring 8080).
+	EndpointAddress *string `json:"EndpointAddress,omitempty"`
+
+	// FallbackDNSResolverAddress FallbackDNSResolverAddress defines the fallback DNS resolver address that would be used if the system resolver would fail to retrieve SRV records.
+	FallbackDNSResolverAddress *string `json:"FallbackDNSResolverAddress,omitempty"`
+
+	// ForceFetchTransactions ForceFetchTransactions allows to explicitly configure a node to retrieve all the transactions into it's transaction pool, even if those would not be required as the node doesn't participate in consensus and is not used to relay transactions.
+	ForceFetchTransactions *bool `json:"ForceFetchTransactions,omitempty"`
+
+	// ForceRelayMessages ForceRelayMessages indicates whether the network library should relay messages even in the case that no NetAddress was specified.
+	ForceRelayMessages *bool `json:"ForceRelayMessages,omitempty"`
+
+	// GoMemLimit GoMemLimit provides the Go runtime with a soft memory limit. The default behavior is no limit, unless the GOMEMLIMIT environment variable is set.
+	GoMemLimit *uint64 `json:"GoMemLimit,omitempty"`
+
+	// GossipFanout GossipFanout sets the maximum number of peers the node will connect to with outgoing connections. If the list of peers is less than this setting, fewer connections will be made. The node will not connect to the same peer multiple times (with outgoing connections).
+	GossipFanout *int64 `json:"GossipFanout,omitempty"`
+
+	// HeartbeatUpdateInterval HeartbeatUpdateInterval defines the interval at which the heartbeat information is being sent to the telemetry (when enabled). Defined in seconds. Minimum value is 60.
+	HeartbeatUpdateInterval *int64 `json:"HeartbeatUpdateInterval,omitempty"`
+
+	// HotDataDir HotDataDir is an optional directory to store data that is frequently accessed by the node. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the runtime supplied datadir to store this data. Individual resources may have their own override specified, which would override this setting for that resource. Setting HotDataDir to a dedicated high performance disk allows for basic disc tuning.
+	HotDataDir *string `json:"HotDataDir,omitempty"`
+
+	// IncomingConnectionsLimit IncomingConnectionsLimit specifies the max number of incoming connections for the gossip protocol configured in NetAddress. 0 means no connections allowed. Must be non-negative. Estimating 1.5MB per incoming connection, 1.5MB*2400 = 3.6GB
+	IncomingConnectionsLimit *int64 `json:"IncomingConnectionsLimit,omitempty"`
+
+	// IncomingMessageFilterBucketCount IncomingMessageFilterBucketCount is the number of incoming message hash buckets.
+	IncomingMessageFilterBucketCount *int64 `json:"IncomingMessageFilterBucketCount,omitempty"`
+
+	// IncomingMessageFilterBucketSize IncomingMessageFilterBucketSize is the size of each incoming message hash bucket.
+	IncomingMessageFilterBucketSize *int64 `json:"IncomingMessageFilterBucketSize,omitempty"`
+
+	// LedgerSynchronousMode LedgerSynchronousMode defines the synchronous mode used by the ledger database. The supported options are: 0 - SQLite continues without syncing as soon as it has handed data off to the operating system. 1 - SQLite database engine will still sync at the most critical moments, but less often than in FULL mode. 2 - SQLite database engine will use the xSync method of the VFS to ensure that all content is safely written to the disk surface prior to continuing. On Mac OS, the data is additionally syncronized via fullfsync. 3 - In addition to what being done in 2, it provides additional durability if the commit is followed closely by a power loss. for further information see the description of SynchronousMode in dbutil.go
+	LedgerSynchronousMode *int64 `json:"LedgerSynchronousMode,omitempty"`
+
+	// LogArchiveDir LogArchiveDir is an optional directory to store the log archive. If not specified, the node will use the ColdDataDir.
+	LogArchiveDir *string `json:"LogArchiveDir,omitempty"`
+
+	// LogArchiveMaxAge LogArchiveMaxAge will be parsed by time.ParseDuration(). Valid units are 's' seconds, 'm' minutes, 'h' hours
+	LogArchiveMaxAge *string `json:"LogArchiveMaxAge,omitempty"`
+
+	// LogArchiveName LogArchiveName text/template for creating log archive filename. Available template vars: Time at start of log: {{.Year}} {{.Month}} {{.Day}} {{.Hour}} {{.Minute}} {{.Second}} Time at end of log: {{.EndYear}} {{.EndMonth}} {{.EndDay}} {{.EndHour}} {{.EndMinute}} {{.EndSecond}} If the filename ends with .gz or .bz2 it will be compressed. default: "node.archive.log" (no rotation, clobbers previous archive)
+	LogArchiveName *string `json:"LogArchiveName,omitempty"`
+
+	// LogFileDir LogFileDir is an optional directory to store the log, node.log If not specified, the node will use the HotDataDir. The -o command line option can be used to override this output location.
+	LogFileDir *string `json:"LogFileDir,omitempty"`
+
+	// LogSizeLimit LogSizeLimit is the log file size limit in bytes. When set to 0 logs will be written to stdout.
+	LogSizeLimit *uint64 `json:"LogSizeLimit,omitempty"`
+
+	// MaxAPIBoxPerApplication MaxAPIBoxPerApplication defines the maximum total number of boxes per application that will be returned in GetApplicationBoxes REST API responses.
+	MaxAPIBoxPerApplication *uint64 `json:"MaxAPIBoxPerApplication,omitempty"`
+
+	// MaxAPIResourcesPerAccount MaxAPIResourcesPerAccount sets the maximum total number of resources (created assets, created apps, asset holdings, and application local state) per account that will be allowed in AccountInformation REST API responses before returning a 400 Bad Request. Set zero for no limit.
+	MaxAPIResourcesPerAccount *uint64 `json:"MaxAPIResourcesPerAccount,omitempty"`
+
+	// MaxAcctLookback MaxAcctLookback sets the maximum lookback range for account states, i.e. the ledger can answer account states questions for the range Latest-MaxAcctLookback...Latest
+	MaxAcctLookback *uint64 `json:"MaxAcctLookback,omitempty"`
+
+	// MaxBlockHistoryLookback BlockHistoryLookback sets the max lookback range for block information. i.e. the block DB can return transaction IDs for questions for the range Latest-MaxBlockHistoryLookback...Latest
+	MaxBlockHistoryLookback *uint64 `json:"MaxBlockHistoryLookback,omitempty"`
+
+	// MaxCatchpointDownloadDuration MaxCatchpointDownloadDuration defines the maximum duration a client will be keeping the outgoing connection of a catchpoint download request open for processing before shutting it down. Networks that have large catchpoint files, slow connection or slow storage could be a good reason to increase this value. Note that this is a client-side only configuration value, and it's independent of the actual catchpoint file size. (in nanoseconds).
+	MaxCatchpointDownloadDuration *int64 `json:"MaxCatchpointDownloadDuration,omitempty"`
+
+	// MaxConnectionsPerIP MaxConnectionsPerIP is the maximum number of connections allowed per IP address.
+	MaxConnectionsPerIP *int64 `json:"MaxConnectionsPerIP,omitempty"`
+
+	// MinCatchpointFileDownloadBytesPerSecond MinCatchpointFileDownloadBytesPerSecond defines the minimal download speed that would be considered to be "acceptable" by the catchpoint file fetcher, measured in bytes per seconds. If the provided stream speed drops below this threshold, the connection would be recycled. Note that this field is evaluated per catchpoint "chunk" and not on it's own. If this field is zero, the default of 20480 would be used.
+	MinCatchpointFileDownloadBytesPerSecond *uint64 `json:"MinCatchpointFileDownloadBytesPerSecond,omitempty"`
+
+	// NetAddress NetAddress is the address and/or port on which a node listens for incoming connections, or blank to ignore incoming connections. Specify an IP and port or just a port. For example, 127.0.0.1:0 will listen on a random port on the localhost.
+	NetAddress *string `json:"NetAddress,omitempty"`
+
+	// NetworkMessageTraceServer NetworkMessageTraceServer is a host:port address to report graph propagation trace info to.
+	NetworkMessageTraceServer *string `json:"NetworkMessageTraceServer,omitempty"`
+
+	// NetworkProtocolVersion NetworkProtocolVersion overrides network protocol version ( if present )
+	NetworkProtocolVersion *string `json:"NetworkProtocolVersion,omitempty"`
+
+	// NodeExporterListenAddress NodeExporterListenAddress is used to set the specific address for publishing metrics; the Prometheus server connects to this incoming port to retrieve metrics.
+	NodeExporterListenAddress *string `json:"NodeExporterListenAddress,omitempty"`
+
+	// NodeExporterPath NodeExporterPath is the path to the node_exporter binary.
+	NodeExporterPath *string `json:"NodeExporterPath,omitempty"`
+
+	// OptimizeAccountsDatabaseOnStartup OptimizeAccountsDatabaseOnStartup controls whether the accounts database would be optimized on algod startup.
+	OptimizeAccountsDatabaseOnStartup *bool `json:"OptimizeAccountsDatabaseOnStartup,omitempty"`
+
+	// OutgoingMessageFilterBucketCount OutgoingMessageFilterBucketCount is the number of outgoing message hash buckets.
+	OutgoingMessageFilterBucketCount *int64 `json:"OutgoingMessageFilterBucketCount,omitempty"`
+
+	// OutgoingMessageFilterBucketSize OutgoingMessageFilterBucketSize is the size of each outgoing message hash bucket.
+	OutgoingMessageFilterBucketSize *int64 `json:"OutgoingMessageFilterBucketSize,omitempty"`
+
+	// P2PHybridIncomingConnectionsLimit P2PHybridIncomingConnectionsLimit is used as IncomingConnectionsLimit for P2P connections in hybrid mode. For pure P2P nodes IncomingConnectionsLimit is used.
+	P2PHybridIncomingConnectionsLimit *int64 `json:"P2PHybridIncomingConnectionsLimit,omitempty"`
+
+	// P2PHybridNetAddress P2PHybridNetAddress sets the listen address used for P2P networking, if hybrid mode is set.
+	P2PHybridNetAddress *string `json:"P2PHybridNetAddress,omitempty"`
+
+	// P2PPersistPeerID P2PPersistPeerID will write the private key used for the node's PeerID to the P2PPrivateKeyLocation. This is only used when P2PEnable is true. If P2PPrivateKey is not specified, it uses the default location.
+	P2PPersistPeerID *bool `json:"P2PPersistPeerID,omitempty"`
+
+	// P2PPrivateKeyLocation P2PPrivateKeyLocation allows the user to specify a custom path to the private key used for the node's PeerID. The private key provided must be an ed25519 private key. This is only used when P2PEnable is true. If the parameter is not set, it uses the default location.
+	P2PPrivateKeyLocation *string `json:"P2PPrivateKeyLocation,omitempty"`
+
+	// ParticipationKeysRefreshInterval ParticipationKeysRefreshInterval is the duration between two consecutive checks to see if new participation keys have been placed on the genesis directory. Deprecated and unused. (in nanoseconds).
+	ParticipationKeysRefreshInterval *int64 `json:"ParticipationKeysRefreshInterval,omitempty"`
+
+	// PeerConnectionsUpdateInterval PeerConnectionsUpdateInterval defines the interval at which the peer connections information is sent to telemetry (when enabled). Defined in seconds.
+	PeerConnectionsUpdateInterval *int64 `json:"PeerConnectionsUpdateInterval,omitempty"`
+
+	// PeerPingPeriodSeconds PeerPingPeriodSeconds is deprecated and unused.
+	PeerPingPeriodSeconds *int64 `json:"PeerPingPeriodSeconds,omitempty"`
+
+	// PriorityPeers PriorityPeers specifies peer IP addresses that should always get outgoing broadcast messages from this node.
+	PriorityPeers *map[string]bool `json:"PriorityPeers,omitempty"`
+
+	// ProposalAssemblyTime ProposalAssemblyTime is the max amount of time to spend on generating a proposal block. (in nanoseconds).
+	ProposalAssemblyTime *int64 `json:"ProposalAssemblyTime,omitempty"`
+
+	// PublicAddress PublicAddress is the public address to connect to that is advertised to other nodes. For MainNet relays, make sure this entry includes the full SRV host name plus the publicly-accessible port number. A valid entry will avoid "self-gossip" and is used for identity exchange to de-duplicate redundant connections
+	PublicAddress *string `json:"PublicAddress,omitempty"`
+
+	// ReconnectTime ReconnectTime is deprecated and unused. (in nanoseconds).
+	ReconnectTime *int64 `json:"ReconnectTime,omitempty"`
+
+	// ReservedFDs ReservedFDs is used to make sure the algod process does not run out of file descriptors (FDs). Algod ensures that RLIMIT_NOFILE >= IncomingConnectionsLimit + RestConnectionsHardLimit + ReservedFDs. ReservedFDs are meant to leave room for short-lived FDs like DNS queries, SQLite files, etc. This parameter shouldn't be changed. If RLIMIT_NOFILE < IncomingConnectionsLimit + RestConnectionsHardLimit + ReservedFDs then either RestConnectionsHardLimit or IncomingConnectionsLimit decreased.
+	ReservedFDs *uint64 `json:"ReservedFDs,omitempty"`
+
+	// RestConnectionsHardLimit RestConnectionsHardLimit is the maximum number of active connections the API server will accept before closing requests with no response.
+	RestConnectionsHardLimit *uint64 `json:"RestConnectionsHardLimit,omitempty"`
+
+	// RestConnectionsSoftLimit RestConnectionsSoftLimit is the maximum number of active requests the API server When the number of http connections to the REST layer exceeds the soft limit, we start returning http code 429 Too Many Requests.
+	RestConnectionsSoftLimit *uint64 `json:"RestConnectionsSoftLimit,omitempty"`
+
+	// RestReadTimeoutSeconds RestReadTimeoutSeconds is passed to the API servers rest http.Server implementation.
+	RestReadTimeoutSeconds *int64 `json:"RestReadTimeoutSeconds,omitempty"`
+
+	// RestWriteTimeoutSeconds RestWriteTimeoutSeconds is passed to the API servers rest http.Server implementation.
+	RestWriteTimeoutSeconds *int64 `json:"RestWriteTimeoutSeconds,omitempty"`
+
+	// RunHosted RunHosted configures whether to run algod in Hosted mode (under algoh). Observed by `goal` for now.
+	RunHosted *bool `json:"RunHosted,omitempty"`
+
+	// StatefulVoteCompressionTableSize StatefulVoteCompressionTableSize controls the size of the per-peer tables used for vote compression. If 0, stateful vote compression is disabled (but stateless vote compression will still be used if EnableVoteCompression is true). This value should be a power of 2 between 16 and 2048, inclusive. The per-peer overhead for stateful compression in one direction (from peer A => B) is 224 bytes times this value, plus 800 bytes of fixed overhead; it is twice that if votes are also being sent from B => A. So the default value of 2048 requires 459,552 bytes of memory per peer for stateful vote compression in one direction, or 919,104 bytes if both directions are used.
+	StatefulVoteCompressionTableSize *uint64 `json:"StatefulVoteCompressionTableSize,omitempty"`
+
+	// StateproofDir StateproofDir is an optional directory to persist state about observed and issued state proof messages. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the HotDataDir.
+	StateproofDir *string `json:"StateproofDir,omitempty"`
+
+	// StorageEngine StorageEngine allows to control which type of storage to use for the ledger. Available options are: - sqlite (default) - pebbledb (experimental, in development)
+	StorageEngine *string `json:"StorageEngine,omitempty"`
+
+	// SuggestedFeeBlockHistory SuggestedFeeBlockHistory is deprecated and unused.
+	SuggestedFeeBlockHistory *int64 `json:"SuggestedFeeBlockHistory,omitempty"`
+
+	// SuggestedFeeSlidingWindowSize SuggestedFeeSlidingWindowSize is deprecated and unused.
+	SuggestedFeeSlidingWindowSize *uint64 `json:"SuggestedFeeSlidingWindowSize,omitempty"`
+
+	// TLSCertFile TLSCertFile is the certificate file used for the websocket network if povided.
+	TLSCertFile *string `json:"TLSCertFile,omitempty"`
+
+	// TLSKeyFile TLSKeyFile is the key file used for the websocket network if povided.
+	TLSKeyFile *string `json:"TLSKeyFile,omitempty"`
+
+	// TelemetryToLog TelemetryToLog configures whether to record messages to node.log that are normally only sent to remote event monitoring.
+	TelemetryToLog *bool `json:"TelemetryToLog,omitempty"`
+
+	// TrackerDBDir TrackerDbDir is an optional directory to store the tracker database. For isolation, the node will create a subdirectory in this location, named by the genesis-id of the network. If not specified, the node will use the HotDataDir.
+	TrackerDBDir *string `json:"TrackerDBDir,omitempty"`
+
+	// TransactionSyncDataExchangeRate TransactionSyncDataExchangeRate overrides the auto-calculated data exchange rate between each two peers. The unit of the data exchange rate is in bytes per second. Setting the value to zero implies allowing the transaction sync to dynamically calculate the value.
+	TransactionSyncDataExchangeRate *uint64 `json:"TransactionSyncDataExchangeRate,omitempty"`
+
+	// TransactionSyncSignificantMessageThreshold TransactionSyncSignificantMessageThreshold define the threshold used for a transaction sync message before it can be used for calculating the data exchange rate. Setting this to zero would use the default values. The threshold is defined in units of bytes.
+	TransactionSyncSignificantMessageThreshold *uint64 `json:"TransactionSyncSignificantMessageThreshold,omitempty"`
+
+	// TxBacklogAppRateLimitingCongestionPct TxBacklogAppRateLimitingCongestionPct determines the backlog filling threshold percentage at which the app limiter kicks in
+	TxBacklogAppRateLimitingCongestionPct *int64 `json:"TxBacklogAppRateLimitingCongestionPct,omitempty"`
+
+	// TxBacklogAppRateLimitingCountERLDrops TxBacklogAppRateLimitingCountERLDrops feeds messages dropped by the ERL congestion manager & rate limiter (enabled by EnableTxBacklogRateLimiting) to the app rate limiter (enabled by EnableTxBacklogAppRateLimiting), so that all TX messages are counted. This provides more accurate rate limiting for the app rate limiter, at the potential expense of additional deserialization overhead.
+	TxBacklogAppRateLimitingCountERLDrops *bool `json:"TxBacklogAppRateLimitingCountERLDrops,omitempty"`
+
+	// TxBacklogAppTxPerSecondRate TxBacklogAppTxPerSecondRate determines a target app per second rate for the app tx rate limiter
+	TxBacklogAppTxPerSecondRate *int64 `json:"TxBacklogAppTxPerSecondRate,omitempty"`
+
+	// TxBacklogAppTxRateLimiterMaxSize TxBacklogAppTxRateLimiterMaxSize denotes a max size for the tx rate limiter calculated as "a thousand apps on a network of thousand of peers"
+	TxBacklogAppTxRateLimiterMaxSize *int64 `json:"TxBacklogAppTxRateLimiterMaxSize,omitempty"`
+
+	// TxBacklogRateLimitingCongestionPct TxBacklogRateLimitingCongestionRatio determines the backlog filling threshold percentage at which the tx backlog rate limiter kicks off
+	TxBacklogRateLimitingCongestionPct *int64 `json:"TxBacklogRateLimitingCongestionPct,omitempty"`
+
+	// TxBacklogReservedCapacityPerPeer TxBacklogReservedCapacityPerPeer determines how much dedicated serving capacity the TxBacklog gives each peer
+	TxBacklogReservedCapacityPerPeer *int64 `json:"TxBacklogReservedCapacityPerPeer,omitempty"`
+
+	// TxBacklogServiceRateWindowSeconds TxBacklogServiceRateWindowSeconds is the window size used to determine the service rate of the txBacklog
+	TxBacklogServiceRateWindowSeconds *int64 `json:"TxBacklogServiceRateWindowSeconds,omitempty"`
+
+	// TxBacklogSize TxBacklogSize is the queue size used for receiving transactions. default of 26000 to approximate 1 block of transactions if EnableTxBacklogRateLimiting enabled, the over-all size will be larger by MAX_PEERS*TxBacklogReservedCapacityPerPeer
+	TxBacklogSize *int64 `json:"TxBacklogSize,omitempty"`
+
+	// TxIncomingFilterMaxSize TxIncomingFilterMaxSize sets the maximum size for the de-duplication cache used by the incoming tx filter only relevant if TxIncomingFilteringFlags is non-zero
+	TxIncomingFilterMaxSize *uint64 `json:"TxIncomingFilterMaxSize,omitempty"`
+
+	// TxIncomingFilteringFlags TxIncomingFilteringFlags instructs algod filtering incoming tx messages Flag values: 0x00 - disabled 0x01 (txFilterRawMsg) - check for raw tx message duplicates 0x02 (txFilterCanonical) - check for canonical tx group duplicates
+	TxIncomingFilteringFlags *uint64 `json:"TxIncomingFilteringFlags,omitempty"`
+
+	// TxPoolExponentialIncreaseFactor TxPoolExponentialIncreaseFactor exponential increase factor of transaction pool's fee threshold, should always be 2 in production.
+	TxPoolExponentialIncreaseFactor *uint64 `json:"TxPoolExponentialIncreaseFactor,omitempty"`
+
+	// TxPoolSize TxPoolSize is the number of transactions in the transaction pool buffer.
+	TxPoolSize *int64 `json:"TxPoolSize,omitempty"`
+
+	// TxSyncIntervalSeconds TxSyncIntervalSeconds number of seconds between transaction synchronizations.
+	TxSyncIntervalSeconds *int64 `json:"TxSyncIntervalSeconds,omitempty"`
+
+	// TxSyncServeResponseSize TxSyncServeResponseSize the max size the sync server would return.
+	TxSyncServeResponseSize *int64 `json:"TxSyncServeResponseSize,omitempty"`
+
+	// TxSyncTimeoutSeconds number of seconds allowed for syncing transactions
+	TxSyncTimeoutSeconds *int64 `json:"TxSyncTimeoutSeconds,omitempty"`
+
+	// UseXForwardedForAddressField UseXForwardedForAddressField indicates whether or not the node should use the X-Forwarded-For HTTP Header when determining the source of a connection.  If used, it should be set to the string "X-Forwarded-For", unless the proxy vendor provides another header field.  In the case of CloudFlare proxy, the "CF-Connecting-IP" header field can be used. This setting does not support multiple X-Forwarded-For HTTP headers or multiple values in the header and always uses the last value from the last X-Forwarded-For HTTP header that corresponds to a single reverse proxy (even if it received the request from another reverse proxy or adversary node). WARNING: By enabling this option, you are trusting peers to provide accurate forwarding addresses. Bad actors can easily spoof these headers to circumvent this node's rate and connection limiting logic. Do not enable this if your node is publicly reachable or used by untrusted parties.
+	UseXForwardedForAddressField *string `json:"UseXForwardedForAddressField,omitempty"`
+
+	// VerifiedTranscationsCacheSize VerifiedTranscationsCacheSize defines the number of transactions that the verified transactions cache would hold before cycling the cache storage in a round-robin fashion.
+	VerifiedTranscationsCacheSize *int64 `json:"VerifiedTranscationsCacheSize,omitempty"`
+
+	// Version Version tracks the current version of the defaults so we can migrate old -> new This is specifically important whenever we decide to change the default value for an existing parameter. This field tag must be updated any time we add a new version.
+	Version *uint64 `json:"Version,omitempty"`
+}
+
+// OneTimeSignature Two-level ephemeral one-time signature used in consensus votes.
+type OneTimeSignature struct {
+	// P First-level ephemeral Ed25519 public key.
+	P *[]byte `json:"p,omitempty"`
+
+	// P1s Signature authenticating the first-level public key.
+	P1s *[]byte `json:"p1s,omitempty"`
+
+	// P2 Second-level ephemeral Ed25519 public key.
+	P2 *[]byte `json:"p2,omitempty"`
+
+	// P2s Signature authenticating the second-level public key.
+	P2s *[]byte `json:"p2s,omitempty"`
+
+	// Ps Legacy single-level signature.
+	Ps *[]byte `json:"ps,omitempty"`
+
+	// S Ed25519 signature over the vote.
+	S *[]byte `json:"s,omitempty"`
 }
 
 // ParticipationKey Represents a participation key used by the node.
@@ -756,7 +1881,7 @@ type PendingTransactionResponse struct {
 	AssetIndex *basics.AssetIndex `json:"asset-index,omitempty"`
 
 	// CloseRewards Rewards in microalgos applied to the close remainder to account.
-	CloseRewards *int `json:"close-rewards,omitempty"`
+	CloseRewards *uint64 `json:"close-rewards,omitempty"`
 
 	// ClosingAmount Closing amount for the transaction.
 	ClosingAmount *uint64 `json:"closing-amount,omitempty"`
@@ -785,8 +1910,209 @@ type PendingTransactionResponse struct {
 	// SenderRewards Rewards in microalgos applied to the sender account.
 	SenderRewards *uint64 `json:"sender-rewards,omitempty"`
 
-	// Txn The raw signed transaction.
-	Txn map[string]interface{} `json:"txn"`
+	// Txn A signed transaction.
+	Txn SignedTransaction `json:"txn"`
+}
+
+// ProposalValue Proposed block value in an agreement certificate.
+type ProposalValue struct {
+	// Dig Block header digest.
+	Dig *[]byte `json:"dig,omitempty"`
+
+	// Encdig Block encoding digest.
+	Encdig *[]byte `json:"encdig,omitempty"`
+
+	// Oper Original period in which the value was proposed.
+	Oper *uint64 `json:"oper,omitempty"`
+
+	// Oprop Address of the original proposer.
+	Oprop *string `json:"oprop,omitempty"`
+}
+
+// RawAppLocalState Application local state in canonical wire encoding.
+type RawAppLocalState struct {
+	// Hsch Application state schema in canonical wire encoding.
+	Hsch *RawStateSchema `json:"hsch,omitempty"`
+
+	// Tkv Local state key/value map.
+	Tkv *map[string]RawTealValue `json:"tkv,omitempty"`
+}
+
+// RawAppParams Application parameters in canonical wire encoding.
+type RawAppParams struct {
+	// Approv Approval program bytecode.
+	Approv *[]byte `json:"approv,omitempty"`
+
+	// Clearp Clear state program bytecode.
+	Clearp *[]byte `json:"clearp,omitempty"`
+
+	// Epp Extra program pages.
+	Epp *uint64 `json:"epp,omitempty"`
+
+	// Fba If true, apps created by the same creator may access this app's boxes.
+	Fba *bool `json:"fba,omitempty"`
+
+	// Fbr If true, any app may read this app's boxes.
+	Fbr *bool `json:"fbr,omitempty"`
+
+	// Gs Global state key/value map.
+	Gs *map[string]RawTealValue `json:"gs,omitempty"`
+
+	// Gsch Application state schema in canonical wire encoding.
+	Gsch *RawStateSchema `json:"gsch,omitempty"`
+
+	// Lsch Application state schema in canonical wire encoding.
+	Lsch *RawStateSchema `json:"lsch,omitempty"`
+
+	// Ss Size sponsor account address.
+	Ss *string `json:"ss,omitempty"`
+
+	// V Application version.
+	V *uint64 `json:"v,omitempty"`
+}
+
+// RawAssetHolding Asset holding in canonical wire encoding.
+type RawAssetHolding struct {
+	// A Amount of asset units held.
+	A *uint64 `json:"a,omitempty"`
+
+	// F Whether the holding is frozen.
+	F *bool `json:"f,omitempty"`
+}
+
+// RawAssetParams Asset parameters in canonical wire encoding.
+type RawAssetParams struct {
+	// Am 32-byte metadata hash commitment.
+	Am *[]byte `json:"am,omitempty"`
+
+	// An Name of the asset.
+	An *string `json:"an,omitempty"`
+
+	// Au URL for additional asset information.
+	Au *string `json:"au,omitempty"`
+
+	// C Clawback account address.
+	C *string `json:"c,omitempty"`
+
+	// Dc Number of digits to use after the decimal point.
+	Dc *uint64 `json:"dc,omitempty"`
+
+	// Df Whether holdings of this asset are frozen by default.
+	Df *bool `json:"df,omitempty"`
+
+	// F Freeze account address.
+	F *string `json:"f,omitempty"`
+
+	// M Manager account address.
+	M *string `json:"m,omitempty"`
+
+	// R Reserve account address.
+	R *string `json:"r,omitempty"`
+
+	// T Total number of base units of the asset.
+	T *uint64 `json:"t,omitempty"`
+
+	// Un Unit name of the asset.
+	Un *string `json:"un,omitempty"`
+}
+
+// RawStateProof State proof cryptographic payload in canonical wire encoding.
+type RawStateProof struct {
+	// P Merkle array proof structure.
+	P *MerkleArrayProof `json:"P,omitempty"`
+
+	// S Merkle array proof structure.
+	S *MerkleArrayProof `json:"S,omitempty"`
+
+	// C Vector commitment root of signatures.
+	C *[]byte `json:"c,omitempty"`
+
+	// Pr List of positions revealed.
+	Pr *[]uint64 `json:"pr,omitempty"`
+
+	// R Revealed signatures and participants keyed by position.
+	R *map[string]StateProofReveal `json:"r,omitempty"`
+
+	// V Merkle signature salt version.
+	V *uint64 `json:"v,omitempty"`
+
+	// W Total signed weight.
+	W *uint64 `json:"w,omitempty"`
+}
+
+// RawStateProofMessage Message attested to by a state proof in canonical wire encoding.
+type RawStateProofMessage struct {
+	// P Integer encoding of the natural log of proven weight.
+	P *uint64 `json:"P,omitempty"`
+
+	// B Vector commitment root of light block headers.
+	B *[]byte `json:"b,omitempty"`
+
+	// F First round attested to by this state proof.
+	F *basics.Round `json:"f,omitempty"`
+
+	// L Last round attested to by this state proof.
+	L *basics.Round `json:"l,omitempty"`
+
+	// V Vector commitment root of top N voters for the next state proof.
+	V *[]byte `json:"v,omitempty"`
+}
+
+// RawStateSchema Application state schema in canonical wire encoding.
+type RawStateSchema struct {
+	// Nbs Maximum number of byte-slice values.
+	Nbs *uint64 `json:"nbs,omitempty"`
+
+	// Nui Maximum number of uint values.
+	Nui *uint64 `json:"nui,omitempty"`
+}
+
+// RawTealValue TEAL key/value entry in canonical wire encoding.
+type RawTealValue struct {
+	// Tb Byte-slice value.
+	Tb *string `json:"tb,omitempty"`
+
+	// Tt Value type (1=bytes, 2=uint).
+	Tt *uint64 `json:"tt,omitempty"`
+
+	// Ui Uint value.
+	Ui *uint64 `json:"ui,omitempty"`
+}
+
+// ResourceRef A resource reference in an application call access list.
+type ResourceRef struct {
+	// B Reference to an application box in canonical wire encoding.
+	B *BoxRef `json:"b,omitempty"`
+
+	// D Account address.
+	D *string `json:"d,omitempty"`
+
+	// H Reference to an account's asset holding by access-list indices.
+	H *HoldingRef `json:"h,omitempty"`
+
+	// L Reference to an account's local state for an application by access-list indices.
+	L *LocalsRef `json:"l,omitempty"`
+
+	// P Application index.
+	P *basics.AppIndex `json:"p,omitempty"`
+
+	// S Asset index.
+	S *basics.AssetIndex `json:"s,omitempty"`
+}
+
+// SaltedKeySignature Salted-key (post-quantum or hashed-key) signature structure.
+type SaltedKeySignature struct {
+	// Pk Public key bytes for the signature scheme.
+	Pk *[]byte `json:"pk,omitempty"`
+
+	// Sch Signature scheme identifier.
+	Sch *[]byte `json:"sch,omitempty"`
+
+	// Sig Signature bytes produced by the signature scheme.
+	Sig *[]byte `json:"sig,omitempty"`
+
+	// Slt Address salt value.
+	Slt *uint64 `json:"slt,omitempty"`
 }
 
 // ScratchChange A write operation into a scratch slot.
@@ -796,6 +2122,132 @@ type ScratchChange struct {
 
 	// Slot The scratch slot written.
 	Slot int `json:"slot"`
+}
+
+// SigSlotCommit Committed signature slot in a state proof.
+type SigSlotCommit struct {
+	// L Lowest weight coin index signed by this slot.
+	L *uint64 `json:"l,omitempty"`
+
+	// S Merkle signature with verifying key and single-leaf proof.
+	S *MerkleSignature `json:"s,omitempty"`
+}
+
+// SignedTransaction A signed transaction.
+type SignedTransaction struct {
+	// Lsig LogicSig program and optional delegation signature.
+	Lsig *LogicSignature `json:"lsig,omitempty"`
+
+	// Msig Multisig signature structure.
+	Msig *MultisigSignature `json:"msig,omitempty"`
+
+	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
+	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+
+	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	Sgnr *string `json:"sgnr,omitempty"`
+
+	// Sig Ed25519 signature.
+	Sig *[]byte `json:"sig,omitempty"`
+
+	// Txn An Algorand transaction in canonical wire encoding.
+	Txn Transaction `json:"txn"`
+}
+
+// SignedTransactionInBlock A signed transaction with apply data as encoded in a block.
+type SignedTransactionInBlock struct {
+	// Aca Asset closing amount sent to the asset-close-to account.
+	Aca *uint64 `json:"aca,omitempty"`
+
+	// Apid Application index created by this transaction.
+	Apid *basics.AppIndex `json:"apid,omitempty"`
+
+	// Ca Closing amount in microAlgos sent to the close-remainder-to account.
+	Ca *uint64 `json:"ca,omitempty"`
+
+	// Caid Asset index created by this transaction.
+	Caid *basics.AssetIndex `json:"caid,omitempty"`
+
+	// Dt Application evaluation delta stored in transaction apply data.
+	Dt *TxnEvalDelta `json:"dt,omitempty"`
+
+	// Hgh True if the transaction specified a genesis hash matching the block's genesis hash.
+	Hgh *bool `json:"hgh,omitempty"`
+
+	// Hgi True if the transaction specified a genesis ID matching the block's genesis ID.
+	Hgi *bool `json:"hgi,omitempty"`
+
+	// Lsig LogicSig program and optional delegation signature.
+	Lsig *LogicSignature `json:"lsig,omitempty"`
+
+	// Msig Multisig signature structure.
+	Msig *MultisigSignature `json:"msig,omitempty"`
+
+	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
+	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+
+	// Rc Rewards applied to the close-remainder-to account, in microAlgos.
+	Rc *uint64 `json:"rc,omitempty"`
+
+	// Rr Rewards applied to the receiver account, in microAlgos.
+	Rr *uint64 `json:"rr,omitempty"`
+
+	// Rs Rewards applied to the sender account, in microAlgos.
+	Rs *uint64 `json:"rs,omitempty"`
+
+	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	Sgnr *string `json:"sgnr,omitempty"`
+
+	// Sig Ed25519 signature.
+	Sig *[]byte `json:"sig,omitempty"`
+
+	// Txn An Algorand transaction in canonical wire encoding.
+	Txn Transaction `json:"txn"`
+}
+
+// SignedTransactionWithApplyData A signed transaction with associated apply data (used for inner transactions).
+type SignedTransactionWithApplyData struct {
+	// Aca Asset closing amount sent to the asset-close-to account.
+	Aca *uint64 `json:"aca,omitempty"`
+
+	// Apid Application index created by this transaction.
+	Apid *basics.AppIndex `json:"apid,omitempty"`
+
+	// Ca Closing amount in microAlgos sent to the close-remainder-to account.
+	Ca *uint64 `json:"ca,omitempty"`
+
+	// Caid Asset index created by this transaction.
+	Caid *basics.AssetIndex `json:"caid,omitempty"`
+
+	// Dt Application evaluation delta stored in transaction apply data.
+	Dt *TxnEvalDelta `json:"dt,omitempty"`
+
+	// Lsig LogicSig program and optional delegation signature.
+	Lsig *LogicSignature `json:"lsig,omitempty"`
+
+	// Msig Multisig signature structure.
+	Msig *MultisigSignature `json:"msig,omitempty"`
+
+	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
+	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+
+	// Rc Rewards applied to the close-remainder-to account, in microAlgos.
+	Rc *uint64 `json:"rc,omitempty"`
+
+	// Rr Rewards applied to the receiver account, in microAlgos.
+	Rr *uint64 `json:"rr,omitempty"`
+
+	// Rs Rewards applied to the sender account, in microAlgos.
+	Rs *uint64 `json:"rs,omitempty"`
+
+	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	Sgnr *string `json:"sgnr,omitempty"`
+
+	// Sig Ed25519 signature.
+	Sig *[]byte `json:"sig,omitempty"`
+
+	// Txn An Algorand transaction in canonical wire encoding.
+	Txn Transaction `json:"txn"`
 }
 
 // SimulateInitialStates Initial states of resources that were accessed during simulation.
@@ -834,7 +2286,7 @@ type SimulateRequest struct {
 // SimulateRequestTransactionGroup A transaction group to simulate.
 type SimulateRequestTransactionGroup struct {
 	// Txns An atomic transaction group.
-	Txns []json.RawMessage `json:"txns"`
+	Txns []SignedTransaction `json:"txns"`
 }
 
 // SimulateTraceConfig An object that configures simulation execution trace.
@@ -999,6 +2451,27 @@ type SimulationTransactionExecTrace struct {
 	LogicSigTrace *[]SimulationOpcodeTraceUnit `json:"logic-sig-trace,omitempty"`
 }
 
+// SourceMap Source map for a compiled TEAL program following Source Map Revision 3.
+type SourceMap struct {
+	// File Optional name of the generated code associated with this source map.
+	File *string `json:"file,omitempty"`
+
+	// Mappings VLQ-encoded mapping string between bytecode offsets and source positions.
+	Mappings string `json:"mappings"`
+
+	// Names List of symbol names used by the mappings.
+	Names []string `json:"names"`
+
+	// SourceRoot Optional source root prefix for source paths.
+	SourceRoot *string `json:"sourceRoot,omitempty"`
+
+	// Sources List of original source names used by the mappings.
+	Sources []string `json:"sources"`
+
+	// Version Source map specification version (currently 3).
+	Version int `json:"version"`
+}
+
 // StateDelta Application state delta.
 type StateDelta = []EvalDeltaKeyValue
 
@@ -1029,6 +2502,36 @@ type StateProofMessage struct {
 	VotersCommitment []byte `json:"VotersCommitment"`
 }
 
+// StateProofParticipant Participant entry in a state proof.
+type StateProofParticipant struct {
+	// P Merkle signature verifier commitment and lifetime.
+	P MerkleSignatureVerifier `json:"p"`
+
+	// W Participant weight.
+	W *uint64 `json:"w,omitempty"`
+}
+
+// StateProofReveal Revealed signature slot and participant entry in a state proof.
+type StateProofReveal struct {
+	// P Participant entry in a state proof.
+	P StateProofParticipant `json:"p"`
+
+	// S Committed signature slot in a state proof.
+	S *SigSlotCommit `json:"s,omitempty"`
+}
+
+// StateProofTrackingData State proof tracking status stored in a block header.
+type StateProofTrackingData struct {
+	// N Next round for which a state proof transaction will be accepted.
+	N *basics.Round `json:"n,omitempty"`
+
+	// T Total online weight in microAlgos for state proof voters.
+	T *uint64 `json:"t,omitempty"`
+
+	// V State proof voters commitment root.
+	V *[]byte `json:"v,omitempty"`
+}
+
 // TealKeyValue Represents a key-value pair in an application store.
 type TealKeyValue struct {
 	Key string `json:"key"`
@@ -1051,6 +2554,159 @@ type TealValue struct {
 	// Uint \[ui\] uint value.
 	Uint uint64 `json:"uint"`
 }
+
+// Transaction An Algorand transaction in canonical wire encoding.
+type Transaction struct {
+	// Aamt Asset amount transferred.
+	Aamt *uint64 `json:"aamt,omitempty"`
+
+	// Aclose Asset close-to account address.
+	Aclose *string `json:"aclose,omitempty"`
+
+	// Afrz New freeze status for the asset holding.
+	Afrz *bool `json:"afrz,omitempty"`
+
+	// Al Unified resource access list for the application call.
+	Al *[]ResourceRef `json:"al,omitempty"`
+
+	// Amt Payment amount in microAlgos.
+	Amt *uint64 `json:"amt,omitempty"`
+
+	// Apaa Application call arguments.
+	Apaa *[][]byte `json:"apaa,omitempty"`
+
+	// Apan OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).
+	Apan *uint64 `json:"apan,omitempty"`
+
+	// Apap Approval program bytecode.
+	Apap *[]byte `json:"apap,omitempty"`
+
+	// Apar Asset parameters in canonical wire encoding.
+	Apar *RawAssetParams `json:"apar,omitempty"`
+
+	// Apas Foreign assets available to the application.
+	Apas *[]basics.AssetIndex `json:"apas,omitempty"`
+
+	// Apat Foreign accounts available to the application.
+	Apat *[]string `json:"apat,omitempty"`
+
+	// Apbx Box references available to the application.
+	Apbx *[]BoxRef `json:"apbx,omitempty"`
+
+	// Apep Number of additional program pages requested.
+	Apep *uint64 `json:"apep,omitempty"`
+
+	// Apfa Foreign applications available to the application.
+	Apfa *[]basics.AppIndex `json:"apfa,omitempty"`
+
+	// Apgs Application state schema in canonical wire encoding.
+	Apgs *RawStateSchema `json:"apgs,omitempty"`
+
+	// Apid Application index being called (0 for creation).
+	Apid *basics.AppIndex `json:"apid,omitempty"`
+
+	// Apls Application state schema in canonical wire encoding.
+	Apls *RawStateSchema `json:"apls,omitempty"`
+
+	// Aprv Reject application call if current app version is greater than or equal to this value.
+	Aprv *uint64 `json:"aprv,omitempty"`
+
+	// Apsu Clear state program bytecode.
+	Apsu *[]byte `json:"apsu,omitempty"`
+
+	// Arcv Asset receiver account address.
+	Arcv *string `json:"arcv,omitempty"`
+
+	// Asnd Asset sender account address for clawback transfers.
+	Asnd *string `json:"asnd,omitempty"`
+
+	// Caid Asset index being configured or destroyed.
+	Caid *basics.AssetIndex `json:"caid,omitempty"`
+
+	// Close Close-remainder-to account address.
+	Close *string `json:"close,omitempty"`
+
+	// Fadd Address whose asset holding is frozen or unfrozen.
+	Fadd *string `json:"fadd,omitempty"`
+
+	// Faid Asset index being frozen or unfrozen.
+	Faid *basics.AssetIndex `json:"faid,omitempty"`
+
+	// Fee Transaction fee in microAlgos.
+	Fee *uint64 `json:"fee,omitempty"`
+
+	// Fv First valid round.
+	Fv *basics.Round `json:"fv,omitempty"`
+
+	// Gen Genesis ID.
+	Gen *string `json:"gen,omitempty"`
+
+	// Gh Genesis hash.
+	Gh *[]byte `json:"gh,omitempty"`
+
+	// Grp Atomic transaction group ID.
+	Grp *[]byte `json:"grp,omitempty"`
+
+	// Hb Fields for a heartbeat transaction.
+	Hb *HeartbeatTxnFields `json:"hb,omitempty"`
+
+	// Lv Last valid round.
+	Lv *basics.Round `json:"lv,omitempty"`
+
+	// Lx 32-byte transaction lease.
+	Lx *[]byte `json:"lx,omitempty"`
+
+	// Nonpart If true, permanently marks the account as non-participating.
+	Nonpart *bool `json:"nonpart,omitempty"`
+
+	// Note Free-form note bytes.
+	Note *[]byte `json:"note,omitempty"`
+
+	// Rcv Receiver account address.
+	Rcv *string `json:"rcv,omitempty"`
+
+	// Rekey Address to rekey the sender account to.
+	Rekey *string `json:"rekey,omitempty"`
+
+	// Selkey VRF selection public key.
+	Selkey *[]byte `json:"selkey,omitempty"`
+
+	// Snd Sender account address.
+	Snd string `json:"snd"`
+
+	// Sp State proof cryptographic payload in canonical wire encoding.
+	Sp *RawStateProof `json:"sp,omitempty"`
+
+	// Spmsg Message attested to by a state proof in canonical wire encoding.
+	Spmsg *RawStateProofMessage `json:"spmsg,omitempty"`
+
+	// Sprfkey State proof public key.
+	Sprfkey *[]byte `json:"sprfkey,omitempty"`
+
+	// Sptype Type of state proof.
+	Sptype *uint64 `json:"sptype,omitempty"`
+
+	// Type Transaction type.
+	Type TransactionType `json:"type"`
+
+	// Votefst First round the participation key is valid.
+	Votefst *basics.Round `json:"votefst,omitempty"`
+
+	// Votekd Key dilution for two-level participation keys.
+	Votekd *uint64 `json:"votekd,omitempty"`
+
+	// Votekey Root participation public key.
+	Votekey *[]byte `json:"votekey,omitempty"`
+
+	// Votelst Last round the participation key is valid.
+	Votelst *basics.Round `json:"votelst,omitempty"`
+
+	// Xaid Asset index being transferred.
+	Xaid *basics.AssetIndex `json:"xaid,omitempty"`
+}
+
+// TransactionType Transaction type.
+type TransactionType string
 
 // TransactionProof Proof of transaction in a block.
 type TransactionProof struct {
@@ -1077,12 +2733,60 @@ type TransactionProof struct {
 // * sha256
 type TransactionProofHashtype string
 
+// TxnEvalDelta Application evaluation delta stored in transaction apply data.
+type TxnEvalDelta struct {
+	// Gd Global state deltas keyed by state key.
+	Gd *map[string]ValueDelta `json:"gd,omitempty"`
+
+	// Itx Inner transactions generated during application execution.
+	Itx *[]SignedTransactionWithApplyData `json:"itx,omitempty"`
+
+	// Ld Local state deltas keyed by account offset.
+	Ld *map[string]map[string]ValueDelta `json:"ld,omitempty"`
+
+	// Lg Log messages emitted during application execution.
+	Lg *[]string `json:"lg,omitempty"`
+
+	// Sa Shared accounts referenced by inner transactions.
+	Sa *[]string `json:"sa,omitempty"`
+}
+
+// UnauthenticatedCredential VRF sortition credential for an agreement vote.
+type UnauthenticatedCredential struct {
+	// Pf VRF proof bytes.
+	Pf *[]byte `json:"pf,omitempty"`
+}
+
+// ValueDelta A single key/value state change in canonical wire encoding.
+type ValueDelta struct {
+	// At Delta action (1=SetBytes, 2=SetUint, 3=Delete).
+	At *uint64 `json:"at,omitempty"`
+
+	// Bs Byte-slice value.
+	Bs *string `json:"bs,omitempty"`
+
+	// Ui Uint value.
+	Ui *uint64 `json:"ui,omitempty"`
+}
+
 // Version algod version information.
 type Version struct {
 	Build          BuildVersion `json:"build"`
 	GenesisHashB64 []byte       `json:"genesis_hash_b64"`
 	GenesisId      string       `json:"genesis_id"`
 	Versions       []string     `json:"versions"`
+}
+
+// VoteAuthenticator Authenticated vote in an agreement certificate.
+type VoteAuthenticator struct {
+	// Cred VRF sortition credential for an agreement vote.
+	Cred *UnauthenticatedCredential `json:"cred,omitempty"`
+
+	// Sig Two-level ephemeral one-time signature used in consensus votes.
+	Sig *OneTimeSignature `json:"sig,omitempty"`
+
+	// Snd Voter account address.
+	Snd *string `json:"snd,omitempty"`
 }
 
 // Address defines model for address.
@@ -1203,11 +2907,11 @@ type BlockLogsResponse struct {
 
 // BlockResponse defines model for BlockResponse.
 type BlockResponse struct {
-	// Block Block header data.
-	Block map[string]interface{} `json:"block"`
+	// Block Block header data and optional payset of transactions.
+	Block Block `json:"block"`
 
-	// Cert Optional certificate object. This is only included when the format is set to message pack.
-	Cert *map[string]interface{} `json:"cert,omitempty"`
+	// Cert Cryptographic certificate proving agreement was reached on a block. Only included when format is msgpack.
+	Cert *BlockCertificate `json:"cert,omitempty"`
 }
 
 // BlockTxidsResponse defines model for BlockTxidsResponse.
@@ -1250,8 +2954,8 @@ type CompileResponse struct {
 	// Result base64 encoded program bytes
 	Result string `json:"result"`
 
-	// Sourcemap JSON of the source map
-	Sourcemap *map[string]interface{} `json:"sourcemap,omitempty"`
+	// Sourcemap Source map for a compiled TEAL program following Source Map Revision 3.
+	Sourcemap *SourceMap `json:"sourcemap,omitempty"`
 }
 
 // DebugSettingsProfResponse algod mutex and blocking profiling state.
@@ -1280,10 +2984,10 @@ type GetSyncRoundResponse struct {
 	Round basics.Round `json:"round"`
 }
 
-// LedgerStateDeltaForTransactionGroupResponse Ledger StateDelta object
+// LedgerStateDeltaForTransactionGroupResponse Ledger StateDelta object describing the state changes for a round or transaction group.
 type LedgerStateDeltaForTransactionGroupResponse = LedgerStateDelta
 
-// LedgerStateDeltaResponse Ledger StateDelta object
+// LedgerStateDeltaResponse Ledger StateDelta object describing the state changes for a round or transaction group.
 type LedgerStateDeltaResponse = LedgerStateDelta
 
 // LightBlockHeaderProofResponse Proof of membership and position of a light block header.
@@ -1379,10 +3083,10 @@ type ParticipationKeysResponse = []ParticipationKey
 // PendingTransactionsResponse PendingTransactions is an array of signed transactions exactly as they were submitted.
 type PendingTransactionsResponse struct {
 	// TopTransactions An array of signed transaction objects.
-	TopTransactions []map[string]interface{} `json:"top-transactions"`
+	TopTransactions []SignedTransaction `json:"top-transactions"`
 
 	// TotalTransactions Total number of transactions in the pool.
-	TotalTransactions int `json:"total-transactions"`
+	TotalTransactions uint64 `json:"total-transactions"`
 }
 
 // PostParticipationResponse defines model for PostParticipationResponse.

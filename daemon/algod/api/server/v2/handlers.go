@@ -2224,13 +2224,6 @@ func (v2 *Handlers) AbortCatchup(ctx echo.Context, catchpoint string) error {
 	return v2.abortCatchup(ctx, catchpoint)
 }
 
-// CompileResponseWithSourceMap overrides the sourcemap field in
-// the CompileResponse for JSON marshalling.
-type CompileResponseWithSourceMap struct {
-	model.CompileResponse
-	Sourcemap *logic.SourceMap `json:"sourcemap,omitempty"`
-}
-
 // TealCompile compiles TEAL code to binary, return both binary and hash
 // (POST /v2/teal/compile)
 func (v2 *Handlers) TealCompile(ctx echo.Context, params model.TealCompileParams) (err error) {
@@ -2261,18 +2254,23 @@ func (v2 *Handlers) TealCompile(ctx echo.Context, params model.TealCompileParams
 	addr := basics.Address(pd)
 
 	// If source map flag is enabled, then return the map.
-	var sourcemap *logic.SourceMap
+	var sourcemap *model.SourceMap
 	if *params.Sourcemap {
 		rawmap := logic.GetSourceMap([]string{"<body>"}, ops.OffsetToSource)
-		sourcemap = &rawmap
+		sourcemap = &model.SourceMap{
+			Version:    rawmap.Version,
+			File:       omitEmpty(rawmap.File),
+			SourceRoot: omitEmpty(rawmap.SourceRoot),
+			Sources:    rawmap.Sources,
+			Names:      rawmap.Names,
+			Mappings:   rawmap.Mappings,
+		}
 	}
 
-	response := CompileResponseWithSourceMap{
-		model.CompileResponse{
-			Hash:   addr.String(),
-			Result: base64.StdEncoding.EncodeToString(ops.Program),
-		},
-		sourcemap,
+	response := model.CompileResponse{
+		Hash:      addr.String(),
+		Result:    base64.StdEncoding.EncodeToString(ops.Program),
+		Sourcemap: sourcemap,
 	}
 	return ctx.JSON(http.StatusOK, response)
 }
@@ -2349,7 +2347,7 @@ func (v2 *Handlers) GetLightBlockHeaderProof(ctx echo.Context, round basics.Roun
 	response := model.LightBlockHeaderProofResponse{
 		Index:     uint64(blockIndex),
 		Proof:     leafproof.GetConcatenatedProof(),
-		Treedepth: int(leafproof.TreeDepth),
+		Treedepth: uint64(leafproof.TreeDepth),
 	}
 	return ctx.JSON(http.StatusOK, response)
 }

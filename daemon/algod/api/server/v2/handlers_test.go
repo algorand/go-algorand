@@ -17,6 +17,7 @@
 package v2
 
 import (
+	"encoding"
 	"fmt"
 	"math"
 	"reflect"
@@ -27,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
+	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
@@ -95,6 +97,24 @@ func (node *tagNode) AssertEquals(t *testing.T, other *tagNode) {
 	node.assertEquals(t, other, nil, make(map[*tagNode]bool))
 }
 
+var (
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+	microAlgosType    = reflect.TypeFor[basics.MicroAlgos]()
+)
+
+func isWireScalar(t reflect.Type) bool {
+	if t == microAlgosType {
+		return true
+	}
+	if t.Implements(textMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType) {
+		return true
+	}
+	if (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && t.Elem().Kind() == reflect.Uint8 {
+		return true
+	}
+	return false
+}
+
 // makeTagGraph creates a graph of encoding keys that an object uses when encoded as JSON or
 // msgpack. TODO: also represent if fields have "omitempty"
 func makeTagGraph(rootType reflect.Type, seen map[reflect.Type]*tagNode) *tagNode {
@@ -106,6 +126,10 @@ func makeTagGraph(rootType reflect.Type, seen map[reflect.Type]*tagNode) *tagNod
 		children: make(map[string]*tagNode),
 	}
 	seen[rootType] = node
+
+	if isWireScalar(rootType) {
+		return node
+	}
 
 	switch rootType.Kind() {
 	case reflect.Map:
@@ -123,25 +147,27 @@ func makeTagGraph(rootType reflect.Type, seen map[reflect.Type]*tagNode) *tagNod
 	case reflect.Struct:
 		for i := 0; i < rootType.NumField(); i++ {
 			field := rootType.Field(i)
+			if !field.IsExported() {
+				continue
+			}
+			codecTagValue, codecOk := field.Tag.Lookup("codec")
+			jsonTagValue, jsonOk := field.Tag.Lookup("json")
+			var explicitTag string
+			if codecOk {
+				explicitTag = strings.Split(codecTagValue, ",")[0]
+			} else if jsonOk {
+				explicitTag = strings.Split(jsonTagValue, ",")[0]
+			}
+
 			subgraph := makeTagGraph(field.Type, seen)
-			if field.Anonymous {
+			if field.Anonymous && explicitTag == "" {
 				// merge subgraph into this node
 				for name, value := range subgraph.children {
 					node.addChild(name, value)
 				}
 			} else {
-				codecTagValue, codecOk := field.Tag.Lookup("codec")
-				jsonTagValue, jsonOk := field.Tag.Lookup("json")
-				var tagValue string
-				if codecOk {
-					components := strings.Split(codecTagValue, ",")
-					// remove any ,omitempty or other modifiers
-					tagValue = components[0]
-				} else if jsonOk {
-					components := strings.Split(jsonTagValue, ",")
-					// remove any ,omitempty or other modifiers
-					tagValue = components[0]
-				} else {
+				tagValue := explicitTag
+				if !codecOk && !jsonOk {
 					tagValue = field.Name
 				}
 				if len(tagValue) != 0 && tagValue != "-" {
@@ -167,17 +193,6 @@ func TestPendingTransactionResponseStruct(t *testing.T) {
 	customResponseType := reflect.TypeFor[PreEncodedTxInfo]()
 	customResponseGraph := makeTagGraph(customResponseType, make(map[reflect.Type]*tagNode))
 
-	expectedGeneratedTxnGraph := map[string]*tagNode{
-		"<map-key>": {children: make(map[string]*tagNode)},
-		"<value>":   {children: make(map[string]*tagNode)},
-	}
-	if assert.Equal(t, expectedGeneratedTxnGraph, generatedResponseGraph.children["txn"].children) {
-		// The generated response type uses map[string]interface{} to represent a transaction, while
-		// the custom response type uses transactions.SignedTxn. Let's copy that into the generated
-		// type.
-		generatedResponseGraph.children["txn"].children = customResponseGraph.children["txn"].children
-	}
-
 	generatedResponseGraph.AssertEquals(t, customResponseGraph)
 }
 
@@ -193,21 +208,6 @@ func TestSimulateResponseStruct(t *testing.T) {
 	customResponseType := reflect.TypeFor[PreEncodedSimulateResponse]()
 	customResponseGraph := makeTagGraph(customResponseType, make(map[reflect.Type]*tagNode))
 
-	expectedGeneratedTxnGraph := map[string]*tagNode{
-		"<map-key>": {children: make(map[string]*tagNode)},
-		"<value>":   {children: make(map[string]*tagNode)},
-	}
-	preEncodedTxPath := func(graph *tagNode) *tagNode {
-		// Resolve the field model.SimulationResponse{}.TxnGroups[0].TxnResults[0].TxnResult.Txn
-		return graph.children["txn-groups"].children["<value>"].children["txn-results"].children["<value>"].children["txn-result"].children["txn"]
-	}
-	if assert.Equal(t, expectedGeneratedTxnGraph, preEncodedTxPath(generatedResponseGraph).children) {
-		// The generated response type uses map[string]interface{} to represent a transaction, while
-		// the custom response type uses transactions.SignedTxn. Let's copy that into the generated
-		// type.
-		preEncodedTxPath(generatedResponseGraph).children = preEncodedTxPath(customResponseGraph).children
-	}
-
 	generatedResponseGraph.AssertEquals(t, customResponseGraph)
 }
 
@@ -222,20 +222,6 @@ func TestSimulateRequestStruct(t *testing.T) {
 
 	customResponseType := reflect.TypeFor[PreEncodedSimulateRequest]()
 	customResponseGraph := makeTagGraph(customResponseType, make(map[reflect.Type]*tagNode))
-
-	expectedGeneratedTxnGraph := map[string]*tagNode{
-		"<value>": {children: make(map[string]*tagNode)},
-	}
-	preEncodedTxPath := func(graph *tagNode) *tagNode {
-		// Resolve the field model.SimulateRequest{}.TxnGroups[0].Txns[0]
-		return graph.children["txn-groups"].children["<value>"].children["txns"].children["<value>"]
-	}
-	if assert.Equal(t, expectedGeneratedTxnGraph, preEncodedTxPath(generatedResponseGraph).children) {
-		// The generated response type uses json.RawMessage to represent a transaction, while
-		// the custom response type uses transactions.SignedTxn. Let's copy that into the generated
-		// type.
-		preEncodedTxPath(generatedResponseGraph).children = preEncodedTxPath(customResponseGraph).children
-	}
 
 	generatedResponseGraph.AssertEquals(t, customResponseGraph)
 }
