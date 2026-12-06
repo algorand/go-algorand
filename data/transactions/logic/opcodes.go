@@ -390,7 +390,10 @@ func (d OpDetails) costDoc(doc string) OpDetails {
 }
 
 func costByFn(cost costFn, doc string) OpDetails {
-	d := detDefault()
+	return detDefault().costByFn(cost, doc)
+}
+
+func (d OpDetails) costByFn(cost costFn, doc string) OpDetails {
 	d.FullCost = costDescriptor{fn: cost, doc: doc}.check()
 	return d
 }
@@ -1081,8 +1084,8 @@ var OpSpecs = []OpSpec{
 				chunkSize: 64,
 				depth:     3,
 			}}).typed(typeMLDSAVerify)},
-	{0xe9, "verify_txn_sig", opVerifyTxnSig, proto("b{2}ibbA:T"), verifyTxnSigVersion,
-		costByFn(verifyTxnSigCost, verifyTxnSigCostDoc())},
+	{0xe9, "verify_txn_sig", opVerifyTxnSig, proto(":T", "A, B, [P parts of C], [S parts of D], E", "").stackExplain(opVerifyTxnSigStackChange), verifyTxnSigVersion,
+		immediates("p", "s").typed(typeVerifyTxnSig).trust().costByFn(verifyTxnSigCost, verifyTxnSigCostDoc())},
 }
 
 // OpcodesByVersion returns list of opcodes available in a specific version of TEAL

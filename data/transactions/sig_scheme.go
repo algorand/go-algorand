@@ -144,6 +144,16 @@ func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) b
 	return ok && s.enabled(proto)
 }
 
+// SigSchemeMaxSizes returns the largest public key and signature that scheme
+// allows, or ok == false if scheme is unknown.
+func SigSchemeMaxSizes(scheme protocol.SigScheme) (publicKey, signature int, ok bool) {
+	s, ok := sigSchemes[scheme]
+	if !ok {
+		return 0, 0, false
+	}
+	return s.maxPublicKeySize(), s.maxSignatureSize(), true
+}
+
 // SigSchemeFeeContribution is the additional fee factor charged for a
 // transaction authorized with scheme, as a fixed-point multiple of the basic
 // min fee (1e6 == one basic min fee). An unknown scheme contributes zero, which

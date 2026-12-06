@@ -58,11 +58,12 @@ var opDescByName = map[string]OpDesc{
 	"verify_txn_sig": {
 		"for (scheme A, salt B, public key C, signature D, address E) verify that D is a signature of the current transaction by E => {0 or 1}",
 		"The signed message is the transaction's bytes to sign (\"TX\" followed by the msgpack encoding of the transaction), exactly as used for ordinary transaction signatures. Those bytes are computed internally and never appear on the stack.\n\n" +
+			"C is the concatenation of the P stack values beneath D's parts, and D the concatenation of the S stack values beneath E, deepest first, so that keys and signatures longer than a stack value can be supplied. Either may be split anywhere, and parts may be empty.\n\n" +
 			"A, B, C, and D are the fields of a SaltedKeySig, and are verified exactly as a transaction's sksig field with those fields. " +
-			"A is the two byte scheme tag, such as `f1` or `m4`. Fails if A names an unknown or disabled scheme, or the `ls` scheme, which authorizes by program rather than signature, or if B exceeds 255. " +
+			"A is the two byte scheme tag, such as `f1` or `m4`. Fails if A names an unknown or disabled scheme, or the `ls` scheme, which authorizes by program rather than signature, if B exceeds 255, or if C or D is longer than A's scheme allows. " +
 			"Otherwise, the result is 1 only if the address derived from A, B, and C equals E and D is non-empty and a valid signature by C; any other arguments yield 0.\n\n" +
 			"The cost depends on A, matching the opcode that verifies that scheme alone (`ed25519verify`, `falcon_verify`, or `mldsa_verify`), plus a charge for the length of the transaction's bytes to sign, which every scheme hashes in full, and of C, which is hashed to derive the address.",
-		nil,
+		[]string{"number of stack values in the public key", "number of stack values in the signature"},
 		"",
 	},
 

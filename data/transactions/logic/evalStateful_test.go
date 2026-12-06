@@ -3387,8 +3387,6 @@ func TestReturnTypes(t *testing.T) {
 		// falcon_verify's required pubkey length comes from its configuration
 		// immediate, so it can't be inferred from the opcode's proto.
 		"falcon_verify": ": byte 0x3456; byte 0x3456; byte 0x" + strings.Repeat("33", 1793) + "; falcon_verify FalconDet1024",
-		// A known scheme with a mismatched address returns false.
-		"verify_txn_sig": `: byte "f1"; int 0; byte 0x; byte 0x; byte 0x` + strings.Repeat("33", 32) + "; verify_txn_sig",
 		// Likewise mldsa_verify's signature and pubkey lengths.
 		"mldsa_verify": ": byte 0x3456; byte 0x" + strings.Repeat("33", mldsa.MLDSA44SignatureSize) +
 			"; byte 0x" + strings.Repeat("33", mldsa.MLDSA44PublicKeySize) + "; byte 0x; mldsa_verify MLDSA44",
@@ -3504,10 +3502,6 @@ func TestReturnTypes(t *testing.T) {
 				tx1 := tx0
 
 				sep, aep := defaultEvalParams(tx0, tx1)
-				if name == "verify_txn_sig" {
-					enableSigSchemes(sep)
-					enableSigSchemes(aep)
-				}
 				ledger := aep.Ledger.(*Ledger)
 
 				tx := tx0.Txn

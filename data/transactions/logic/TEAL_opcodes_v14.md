@@ -2000,14 +2000,17 @@ Pure ML-DSA verification (NIST FIPS 204), with context string D. Use an empty D 
 
 ## verify_txn_sig
 
-- Bytecode: 0xe9
-- Stack: ..., A: [2]byte, B: uint64, C: []byte, D: []byte, E: address &rarr; ..., bool
+- Syntax: `verify_txn_sig P S` where P: number of stack values in the public key, S: number of stack values in the signature
+- Bytecode: 0xe9 {uint8}, {uint8}
+- Stack: ..., A, B, [P parts of C], [S parts of D], E &rarr; ..., bool
 - for (scheme A, salt B, public key C, signature D, address E) verify that D is a signature of the current transaction by E => {0 or 1}
-- **Cost**: ed=1900; f1=1700; f5=850; m4=3700; m6=5850; m8=9700; plus 4 per 32 bytes of the transaction's bytes to sign and C
+- **Cost**: ed=1900; f1=1700; f5=850; m4=3700; m6=5850; m8=9700; plus 4 per 32 bytes of the transaction's bytes to sign and the public key
 - Availability: v14
 
 The signed message is the transaction's bytes to sign ("TX" followed by the msgpack encoding of the transaction), exactly as used for ordinary transaction signatures. Those bytes are computed internally and never appear on the stack.
 
-A, B, C, and D are the fields of a SaltedKeySig, and are verified exactly as a transaction's sksig field with those fields. A is the two byte scheme tag, such as `f1` or `m4`. Fails if A names an unknown or disabled scheme, or the `ls` scheme, which authorizes by program rather than signature, or if B exceeds 255. Otherwise, the result is 1 only if the address derived from A, B, and C equals E and D is non-empty and a valid signature by C; any other arguments yield 0.
+C is the concatenation of the P stack values beneath D's parts, and D the concatenation of the S stack values beneath E, deepest first, so that keys and signatures longer than a stack value can be supplied. Either may be split anywhere, and parts may be empty.
+
+A, B, C, and D are the fields of a SaltedKeySig, and are verified exactly as a transaction's sksig field with those fields. A is the two byte scheme tag, such as `f1` or `m4`. Fails if A names an unknown or disabled scheme, or the `ls` scheme, which authorizes by program rather than signature, if B exceeds 255, or if C or D is longer than A's scheme allows. Otherwise, the result is 1 only if the address derived from A, B, and C equals E and D is non-empty and a valid signature by C; any other arguments yield 0.
 
 The cost depends on A, matching the opcode that verifies that scheme alone (`ed25519verify`, `falcon_verify`, or `mldsa_verify`), plus a charge for the length of the transaction's bytes to sign, which every scheme hashes in full, and of C, which is hashed to derive the address.
