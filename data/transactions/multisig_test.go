@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
@@ -83,6 +84,57 @@ func TestMultisigAddr(t *testing.T) {
 	pks = append(pks, secrets[3].SignatureVerifier)
 	_, err = MultisigAddrGen(version, threshold, pks)
 	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
+}
+
+// repeatedKey returns the key whose 32 bytes are all b.
+func repeatedKey(b byte) (pk crypto.PublicKey) {
+	for i := range pk {
+		pk[i] = b
+	}
+	return pk
+}
+
+// TestMultisigAddrGenVectors compares the version 1 derivations with addresses computed
+// outside this repository: the 2-of-3 account of the go-algorand-sdk tests, and a
+// 255-of-255 account computed by Python's hashlib (sha512_256) over "MultisigAddr", 0x01,
+// the threshold byte and the keys.
+func TestMultisigAddrGenVectors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	var sdkKeys, allKeys []crypto.PublicKey
+	for _, s := range []string{
+		"DN7MBMCL5JQ3PFUQS7TMX5AH4EEKOBJVDUF4TCV6WERATKFLQF4MQUPZTA",
+		"BFRTECKTOOE7A5LHCF3TTEOH2A7BW46IYT2SX5VP6ANKEXHZYJY77SJTVM",
+		"47YPQTIGQEO7T4Y4RWDYWEKV6RTR2UNBQXBABEEGM72ESWDQNCQ52OPASU",
+	} {
+		addr, err := basics.UnmarshalChecksumAddress(s)
+		require.NoError(t, err)
+		sdkKeys = append(sdkKeys, crypto.PublicKey(addr))
+	}
+	for b := 1; b <= maxMultisig; b++ {
+		allKeys = append(allKeys, repeatedKey(byte(b)))
+	}
+
+	for _, tc := range []struct {
+		threshold uint64
+		keys      []crypto.PublicKey
+		addr      string
+	}{
+		{2, sdkKeys, "RWJLJCMQAFZ2ATP2INM2GZTKNL6OULCCUBO5TQPXH3V2KR4AG7U5UA5JNM"},
+		{maxMultisig, allKeys, "TZHTUKXPRJ4UE4DKM53GKBGTVB3JK7MTGOAQQ4SPRXGAWOIUGDQD7L42QA"},
+	} {
+		addr, err := MultisigAddrGen(1, tc.threshold, tc.keys)
+		require.NoError(t, err)
+		require.Equal(t, tc.addr, basics.Address(addr).String())
+
+		subsigs := make([]MultisigSubsig, len(tc.keys))
+		for i, key := range tc.keys {
+			subsigs[i].Key = key
+		}
+		addr, err = MultisigAddrGenWithSubsigs(1, tc.threshold, subsigs)
+		require.NoError(t, err)
+		require.Equal(t, tc.addr, basics.Address(addr).String())
+	}
 }
 
 // A threshold must fit the one byte it has in the address preimage, so that 258

@@ -23,6 +23,7 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -39,7 +40,7 @@ var (
 var errUnknownVersion = errors.New("unknown version")
 var errUnsupportedField = errors.New("field not supported by the multisig version")
 
-// MultisigSubsig is a struct that holds a pair of public key and signatures
+// MultisigSubsig is a struct that holds a pair of public key and signatures.
 // signatures may be empty
 type MultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
@@ -126,7 +127,6 @@ func (msig MultisigSig) hasFieldBeyondVersion1() bool {
 	return false
 }
 
-const multiSigString = "MultisigAddr"
 const maxMultisig = 255
 
 // maxMultisigSubsigsSize bounds the encoding of MultisigSig.Subsigs by what version 1 allows:
@@ -135,6 +135,17 @@ const maxMultisig = 255
 func maxMultisigSubsigsSize() int {
 	// map header, "pk", key, "s", signature
 	return maxMultisig * (1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize())
+}
+
+// multisigAddrPreimage holds the bytes that a multisig address hashes after
+// protocol.MultisigAddress, starting with the version.
+//
+//msgp:ignore multisigAddrPreimage
+type multisigAddrPreimage []byte
+
+// ToBeHashed implements crypto.Hashable
+func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
+	return protocol.MultisigAddress, preimage
 }
 
 // MultisigAddrGen identifes the exact group, version,
@@ -152,11 +163,11 @@ func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (ad
 		return
 	}
 
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
+	buffer := multisigAddrPreimage{version, byte(threshold)}
 	for _, pki := range pk {
 		buffer = append(buffer, pki[:]...)
 	}
-	return crypto.Hash(buffer), nil
+	return crypto.HashObj(buffer), nil
 }
 
 // MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
@@ -175,11 +186,11 @@ func MultisigAddrGenWithSubsigs(version uint8, threshold uint64,
 		return
 	}
 
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
+	buffer := multisigAddrPreimage{version, byte(threshold)}
 	for _, subsigsi := range subsigs {
 		buffer = append(buffer, subsigsi.Key[:]...)
 	}
-	return crypto.Hash(buffer), nil
+	return crypto.HashObj(buffer), nil
 }
 
 // MultisigSign is for each device individually signs the digest
