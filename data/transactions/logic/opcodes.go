@@ -1081,7 +1081,7 @@ var OpSpecs = []OpSpec{
 				chunkSize: 64,
 				depth:     3,
 			}}).typed(typeMLDSAVerify)},
-	{0xe9, "verify_txn_sig", opVerifyTxnSig, proto("bA:T"), verifyTxnSigVersion,
+	{0xe9, "verify_txn_sig", opVerifyTxnSig, proto("b{2}ibbA:T"), verifyTxnSigVersion,
 		costByFn(verifyTxnSigCost, verifyTxnSigCostDoc())},
 }
 

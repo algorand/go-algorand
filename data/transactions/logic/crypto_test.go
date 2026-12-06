@@ -1552,20 +1552,31 @@ func verifyTxnSigPads() []transactions.SignedTxn {
 	return pads
 }
 
-// verifyTxnSigEnvelope signs txn with acct and wraps the signature in a
-// SaltedKeySig envelope.
-func verifyTxnSigEnvelope(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, txn transactions.Transaction) []byte {
+// verifyTxnSigSrc pushes verify_txn_sig's arguments and calls it.
+func verifyTxnSigSrc(scheme protocol.SigScheme, salt uint64, pk, sig []byte, addr basics.Address) string {
+	return fmt.Sprintf("byte 0x%x; int %d; byte 0x%x; byte 0x%x; byte 0x%x; verify_txn_sig",
+		scheme[:], salt, pk, sig, addr[:])
+}
+
+// verifyTxnSigAcctSrc is verifyTxnSigSrc for acct's signature over txn.
+func verifyTxnSigAcctSrc(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, txn transactions.Transaction, addr basics.Address) string {
 	sig, err := acct.Signer.Sign(txn)
 	require.NoError(t, err)
-	return protocol.Encode(&transactions.SaltedKeySig{
-		Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
-	})
+	return verifyTxnSigSrc(acct.Scheme, uint64(acct.Salt), acct.PublicKey, sig, addr)
+}
+
+// verifyTxnSigFits reports whether acct's public key and signatures fit on the
+// stack. ML-DSA-87 signatures do not.
+func verifyTxnSigFits(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, txn transactions.Transaction) bool {
+	sig, err := acct.Signer.Sign(txn)
+	require.NoError(t, err)
+	return len(acct.PublicKey) <= maxStringSize && len(sig) <= maxStringSize
 }
 
 // TestVerifyTxnSig confirms that verify_txn_sig accepts a signature over the
 // current transaction's bytes to sign by the given address, and rejects it once
-// the transaction or address changes, in both modes and for each scheme whose
-// envelope fits on the stack.
+// the transaction, address, or salt changes, in both modes and for each scheme
+// whose public key and signature fit on the stack.
 func TestVerifyTxnSig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -1574,15 +1585,13 @@ func TestVerifyTxnSig(t *testing.T) {
 		t.Run(ss.Name, func(t *testing.T) {
 			acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), ss.Scheme)
 			txn := verifyTxnSigTxn(acct.Address)
-			if len(verifyTxnSigEnvelope(t, acct, txn)) > maxStringSize {
-				t.Skipf("%s envelope exceeds the stack's %d byte limit", ss.Name, maxStringSize)
+			if !verifyTxnSigFits(t, acct, txn) {
+				t.Skipf("%s signature exceeds the stack's %d byte limit", ss.Name, maxStringSize)
 			}
 			altered := txn
 			altered.Fee = basics.MicroAlgos{Raw: 1001}
 
-			src := fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				verifyTxnSigEnvelope(t, acct, txn), acct.Address[:])
-			ops := testProg(t, src, verifyTxnSigVersion)
+			ops := testProg(t, verifyTxnSigAcctSrc(t, acct, txn, acct.Address), verifyTxnSigVersion)
 
 			// LogicSig mode
 			stxn := transactions.SignedTxn{Txn: txn}
@@ -1603,18 +1612,14 @@ func TestVerifyTxnSig(t *testing.T) {
 			// A valid signature over the txn, claimed for another address, fails.
 			other := acct.Address
 			other[0] ^= 0x01
-			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				verifyTxnSigEnvelope(t, acct, txn), other[:])
 			stxn.Txn = txn
-			testLogicBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
+			testLogicBytes(t, testProg(t, verifyTxnSigAcctSrc(t, acct, txn, other), verifyTxnSigVersion).Program,
 				enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 
 			// Salt is part of the address binding, not the signed message.
-			var envelope transactions.SaltedKeySig
-			require.NoError(t, protocol.Decode(verifyTxnSigEnvelope(t, acct, txn), &envelope))
-			envelope.Salt ^= 0x01
-			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig",
-				protocol.Encode(&envelope), acct.Address[:])
+			sig, err := acct.Signer.Sign(txn)
+			require.NoError(t, err)
+			src := verifyTxnSigSrc(acct.Scheme, uint64(acct.Salt^0x01), acct.PublicKey, sig, acct.Address)
 			testLogicBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
 				enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 		})
@@ -1627,56 +1632,62 @@ func TestVerifyTxnSigErrors(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	testProg(t, "arg 0; arg 1; verify_txn_sig sksig", verifyTxnSigVersion,
+	const args = "arg 0; int 1; arg 1; arg 2; arg 3; "
+	testProg(t, args+"verify_txn_sig f1", verifyTxnSigVersion,
 		exp(1, "verify_txn_sig expects 0 immediate arguments"))
-	testProg(t, "arg 0; arg 1; verify_txn_sig", verifyTxnSigVersion-1,
+	testProg(t, args+"verify_txn_sig", verifyTxnSigVersion-1,
 		exp(1, "verify_txn_sig opcode was introduced in v14"))
-	// A known-length address of the wrong size is caught by the assembler.
-	testProg(t, "arg 0; byte 0x1234; verify_txn_sig", verifyTxnSigVersion,
+	// Known-length arguments of the wrong size are caught by the assembler.
+	testProg(t, "arg 0; int 1; arg 1; arg 2; byte 0x1234; verify_txn_sig", verifyTxnSigVersion,
 		exp(1, "...wanted type address got [2]byte"))
+	testProg(t, "byte 0x123456; int 1; arg 1; arg 2; arg 3; verify_txn_sig", verifyTxnSigVersion,
+		exp(1, "...wanted type [2]byte got [3]byte"))
+	testProg(t, "arg 0; byte 0x01; arg 1; arg 2; arg 3; verify_txn_sig", verifyTxnSigVersion,
+		exp(1, "...wanted type uint64 got [1]byte"))
 
-	prog := testProg(t, "arg 0; arg 1; verify_txn_sig", verifyTxnSigVersion)
-
-	var stxn transactions.SignedTxn
-	stxn.Lsig.Args = [][]byte{make([]byte, 64), make([]byte, 31)}
-	testLogicBytes(t, prog.Program, defaultSigParams(stxn), "invalid address size 31 != 32")
-
-	// An envelope that does not decode, or decodes with trailing bytes, fails.
-	stxn.Lsig.Args = [][]byte{{0x01, 0x02}, make([]byte, 32)}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "invalid sksig")
+	prog := testProg(t, args+"verify_txn_sig", verifyTxnSigVersion)
 
 	acct := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeFalcon1024)
 	txn := verifyTxnSigTxn(acct.Address)
 	sig, err := acct.Signer.Sign(txn)
 	require.NoError(t, err)
-	envelope := verifyTxnSigEnvelope(t, acct, txn)
-	stxn = transactions.SignedTxn{Txn: txn}
-	stxn.Lsig.Args = [][]byte{append(slices.Clone(envelope), 0x00), acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "invalid sksig: 1 trailing bytes")
+	stxn := transactions.SignedTxn{Txn: txn}
+	run := func(scheme []byte, pk []byte, sig []byte, addr []byte, ep *EvalParams, problems ...string) {
+		t.Helper()
+		ep.TxnGroup[0].Lsig.Args = [][]byte{scheme, pk, sig, addr}
+		testLogicBytes(t, prog.Program, ep, problems...)
+	}
+	// run's program pushes salt 1, so cases that reach signature verification use
+	// saltProg with the account's own salt.
+	saltProg := func(salt uint64) []byte {
+		return testProg(t, fmt.Sprintf("arg 0; int %d; arg 1; arg 2; arg 3; verify_txn_sig", salt), verifyTxnSigVersion).Program
+	}
 
-	// The well-formed envelope passes, but only while its scheme is enabled.
-	stxn.Lsig.Args = [][]byte{envelope, acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)))
-	testLogicBytes(t, prog.Program, defaultSigParams(stxn), "signature scheme not enabled")
+	run(acct.Scheme[:], acct.PublicKey, sig, acct.Address[:31],
+		enableSigSchemes(defaultSigParams(stxn)), "invalid address size 31 != 32")
+	run([]byte("f"), acct.PublicKey, sig, acct.Address[:],
+		enableSigSchemes(defaultSigParams(stxn)), "invalid scheme size 1 != 2")
 
-	// An empty envelope names no scheme.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{}), acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "salted-key signature is blank")
-	// An envelope with an unknown scheme.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
-		Scheme: protocol.SigScheme{'z', 'z'}, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: sig,
-	}), acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "signature scheme not supported")
-	// An ls envelope carries a program, not a signature.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
-		Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{0x0c, 0x81, 0x01},
-	}), acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "ls scheme is not a signature")
-	// An empty signature in a valid envelope just fails to verify.
-	stxn.Lsig.Args = [][]byte{protocol.Encode(&transactions.SaltedKeySig{
-		Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey,
-	}), acct.Address[:]}
-	testLogicBytes(t, prog.Program, enableSigSchemes(defaultSigParams(stxn)), "REJECT")
+	// A salt beyond a byte fails.
+	stxn.Lsig.Args = [][]byte{acct.Scheme[:], acct.PublicKey, sig, acct.Address[:]}
+	testLogicBytes(t, saltProg(256), enableSigSchemes(defaultSigParams(stxn)), "invalid salt 256 > 255")
+
+	// Valid arguments pass, but only while the scheme is enabled.
+	testLogicBytes(t, saltProg(uint64(acct.Salt)), enableSigSchemes(defaultSigParams(stxn)))
+	testLogicBytes(t, saltProg(uint64(acct.Salt)), defaultSigParams(stxn), "signature scheme not enabled")
+
+	// An unknown scheme fails.
+	run([]byte("zz"), acct.PublicKey, sig, acct.Address[:],
+		enableSigSchemes(defaultSigParams(stxn)), "invalid scheme zz: signature scheme not supported")
+	// ls authorizes by program, not signature.
+	run(protocol.SigSchemeLogicSig[:], []byte{0x0c, 0x81, 0x01}, nil, acct.Address[:],
+		enableSigSchemes(defaultSigParams(stxn)), "invalid scheme ls: not a signature scheme")
+	// The zero scheme names no scheme, so the empty envelope is blank.
+	stxn.Lsig.Args = [][]byte{{0, 0}, nil, nil, acct.Address[:]}
+	testLogicBytes(t, saltProg(0), enableSigSchemes(defaultSigParams(stxn)), "salted-key signature is blank")
+	// An empty signature just fails to verify.
+	stxn.Lsig.Args = [][]byte{acct.Scheme[:], acct.PublicKey, nil, acct.Address[:]}
+	testLogicBytes(t, saltProg(uint64(acct.Salt)), enableSigSchemes(defaultSigParams(stxn)), "REJECT")
 }
 
 // TestVerifyTxnSigCostsCoverSchemes confirms that verifyTxnSigCosts prices
@@ -1694,10 +1705,10 @@ func TestVerifyTxnSigCostsCoverSchemes(t *testing.T) {
 	}
 }
 
-// TestVerifyTxnSigCost confirms that verify_txn_sig is charged by the scheme
-// its envelope names plus the length of the transaction's bytes to sign, that
-// every scheme has an explicit cost, and that an envelope the op would reject
-// costs 1.
+// TestVerifyTxnSigCost confirms that verify_txn_sig is charged by its scheme
+// argument plus the length of the transaction's bytes to sign and the public
+// key, that every scheme has an explicit cost, and that arguments the op would
+// reject cost 1.
 func TestVerifyTxnSigCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -1713,7 +1724,7 @@ func TestVerifyTxnSigCost(t *testing.T) {
 	require.Len(t, verifyTxnSigCosts, len(basics_testing.SigSchemeTests))
 
 	spec := OpsByName[verifyTxnSigVersion]["verify_txn_sig"]
-	require.Equal(t, "ed=1900; f1=1700; f5=850; m4=3700; m6=5850; m8=9700; plus 4 per 32 bytes of the transaction's bytes to sign and the public key",
+	require.Equal(t, "ed=1900; f1=1700; f5=850; m4=3700; m6=5850; m8=9700; plus 4 per 32 bytes of the transaction's bytes to sign and C",
 		spec.DocCost(verifyTxnSigVersion))
 
 	// lengthCost is the charge for txn's bytes to sign, "TX" || msgpack(txn),
@@ -1721,12 +1732,16 @@ func TestVerifyTxnSigCost(t *testing.T) {
 	lengthCost := func(txn transactions.Transaction, pk []byte) int {
 		return 4 * basics.DivCeil(2+len(protocol.Encode(&txn))+len(pk), 32)
 	}
-	cost := func(txn transactions.Transaction, envelope []byte) int {
+	costEP := func(ep *EvalParams, txn transactions.Transaction, scheme []byte, salt uint64, pk []byte) int {
 		cx := &EvalContext{
-			EvalParams: enableSigSchemes(defaultSigParams()),
+			EvalParams: ep,
 			txn:        &transactions.SignedTxnWithAD{SignedTxn: transactions.SignedTxn{Txn: txn}},
 		}
-		return spec.OpDetails.Cost(cx, []stackValue{{Bytes: envelope}, {Bytes: make([]byte, 32)}})
+		return spec.OpDetails.Cost(cx, []stackValue{
+			{Bytes: scheme}, {Uint: salt}, {Bytes: pk}, {Bytes: []byte{0x01}}, {Bytes: make([]byte, 32)}})
+	}
+	cost := func(txn transactions.Transaction, scheme []byte, salt uint64, pk []byte) int {
+		return costEP(enableSigSchemes(defaultSigParams()), txn, scheme, salt, pk)
 	}
 
 	for i, ss := range basics_testing.SigSchemeTests {
@@ -1737,7 +1752,7 @@ func TestVerifyTxnSigCost(t *testing.T) {
 			acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), ss.Scheme)
 			txn := verifyTxnSigTxn(acct.Address)
 			pk := acct.PublicKey
-			require.Equal(t, want+lengthCost(txn, pk), cost(txn, verifyTxnSigEnvelope(t, acct, txn)))
+			require.Equal(t, want+lengthCost(txn, pk), cost(txn, acct.Scheme[:], uint64(acct.Salt), pk))
 
 			// A bigger transaction costs more, by its length alone.
 			big := txn
@@ -1746,52 +1761,46 @@ func TestVerifyTxnSigCost(t *testing.T) {
 			grown := lengthCost(big, pk) - lengthCost(txn, pk)
 			require.GreaterOrEqual(t, grown, 4*1024/32)
 			require.LessOrEqual(t, grown, 4*1024/32+4)
-			require.Equal(t, want+lengthCost(big, pk), cost(big, verifyTxnSigEnvelope(t, acct, big)))
+			require.Equal(t, want+lengthCost(big, pk), cost(big, acct.Scheme[:], uint64(acct.Salt), pk))
 
-			if len(verifyTxnSigEnvelope(t, acct, big)) > maxStringSize {
-				return // the envelope can't be pushed, so there is no evaluation to check
+			if !verifyTxnSigFits(t, acct, big) {
+				return // the signature can't be pushed, so there is no evaluation to check
 			}
 
-			// The charge in a real evaluation matches, including the two pushes.
+			// The charge in a real evaluation matches, including the five pushes.
 			// autosalt is off so that no salting intcblock adds to the cost.
-			src := fmt.Sprintf("#pragma autosalt false\nbyte 0x%x; byte 0x%x; verify_txn_sig",
-				verifyTxnSigEnvelope(t, acct, big), acct.Address[:])
+			src := "#pragma autosalt false\n" + verifyTxnSigAcctSrc(t, acct, big, acct.Address)
 			ep := enableSigSchemes(defaultAppParams(append([]transactions.SignedTxn{{Txn: big}}, verifyTxnSigPads()...)...))
 			before := *ep.PooledApplicationBudget
 			testAppFull(t, testProg(t, src, verifyTxnSigVersion).Program, 0, big.ApplicationID, ep)
-			require.Equal(t, 2+want+lengthCost(big, pk), before-*ep.PooledApplicationBudget)
+			require.Equal(t, 5+want+lengthCost(big, pk), before-*ep.PooledApplicationBudget)
 
 			// Two app calls pool 1400, which covers only the cheapest schemes.
-			src = fmt.Sprintf("byte 0x%x; byte 0x%x; verify_txn_sig", verifyTxnSigEnvelope(t, acct, txn), acct.Address[:])
 			pad := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
 			ep = enableSigSchemes(defaultAppParams(transactions.SignedTxn{Txn: txn}, pad))
 			var problems []string
-			if 2+want+lengthCost(txn, pk) > 2*700 {
+			if 5+want+lengthCost(txn, pk) > 2*700 {
 				problems = []string{"dynamic cost budget exceeded, executing verify_txn_sig"}
 			}
-			testAppFull(t, testProg(t, src, verifyTxnSigVersion).Program, 0, txn.ApplicationID, ep, problems...)
+			testAppFull(t, testProg(t, verifyTxnSigAcctSrc(t, acct, txn, acct.Address), verifyTxnSigVersion).Program,
+				0, txn.ApplicationID, ep, problems...)
 		})
 	}
 
-	// An envelope the op would reject costs 1.
-	for _, envelope := range [][]byte{
-		nil,
-		{0x01, 0x02},
-		append(protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon512}), 0x00),
-		protocol.Encode(&transactions.SaltedKeySig{}),
-		protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigScheme{'z', 'z'}}),
-		protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{0x0c}}),
-	} {
-		require.Equal(t, 1, cost(transactions.Transaction{}, envelope))
-	}
+	// Arguments the op would reject cost 1.
+	pk := make([]byte, 100)
+	require.Equal(t, 1, cost(transactions.Transaction{}, nil, 0, pk))
+	require.Equal(t, 1, cost(transactions.Transaction{}, []byte("f"), 0, pk))
+	require.Equal(t, 1, cost(transactions.Transaction{}, []byte("zz"), 0, pk))
+	require.Equal(t, 1, cost(transactions.Transaction{}, []byte{0, 0}, 0, nil))
+	require.Equal(t, 1, cost(transactions.Transaction{}, protocol.SigSchemeLogicSig[:], 0, pk))
+	require.Equal(t, 1, cost(transactions.Transaction{}, protocol.SigSchemeFalcon512[:], 256, pk))
 	// So is a known scheme that is not enabled.
-	cx := &EvalContext{EvalParams: defaultSigParams(), txn: &transactions.SignedTxnWithAD{}}
-	require.Equal(t, 1, spec.OpDetails.Cost(cx, []stackValue{
-		{Bytes: protocol.Encode(&transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon512})}, {Bytes: make([]byte, 32)}}))
+	require.Equal(t, 1, costEP(defaultSigParams(), transactions.Transaction{}, protocol.SigSchemeFalcon512[:], 0, pk))
 
 	// In a real evaluation, the op's error surfaces even when the budget could
-	// not have covered a valid envelope.
-	src := "#pragma autosalt false\nbyte 0x0102; byte 0x" + strings.Repeat("33", 32) + "; verify_txn_sig"
+	// not have covered valid arguments.
+	src := "#pragma autosalt false\n" + verifyTxnSigSrc(protocol.SigScheme{'z', 'z'}, 0, pk, []byte{1}, basics.Address{})
 	testAppBytes(t, testProg(t, src, verifyTxnSigVersion).Program,
-		enableSigSchemes(defaultAppParams()), "invalid sksig")
+		enableSigSchemes(defaultAppParams()), "invalid scheme zz")
 }

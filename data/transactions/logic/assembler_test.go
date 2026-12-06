@@ -468,7 +468,10 @@ poseidon2 BN254t2
 `
 
 const verifyTxnSigNonsense = `
+pushbytes "f1"
+pushint 1
 pushbytes 0xabcd
+dup
 txn Sender
 verify_txn_sig
 `
@@ -550,7 +553,7 @@ const v12Compiled = v11Compiled + fvCompiled
 
 const sumhashCompiled = "8002012386"
 const mldsaCompiled = "8002abcd494949e801"
-const verifyTxnSigCompiled = "8002abcd3100e9"
+const verifyTxnSigCompiled = "8002663181018002abcd493100e9"
 const sha512Compiled = "8002012387"
 const poseidon2Compiled = "802011223344556677889900aabbccddeeff11223344556677889900aabbccddeeffe700"
 const foreignBoxCompiled = "8101760bd401d402d403d404d405d406d407d408d409"

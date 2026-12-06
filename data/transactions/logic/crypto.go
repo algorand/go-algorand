@@ -289,22 +289,26 @@ var verifyTxnSigCosts = []sigSchemeCost{
 	{protocol.SigSchemeMLDSA87, 9700},    // about 1.65x the time of ML-DSA-65
 }
 
-// Every scheme hashes the whole signed message, and deriving the address from
-// the envelope hashes the whole public key, so verify_txn_sig also charges
-// verifyTxnSigChunkCost per verifyTxnSigChunkSize bytes of the transaction's
-// bytes to sign and of the public key. Benchmarks put the marginal hashing cost
-// of every scheme at about 40ns per 32 bytes.
+// Every scheme hashes the whole signed message, and deriving the address hashes
+// the whole public key, so verify_txn_sig also charges verifyTxnSigChunkCost
+// per verifyTxnSigChunkSize bytes of the transaction's bytes to sign and of the
+// public key. Benchmarks put the marginal hashing cost of every scheme at about
+// 40ns per 32 bytes.
 const verifyTxnSigChunkCost = 4
 const verifyTxnSigChunkSize = 32
 
-// verifyTxnSigArgs decodes and validates verify_txn_sig's arguments, the
-// SaltedKeySig envelope and address at the top of stack. An envelope that is
-// malformed, or names an unknown, disabled, or ls scheme, is a malformed
-// argument, not merely a signature that fails to verify. ls is rejected because
-// it authorizes by evaluating a program, not by checking signature bytes.
+// verifyTxnSigArgs validates verify_txn_sig's arguments, (scheme, salt, public
+// key, signature, address) at the top of stack, and assembles them into a
+// SaltedKeySig. A salt that does not fit in a byte, or a scheme that is unknown,
+// disabled, or ls, is a malformed argument, not merely a signature that fails
+// to verify. ls is rejected because it authorizes by evaluating a program, not
+// by checking signature bytes.
 func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.SaltedKeySig, basics.Address, error) {
 	last := len(stack) - 1 // index of address
-	prev := last - 1       // index of signature
+	sigIdx := last - 1
+	pkIdx := last - 2
+	saltIdx := last - 3
+	schemeIdx := last - 4
 
 	var sksig transactions.SaltedKeySig
 	var addr basics.Address
@@ -313,18 +317,24 @@ func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.SaltedK
 	}
 	copy(addr[:], stack[last].Bytes)
 
-	rem, err := sksig.UnmarshalMsg(stack[prev].Bytes)
-	if err != nil {
-		return sksig, addr, fmt.Errorf("invalid sksig: %w", err)
+	if len(stack[schemeIdx].Bytes) != len(sksig.Scheme) {
+		return sksig, addr, fmt.Errorf("invalid scheme size %d != %d", len(stack[schemeIdx].Bytes), len(sksig.Scheme))
 	}
-	if len(rem) != 0 {
-		return sksig, addr, fmt.Errorf("invalid sksig: %d trailing bytes", len(rem))
+	copy(sksig.Scheme[:], stack[schemeIdx].Bytes)
+
+	salt := stack[saltIdx].Uint
+	if salt > math.MaxUint8 {
+		return sksig, addr, fmt.Errorf("invalid salt %d > %d", salt, math.MaxUint8)
 	}
+	sksig.Salt = basics.AddressSalt(salt)
+	sksig.PublicKey = stack[pkIdx].Bytes
+	sksig.Signature = stack[sigIdx].Bytes
+
 	if err := sksig.ValidateScheme(*cx.Proto); err != nil {
-		return sksig, addr, fmt.Errorf("invalid sksig: %w", err)
+		return sksig, addr, fmt.Errorf("invalid scheme %s: %w", sksig.Scheme, err)
 	}
 	if sksig.IsLogicSig() {
-		return sksig, addr, fmt.Errorf("invalid sksig: %s scheme is not a signature", sksig.Scheme)
+		return sksig, addr, fmt.Errorf("invalid scheme %s: not a signature scheme", sksig.Scheme)
 	}
 	return sksig, addr, nil
 }
@@ -335,11 +345,11 @@ func verifyTxnSigArgs(cx *EvalContext, stack []stackValue) (transactions.SaltedK
 // TestVerifyTxnSigCostsCoverSchemes ensures it is never charged.
 const unpricedVerifyTxnSigCost = math.MaxInt
 
-// verifyTxnSigCost charges verify_txn_sig by the scheme named in its
-// SaltedKeySig envelope, plus the length of the transaction's bytes to sign and
-// of the envelope's public key. Invalid arguments cost 1, because
-// opVerifyTxnSig rejects exactly the same arguments, so the program fails
-// immediately. checkStep relies on this, since blankStack holds no address.
+// verifyTxnSigCost charges verify_txn_sig by its scheme argument, plus the
+// length of the transaction's bytes to sign and of the public key. Invalid
+// arguments cost 1, because opVerifyTxnSig rejects exactly the same arguments,
+// so the program fails immediately. checkStep relies on this, since blankStack
+// holds no address.
 func verifyTxnSigCost(cx *EvalContext, stack []stackValue) int {
 	sksig, _, err := verifyTxnSigArgs(cx, stack)
 	if err != nil {
@@ -358,24 +368,25 @@ func verifyTxnSigCostDoc() string {
 	for i, c := range verifyTxnSigCosts {
 		costs[i] = fmt.Sprintf("%s=%d", c.scheme, c.cost)
 	}
-	return fmt.Sprintf("%s; plus %d per %d bytes of the transaction's bytes to sign and the public key",
+	return fmt.Sprintf("%s; plus %d per %d bytes of the transaction's bytes to sign and C",
 		strings.Join(costs, "; "), verifyTxnSigChunkCost, verifyTxnSigChunkSize)
 }
 
-// opVerifyTxnSig verifies a SaltedKeySig envelope over the current transaction,
-// as it would be signed for submission (crypto.HashRep, "TX" || msgpack(txn)),
-// by the address on top of the stack. The signed bytes are computed internally
-// and never placed on the stack.
+// opVerifyTxnSig verifies a signature over the current transaction, as it
+// would be signed for submission (crypto.HashRep, "TX" || msgpack(txn)), by the
+// address on top of the stack, exactly as a transaction's SaltedKeySig made of
+// the other arguments would be verified. The signed bytes are computed
+// internally and never placed on the stack.
 func opVerifyTxnSig(cx *EvalContext) error {
 	last := len(cx.Stack) - 1 // index of address
-	prev := last - 1          // index of signature
+	first := last - 4         // index of scheme
 
 	sksig, addr, err := verifyTxnSigArgs(cx, cx.Stack)
 	if err != nil {
 		return err
 	}
-	cx.Stack[prev] = boolToSV(sksig.Verify(*cx.Proto, cx.txn.Txn, addr) == nil)
-	cx.Stack = cx.Stack[:last]
+	cx.Stack[first] = boolToSV(sksig.Verify(*cx.Proto, cx.txn.Txn, addr) == nil)
+	cx.Stack = cx.Stack[:first+1]
 	return nil
 }
 
