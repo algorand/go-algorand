@@ -18,19 +18,16 @@ package dht
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand"
 	"time"
 
-	ds "github.com/ipfs/go-datastore"
-	dssync "github.com/ipfs/go-datastore/sync"
 	dht "github.com/libp2p/go-libp2p-kad-dht"
-	"github.com/libp2p/go-libp2p-kad-dht/records"
+	pb "github.com/libp2p/go-libp2p-kad-dht/pb"
 	"github.com/libp2p/go-libp2p/core/discovery"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	crouting "github.com/libp2p/go-libp2p/core/routing"
 	"github.com/libp2p/go-libp2p/p2p/discovery/backoff"
@@ -71,37 +68,12 @@ func dhtMode(cfg config.Local) dht.ModeOpt {
 	}
 }
 
-var errUnknownProviderKey = errors.New("provider key is not a known discovery namespace")
-
-// maxProviderAddrs is the number of addresses the peerstore may hold for a peer
-// before further addresses from its provider announcements are ignored.
+// maxProviderAddrs is the number of addresses kept from a provider announcement.
 const maxProviderAddrs = 16
 
-// namespaceProviderStore keeps provider records for a fixed set of keys only,
-// and limits the addresses the peerstore keeps for a peer.
-type namespaceProviderStore struct {
-	records.ProviderStore
-	keys   map[string]struct{}
-	pstore peerstore.Peerstore
-}
-
-// AddProvider implements records.ProviderStore
-func (s *namespaceProviderStore) AddProvider(ctx context.Context, key []byte, prov peer.AddrInfo) error {
-	if _, ok := s.keys[string(key)]; !ok {
-		return errUnknownProviderKey
-	}
-	// the peerstore limits the addresses of all peers together, do not let one peer use it up
-	if room := maxProviderAddrs - len(s.pstore.Addrs(prov.ID)); room <= 0 {
-		prov.Addrs = nil
-	} else if len(prov.Addrs) > room {
-		prov.Addrs = prov.Addrs[:room]
-	}
-	return s.ProviderStore.AddProvider(ctx, key, prov)
-}
-
-// makeNamespaceProviderStore wraps the default in-memory provider store so that
-// it only accepts records for the DHT keys derived from the given discovery namespaces.
-func makeNamespaceProviderStore(ctx context.Context, h host.Host, namespaces []string) (*namespaceProviderStore, error) {
+// makeProviderRequestHook returns a dht.OnRequestHook that only lets ADD_PROVIDER
+// messages through for the DHT keys derived from the given discovery namespaces.
+func makeProviderRequestHook(namespaces []string) (func(context.Context, network.Stream, *pb.Message), error) {
 	keys := make(map[string]struct{}, len(namespaces))
 	for _, ns := range namespaces {
 		// same key as routing.RoutingDiscovery derives from a namespace
@@ -111,16 +83,27 @@ func makeNamespaceProviderStore(ctx context.Context, h host.Host, namespaces []s
 		}
 		keys[string(key)] = struct{}{}
 	}
-	// same datastore as the kad-dht default
-	store, err := records.NewProviderManager(ctx, h.ID(), h.Peerstore(), dssync.MutexWrap(ds.NewMapDatastore()))
-	if err != nil {
-		return nil, err
-	}
-	return &namespaceProviderStore{ProviderStore: store, keys: keys, pstore: h.Peerstore()}, nil
+	return func(_ context.Context, _ network.Stream, req *pb.Message) {
+		if req.GetType() != pb.Message_ADD_PROVIDER {
+			return
+		}
+		if _, ok := keys[string(req.GetKey())]; !ok {
+			// kad-dht has no option to refuse a request. Its ADD_PROVIDER handler
+			// rejects a message without a key and resets the stream.
+			req.Key = nil
+			return
+		}
+		// the peerstore limits the addresses of all peers together, do not let one peer use it up
+		for _, prov := range req.GetProviderPeers() {
+			if len(prov.GetAddrs()) > maxProviderAddrs {
+				prov.Addrs = prov.Addrs[:maxProviderAddrs]
+			}
+		}
+	}, nil
 }
 
 // MakeDHT creates the dht.IpfsDHT object
-func MakeDHT(ctx context.Context, h host.Host, networkID algoproto.NetworkID, cfg config.Local, bootstrapFunc func() []peer.AddrInfo, namespaces ...string) (*dht.IpfsDHT, error) {
+func MakeDHT(h host.Host, networkID algoproto.NetworkID, cfg config.Local, bootstrapFunc func() []peer.AddrInfo, namespaces ...string) (*dht.IpfsDHT, error) {
 	dhtCfg := []dht.Option{
 		dht.Mode(dhtMode(cfg)),
 		// We don't need the value store right now
@@ -130,18 +113,18 @@ func MakeDHT(ctx context.Context, h host.Host, networkID algoproto.NetworkID, cf
 	}
 
 	if len(namespaces) > 0 {
-		store, err := makeNamespaceProviderStore(ctx, h, namespaces)
+		hook, err := makeProviderRequestHook(namespaces)
 		if err != nil {
 			return nil, err
 		}
-		dhtCfg = append(dhtCfg, dht.ProviderStore(store))
+		dhtCfg = append(dhtCfg, dht.OnRequestHook(hook))
 	}
 
 	if err := metrics.SetupOTelPrometheusExporter(); err != nil {
 		return nil, err
 	}
 
-	return dht.New(ctx, h, dhtCfg...)
+	return dht.New(h, dhtCfg...)
 }
 
 func backoffFactory() backoff.BackoffFactory {

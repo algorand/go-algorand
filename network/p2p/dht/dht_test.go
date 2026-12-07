@@ -19,10 +19,13 @@ package dht
 import (
 	"context"
 	"testing"
+	"time"
 
 	logging "github.com/ipfs/go-log"
 	"github.com/libp2p/go-libp2p"
+	kaddht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/config"
@@ -35,7 +38,6 @@ func TestDHTBasic(t *testing.T) {
 	h, err := libp2p.New()
 	require.NoError(t, err)
 	dht, err := MakeDHT(
-		context.Background(),
 		h,
 		"devtestnet",
 		config.GetDefaultLocal(),
@@ -61,7 +63,6 @@ func TestMakeDHTWithModes(t *testing.T) {
 			cfg.DHTMode = mode
 
 			dht, err := MakeDHT(
-				context.Background(),
 				h,
 				"devtestnet",
 				cfg,
@@ -86,7 +87,7 @@ func TestDHTModeDefaults(t *testing.T) {
 		require.NoError(t, err)
 		defer h.Close()
 
-		dht, err := MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
+		dht, err := MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
 		require.NoError(t, err)
 		require.NotNil(t, dht)
 		err = dht.Close()
@@ -102,7 +103,7 @@ func TestDHTModeDefaults(t *testing.T) {
 		require.NoError(t, err)
 		defer h.Close()
 
-		dht, err := MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
+		dht, err := MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
 		require.NoError(t, err)
 		require.NotNil(t, dht)
 		err = dht.Close()
@@ -118,10 +119,60 @@ func TestDHTBasicAlgodev(t *testing.T) {
 	require.NoError(t, err)
 	cfg := config.GetDefaultLocal()
 	cfg.DNSBootstrapID = "<network>.algodev.network"
-	dht, err := MakeDHT(context.Background(), h, "betanet", cfg, func() []peer.AddrInfo { return nil })
+	dht, err := MakeDHT(h, "betanet", cfg, func() []peer.AddrInfo { return nil })
 	require.NoError(t, err)
 	_, err = MakeDiscovery(dht)
 	require.NoError(t, err)
 	err = dht.Bootstrap(context.Background())
 	require.NoError(t, err)
+}
+
+// TestDHTProviderNamespaces checks that a DHT server made with namespaces stores provider
+// records for those namespaces only.
+func TestDHTProviderNamespaces(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	ctx := context.Background()
+	makeNode := func(mode string, namespaces ...string) *kaddht.IpfsDHT {
+		h, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
+		require.NoError(t, err)
+		t.Cleanup(func() { h.Close() })
+		cfg := config.GetDefaultLocal()
+		cfg.DHTMode = mode
+		d, err := MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return nil }, namespaces...)
+		require.NoError(t, err)
+		t.Cleanup(func() { d.Close() })
+		return d
+	}
+	server := makeNode("server", "gossip")
+	client := makeNode("client")
+
+	err := client.Host().Connect(ctx, peer.AddrInfo{ID: server.Host().ID(), Addrs: server.Host().Addrs()})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return client.RoutingTable().Find(server.Host().ID()) != ""
+	}, 10*time.Second, 50*time.Millisecond)
+
+	providers := func(ns string) []peer.AddrInfo {
+		key, err := multihash.Sum([]byte(ns), multihash.SHA2_256, -1)
+		require.NoError(t, err)
+		provs, err := server.ProviderStore().GetProviders(ctx, key)
+		require.NoError(t, err)
+		return provs
+	}
+
+	disc, err := MakeDiscovery(client)
+	require.NoError(t, err)
+	// The refused announcement goes first, so that it has been handled by the time the
+	// accepted one shows up in the store.
+	_, _ = disc.Advertise(ctx, "other")
+	_, err = disc.Advertise(ctx, "gossip")
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		provs := providers("gossip")
+		return len(provs) == 1 && provs[0].ID == client.Host().ID()
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Empty(t, providers("other"))
 }
