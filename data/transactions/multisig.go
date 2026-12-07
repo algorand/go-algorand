@@ -17,6 +17,7 @@
 package transactions
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"slices"
@@ -149,8 +150,9 @@ func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
 }
 
 // Address returns the authorizer address for the MultisigSig. It returns an error for an
-// unknown version, a threshold or subsigs that the version does not allow, or a field beyond
-// version 1 in version 1.
+// unknown version, and in version 1 for a threshold or subsigs that the version does not
+// allow or for a field beyond version 1. Every version above 1 has an address, even one
+// that can never authorize a transaction.
 func (msig MultisigSig) Address() (basics.Address, error) {
 	switch msig.Version {
 	case 1:
@@ -159,6 +161,8 @@ func (msig MultisigSig) Address() (basics.Address, error) {
 			return basics.Address{}, errUnsupportedField
 		}
 		return multisigV1Address(msig.Threshold, msig.Subsigs)
+	case 2:
+		return multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs), nil
 	default:
 		return basics.Address{}, errUnknownVersion
 	}
@@ -177,6 +181,19 @@ func multisigV1Address(threshold uint64, subsigs []MultisigSubsig) (basics.Addre
 		preimage = append(preimage, subsigs[i].Key[:]...)
 	}
 	return basics.Address(crypto.HashObj(preimage)), nil
+}
+
+// multisigV2Address returns the address of a version 2 multisig:
+// Hash("MultisigAddr" || 0x02 || salt[1] || threshold[8] || subsig_1[40] || ... || subsig_n[40])
+// with subsig = ExtraWeight[8] || Key[32] and big-endian integers.
+func multisigV2Address(salt basics.AddressSalt, threshold uint64, subsigs []MultisigSubsig) basics.Address {
+	preimage := multisigAddrPreimage{2, byte(salt)}
+	preimage = binary.BigEndian.AppendUint64(preimage, threshold)
+	for i := range subsigs {
+		preimage = binary.BigEndian.AppendUint64(preimage, subsigs[i].ExtraWeight)
+		preimage = append(preimage, subsigs[i].Key[:]...)
+	}
+	return basics.Address(crypto.HashObj(preimage))
 }
 
 // MultisigAddrGen identifes the exact group, version,

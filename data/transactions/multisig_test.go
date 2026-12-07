@@ -199,6 +199,151 @@ func TestMultisigVerifyUnknownVersion(t *testing.T) {
 	}
 }
 
+// TestMultisigV2AddressVectors compares version 2 addresses with ones computed by Python's
+// hashlib (sha512_256) over "MultisigAddr", 0x02, the salt, the threshold and each subsig's
+// extra weight and key, with integers in 8 bytes, big-endian.
+func TestMultisigV2AddressVectors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	for _, tc := range []struct {
+		name string
+		msig MultisigSig
+		addr string
+	}{
+		{"one subsig", MultisigSig{Version: 2, Threshold: 1, Subsigs: []MultisigSubsig{
+			{Key: repeatedKey(1)},
+		}}, "TCJU27YCW7I7KDLYZCVGOEDTHTJBJ353LE3ZEZ73Q4TPD7WF7CHMQMKMQA"},
+		{"four subsigs", MultisigSig{Version: 2, Salt: 7, Threshold: 3, Subsigs: []MultisigSubsig{
+			{Key: repeatedKey(1)},
+			{Key: repeatedKey(2)},
+			{Key: repeatedKey(3), ExtraWeight: 1},
+			{Key: repeatedKey(4)},
+		}}, "J7RHRF3QTYMNBMWPS2UBRWXJNLQ7RKSWZTJ2MYLOO7TQIP552TPPJTJIBM"},
+		// the widest values, and integers whose bytes show their order
+		{"boundaries", MultisigSig{Version: 2, Salt: 255, Threshold: 0x0102030405060708, Subsigs: []MultisigSubsig{
+			{Key: repeatedKey(0xff), ExtraWeight: math.MaxUint64},
+			{Key: repeatedKey(0x80), ExtraWeight: 0x1112131415161718},
+		}}, "GOQPKHDIUV7S5236UKZEIIMRMVRR2PMQ3N53HKJ667ORRP4OVHGL4HI33Q"},
+	} {
+		addr, err := tc.msig.Address()
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.addr, addr.String(), tc.name)
+	}
+}
+
+// The address of a version 2 multisig depends on its salt, its threshold and the extra
+// weight, key and position of every subsig, and on nothing else in the subsigs.
+func TestMultisigV2AddressInputs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msig := MultisigSig{Version: 2, Salt: 7, Threshold: 3, Subsigs: []MultisigSubsig{
+		{Key: repeatedKey(1)},
+		{Key: repeatedKey(2), ExtraWeight: 1},
+		{Key: repeatedKey(3)},
+	}}
+	// address returns the address of msig after change.
+	address := func(change func(*MultisigSig)) basics.Address {
+		changed := msig
+		changed.Subsigs = slices.Clone(msig.Subsigs)
+		change(&changed)
+		addr, err := changed.Address()
+		require.NoError(t, err)
+		return addr
+	}
+	addr := address(func(*MultisigSig) {})
+
+	// each change gives an address of its own
+	seen := map[basics.Address]string{addr: "unchanged"}
+	differs := func(name string, change func(*MultisigSig)) {
+		changed := address(change)
+		require.NotContains(t, seen, changed, name)
+		seen[changed] = name
+	}
+	differs("salt", func(m *MultisigSig) { m.Salt++ })
+	differs("threshold", func(m *MultisigSig) { m.Threshold++ })
+	differs("without the last subsig", func(m *MultisigSig) { m.Subsigs = m.Subsigs[:2] })
+	differs("subsigs in another order", func(m *MultisigSig) { slices.Reverse(m.Subsigs) })
+	for name, change := range map[string]func(*MultisigSubsig){
+		"extra weight": func(s *MultisigSubsig) { s.ExtraWeight++ },
+		"key":          func(s *MultisigSubsig) { s.Key[31]++ },
+	} {
+		for i := range msig.Subsigs {
+			differs(fmt.Sprintf("%s of subsig %d", name, i), func(m *MultisigSig) { change(&m.Subsigs[i]) })
+		}
+	}
+
+	// signatures are not part of the address
+	require.Equal(t, addr, address(func(m *MultisigSig) {
+		m.Subsigs[0].Sig[0] = 1
+		m.Subsigs[1].SKsig = SaltedKeySig{Scheme: protocol.SigSchemeFalcon512, Salt: 1, PublicKey: []byte{2}, Signature: []byte{3}}
+	}))
+}
+
+// Every version 2 multisig has an address, also one that could never authorize a
+// transaction: the derivation only hashes the fields and holds no rule.
+func TestMultisigV2AddressHasNoRules(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// subsigs returns n subsigs with keys that are nonzero and distinct.
+	subsigs := func(n int) []MultisigSubsig {
+		out := make([]MultisigSubsig, n)
+		for i := range out {
+			out[i].Key = crypto.PublicKey{byte(i), byte(i >> 8), 1}
+		}
+		return out
+	}
+	zeroKey := subsigs(3)
+	zeroKey[1].Key = crypto.PublicKey{}
+	sameKey := subsigs(3)
+	sameKey[2].Key = sameKey[0].Key
+
+	seen := make(map[basics.Address]string)
+	for _, tc := range []struct {
+		name      string
+		threshold uint64
+		subsigs   []MultisigSubsig
+	}{
+		{"threshold the subsigs reach", 2, subsigs(3)},
+		{"zero threshold", 0, subsigs(3)},
+		{"threshold above the total weight", 4, subsigs(3)},
+		{"no subsigs", 1, nil},
+		{"as many subsigs as a multisig holds", 1, subsigs(maxMultisig)},
+		{"one subsig more than a multisig holds", 1, subsigs(maxMultisig + 1)},
+		{"zero key", 2, zeroKey},
+		{"same key twice", 2, sameKey},
+	} {
+		addr, err := MultisigSig{Version: 2, Threshold: tc.threshold, Subsigs: tc.subsigs}.Address()
+		require.NoError(t, err, tc.name)
+		// Each one has an address of its own.
+		require.NotContains(t, seen, addr, "%s and %s", tc.name, seen[addr])
+		seen[addr] = tc.name
+	}
+}
+
+// MultisigBatchPrep verifies version 1 only. A version 2 multisig with a valid signature in
+// Sig does not verify, even for its version 2 address: nodes that predate version 2 reject it
+// as an unknown version.
+func TestMultisigV2NotVerifiedAsVersion1(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	v1addr, msig := oneOfN(t, 3, msg)
+	require.NoError(t, MultisigVerify(msg, v1addr, msig))
+
+	msig.Version = 2
+	addr, err := msig.Address()
+	require.NoError(t, err)
+	require.NotEqual(t, v1addr, crypto.Digest(addr))
+	require.ErrorIs(t, MultisigVerify(msg, crypto.Digest(addr), msig), errUnknownVersion)
+
+	// MultisigAddrGen and MultisigAddrGenWithSubsigs give no version 2 address.
+	_, _, pks := msig.Preimage()
+	_, err = MultisigAddrGen(2, msig.Threshold, pks)
+	require.ErrorIs(t, err, errUnknownVersion)
+	_, err = MultisigAddrGenWithSubsigs(2, msig.Threshold, msig.Subsigs)
+	require.ErrorIs(t, err, errUnknownVersion)
+}
+
 // A threshold must fit the one byte it has in the address preimage, so that 258
 // cannot stand for 2, its low byte.
 func TestMultisigThresholdAboveOneByte(t *testing.T) {
