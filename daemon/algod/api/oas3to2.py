@@ -30,6 +30,25 @@ UNSUPPORTED_OAS3_SCHEMA_KEYS = {
     "not",
 }
 
+# $ref siblings that only affect documentation or OAS 3.1 code generation, so dropping them
+# when collapsing a $ref to OAS 2.0 loses nothing semantic.
+DROPPABLE_REF_SIBLINGS = {
+    "description",
+    "title",
+    "deprecated",
+    "example",
+    "examples",
+    "readOnly",
+    "writeOnly",
+}
+
+
+def check_ref_siblings(obj: dict) -> None:
+    for k in obj:
+        if k == "$ref" or k in DROPPABLE_REF_SIBLINGS or k.startswith("x-"):
+            continue
+        raise ValueError(f"OAS 3.1 $ref sibling {k!r} cannot be represented in OAS 2.0")
+
 
 def rewrite_ref(ref: str) -> str:
     for old_prefix, new_prefix in REF_PREFIX_MAP:
@@ -44,6 +63,7 @@ def convert_schema(schema):
 
     # OAS 2.0 forbids sibling keys next to $ref.
     if "$ref" in schema:
+        check_ref_siblings(schema)
         return {"$ref": rewrite_ref(schema["$ref"])}
 
     out = {}
@@ -54,8 +74,9 @@ def convert_schema(schema):
             continue
         if k == "type" and isinstance(v, list):
             non_null = [t for t in v if t != "null"]
-            if non_null:
-                out["type"] = non_null[0]
+            if len(non_null) != 1:
+                raise ValueError(f"OAS 3.1 type list {v!r} cannot be represented in OAS 2.0")
+            out["type"] = non_null[0]
             continue
         if k == "exclusiveMinimum" and isinstance(v, (int, float)) and not isinstance(v, bool):
             out["minimum"] = v
@@ -85,8 +106,26 @@ def convert_schema(schema):
     return out
 
 
+def find_ref(schema):
+    """Return the first $ref found anywhere in a schema, or None."""
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            return schema["$ref"]
+        for v in schema.values():
+            ref = find_ref(v)
+            if ref:
+                return ref
+    elif isinstance(schema, list):
+        for v in schema:
+            ref = find_ref(v)
+            if ref:
+                return ref
+    return None
+
+
 def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
     if "$ref" in param:
+        check_ref_siblings(param)
         return {"$ref": rewrite_ref(param["$ref"])}
 
     out = {}
@@ -106,10 +145,12 @@ def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
             if not (ref.startswith(prefix) and component_schemas and ref[len(prefix):] in component_schemas):
                 raise ValueError(f"non-body parameter {param.get('name')!r} uses unresolvable schema $ref {ref!r}")
             converted_schema = convert_schema(component_schemas[ref[len(prefix):]])
-            if "$ref" in converted_schema:
-                raise ValueError(f"non-body parameter {param.get('name')!r} resolves to nested schema $ref {converted_schema['$ref']!r}")
         else:
             converted_schema = convert_schema(schema)
+        # OAS 2.0 non-body parameters cannot reference a definition, so no $ref may survive the inlining.
+        ref = find_ref(converted_schema)
+        if ref:
+            raise ValueError(f"non-body parameter {param.get('name')!r} resolves to schema $ref {ref!r}, which OAS 2.0 cannot represent")
         for sk, sv in converted_schema.items():
             if sk not in out:
                 out[sk] = sv
@@ -140,6 +181,7 @@ def pick_content_schema(content: dict):
 
 def convert_response(resp: dict, component_schemas: dict = None) -> dict:
     if "$ref" in resp:
+        check_ref_siblings(resp)
         return {"$ref": rewrite_ref(resp["$ref"])}
 
     out = {}

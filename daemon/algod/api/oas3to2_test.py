@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Unit tests for oas3to2.py. Run with `python3 oas3to2_test.py`."""
+
+import unittest
+
+from oas3to2 import convert_oas3_to_oas2, convert_parameter, convert_schema
+
+
+class RefTest(unittest.TestCase):
+    def test_rewrites_component_refs(self):
+        oas2 = convert_oas3_to_oas2({
+            "components": {
+                "schemas": {
+                    "Thing": {"type": "object", "properties": {"self": {"$ref": "#/components/schemas/Thing"}}},
+                    "Wrapper": {"type": "object", "properties": {"thing": {"$ref": "#/components/schemas/Thing"}}},
+                },
+                "parameters": {"p": {"name": "p", "in": "query", "schema": {"type": "string"}}},
+                "responses": {"r": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Wrapper"}}}}},
+            },
+            "paths": {
+                "/x": {
+                    "get": {
+                        "parameters": [{"$ref": "#/components/parameters/p"}],
+                        "responses": {"200": {"$ref": "#/components/responses/r"}},
+                    }
+                }
+            },
+        })
+        self.assertEqual(
+            oas2["definitions"]["Thing"]["properties"]["self"],
+            {"$ref": "#/definitions/Thing"},
+        )
+        self.assertEqual(oas2["paths"]["/x"]["get"]["parameters"], [{"$ref": "#/parameters/p"}])
+        self.assertEqual(oas2["paths"]["/x"]["get"]["responses"]["200"], {"$ref": "#/responses/r"})
+        self.assertEqual(
+            oas2["definitions"]["Wrapper"]["properties"]["thing"],
+            {"$ref": "#/definitions/Thing"},
+        )
+
+    def test_drops_documentation_only_ref_siblings(self):
+        schema = {"$ref": "#/components/schemas/Thing", "description": "d", "x-go-name": "Thing"}
+        self.assertEqual(convert_schema(schema), {"$ref": "#/definitions/Thing"})
+
+    def test_rejects_semantic_ref_siblings(self):
+        for sibling in ({"nullable": True}, {"maxLength": 3}, {"type": "string"}):
+            with self.subTest(sibling=sibling):
+                with self.assertRaises(ValueError):
+                    convert_schema({"$ref": "#/components/schemas/Thing", **sibling})
+
+    def test_rejects_semantic_siblings_on_parameters_and_responses(self):
+        with self.assertRaises(ValueError):
+            convert_parameter({"$ref": "#/components/parameters/p", "required": True})
+
+
+class SchemaTest(unittest.TestCase):
+    def test_strips_nullable_type_list(self):
+        self.assertEqual(convert_schema({"type": ["string", "null"]}), {"type": "string"})
+        self.assertEqual(convert_schema({"type": ["object", "null"], "properties": {}}), {"type": "object", "properties": {}})
+
+    def test_rejects_real_type_unions(self):
+        for types in (["string", "integer"], ["string", "integer", "null"], ["null"]):
+            with self.subTest(types=types):
+                with self.assertRaises(ValueError):
+                    convert_schema({"type": types})
+
+    def test_const_becomes_single_value_enum(self):
+        self.assertEqual(convert_schema({"const": "x"}), {"enum": ["x"]})
+
+    def test_numeric_exclusive_bounds(self):
+        self.assertEqual(
+            convert_schema({"minimum": 1, "exclusiveMinimum": 1}),
+            {"minimum": 1, "exclusiveMinimum": True},
+        )
+        self.assertEqual(
+            convert_schema({"exclusiveMinimum": 1}),
+            {"minimum": 1, "exclusiveMinimum": True},
+        )
+        self.assertEqual(
+            convert_schema({"exclusiveMaximum": 9}),
+            {"maximum": 9, "exclusiveMaximum": True},
+        )
+        # OAS 2.0 style boolean exclusiveMinimum passes through untouched.
+        self.assertEqual(
+            convert_schema({"minimum": 1, "exclusiveMinimum": True}),
+            {"minimum": 1, "exclusiveMinimum": True},
+        )
+
+    def test_drops_oas3_only_keywords(self):
+        self.assertEqual(
+            convert_schema({"type": "string", "nullable": True, "examples": ["a"], "contentEncoding": "base64"}),
+            {"type": "string"},
+        )
+
+    def test_rejects_combinators(self):
+        for keyword in ("oneOf", "anyOf", "not"):
+            with self.subTest(keyword=keyword):
+                with self.assertRaises(ValueError):
+                    convert_schema({keyword: []})
+
+
+class ParameterTest(unittest.TestCase):
+    def test_inlines_component_schema(self):
+        schemas = {"Limit": {"format": "uint64", "type": "integer"}}
+        param = convert_parameter(
+            {"name": "limit", "in": "query", "schema": {"$ref": "#/components/schemas/Limit"}},
+            schemas,
+        )
+        self.assertEqual(param, {"name": "limit", "in": "query", "format": "uint64", "type": "integer"})
+
+    def test_rejects_unresolvable_schema_ref(self):
+        with self.assertRaises(ValueError):
+            convert_parameter({"name": "p", "in": "query", "schema": {"$ref": "#/components/schemas/Missing"}}, {})
+
+    def test_rejects_nested_schema_ref(self):
+        schemas = {"Limit": {"items": {"$ref": "#/components/schemas/Other"}, "type": "array"}}
+        with self.assertRaises(ValueError):
+            convert_parameter({"name": "p", "in": "query", "schema": {"$ref": "#/components/schemas/Limit"}}, schemas)
+
+    def test_array_collection_formats(self):
+        cases = [
+            ({"style": "form", "explode": False}, "csv"),
+            ({"style": "pipeDelimited"}, "pipes"),
+            ({"style": "spaceDelimited"}, "ssv"),
+            ({"style": "form"}, "multi"),
+            ({}, "multi"),
+        ]
+        for extra, expected in cases:
+            with self.subTest(extra=extra):
+                param = convert_parameter(
+                    {"name": "p", "in": "query", "schema": {"items": {"type": "string"}, "type": "array"}, **extra}
+                )
+                self.assertEqual(param["collectionFormat"], expected)
+
+    def test_header_array_has_no_collection_format(self):
+        param = convert_parameter({"in": "header", "schema": {"items": {"type": "string"}, "type": "array"}})
+        self.assertNotIn("collectionFormat", param)
+
+
+class OperationTest(unittest.TestCase):
+    def test_request_body_becomes_body_parameter(self):
+        oas2 = convert_oas3_to_oas2({
+            "paths": {
+                "/x": {
+                    "post": {
+                        "requestBody": {
+                            "x-body-name": "rawtxn",
+                            "required": True,
+                            "content": {"application/x-binary": {"schema": {"format": "binary", "type": "string"}}},
+                        },
+                        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "string"}}}}},
+                    }
+                }
+            },
+        })
+        op = oas2["paths"]["/x"]["post"]
+        self.assertEqual(op["consumes"], ["application/x-binary"])
+        self.assertEqual(op["produces"], ["application/json"])
+        self.assertEqual(op["parameters"], [{
+            "in": "body",
+            "name": "rawtxn",
+            "required": True,
+            "schema": {"format": "binary", "type": "string"},
+        }])
+        self.assertEqual(op["responses"]["200"]["schema"], {"type": "string"})
+
+    def test_body_parameter_defaults_to_body(self):
+        oas3 = {"paths": {"/x": {"post": {
+            "requestBody": {"content": {"application/json": {"schema": {"properties": {}, "type": "object"}}}},
+            "responses": {"200": {"description": "ok"}},
+        }}}}
+        op = convert_oas3_to_oas2(oas3)["paths"]["/x"]["post"]
+        self.assertEqual(op["parameters"][0]["name"], "body")
+
+    def test_rejects_request_body_ref(self):
+        oas3 = {"paths": {"/x": {"post": {
+            "requestBody": {"$ref": "#/components/requestBodies/b"},
+            "responses": {"200": {"description": "ok"}},
+        }}}}
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(oas3)
+
+    def test_collects_produces_through_response_refs(self):
+        oas2 = convert_oas3_to_oas2({
+            "components": {"responses": {"r": {
+                "description": "ok",
+                "content": {"application/msgpack": {"schema": {"properties": {}, "type": "object"}}},
+            }}},
+            "paths": {"/x": {"get": {"responses": {"200": {"$ref": "#/components/responses/r"}}}}},
+        })
+        self.assertEqual(oas2["paths"]["/x"]["get"]["produces"], ["application/msgpack"])
+
+    def test_response_without_description_gets_empty_one(self):
+        oas2 = convert_oas3_to_oas2({"paths": {"/x": {"get": {"responses": {"204": {}}}}}})
+        self.assertEqual(oas2["paths"]["/x"]["get"]["responses"]["204"], {"description": ""})
+
+
+class DocumentTest(unittest.TestCase):
+    def test_servers_and_security_schemes(self):
+        oas2 = convert_oas3_to_oas2({
+            "servers": [{"url": "http://example.test/api/"}, {"url": "https://example.test/api/"}],
+            "components": {"securitySchemes": {
+                "api_key": {"type": "apiKey", "in": "header", "name": "X-Algo-API-Token"},
+                "basic_auth": {"type": "http", "scheme": "basic"},
+                "bearer_auth": {"type": "http", "scheme": "bearer"},
+            }},
+            "security": [{"api_key": []}],
+        })
+        self.assertEqual(oas2["host"], "example.test")
+        self.assertEqual(oas2["basePath"], "/api/")
+        self.assertEqual(oas2["schemes"], ["http", "https"])
+        self.assertEqual(oas2["securityDefinitions"]["api_key"]["type"], "apiKey")
+        self.assertEqual(oas2["securityDefinitions"]["basic_auth"], {"type": "basic"})
+        self.assertEqual(oas2["securityDefinitions"]["bearer_auth"], {"type": "apiKey", "in": "header", "name": "Authorization"})
+        self.assertEqual(oas2["security"], [{"api_key": []}])
+
+    def test_defaults_servers_to_http_and_https(self):
+        oas2 = convert_oas3_to_oas2({})
+        self.assertEqual(oas2["schemes"], ["http", "https"])
+        self.assertEqual(oas2["host"], "localhost")
+
+
+if __name__ == "__main__":
+    unittest.main()
