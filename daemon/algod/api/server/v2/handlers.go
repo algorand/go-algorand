@@ -1231,6 +1231,19 @@ func rejectOnCurveLogicSigPrograms(txgroup []transactions.SignedTxn) error {
 
 func enforceOffCurveAuthorizers(txgroup []transactions.SignedTxn) error {
 	for txnIdx, stxn := range txgroup {
+		msig := stxn.Msig
+		if msig.Blank() && stxn.Lsig.HasProgram() {
+			msig = stxn.Lsig.LMsig
+		}
+		// Version 1 multisig addresses were never chosen to be off-curve, and are not checked.
+		if msig.Version == 2 {
+			// Address returns no error for version 2.
+			authorizer, _ := msig.Address()
+			if !authorizer.IsOffEd25519Curve() {
+				return fmt.Errorf("transaction %d: version 2 multisig authorizer address %s is an Edwards25519 curve point", txnIdx, authorizer)
+			}
+		}
+
 		sksig := stxn.SKsig
 		if sksig.Blank() && stxn.Lsig.HasProgram() {
 			sksig = stxn.Lsig.SKsig
