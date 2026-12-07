@@ -20,7 +20,11 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +38,7 @@ import (
 	"github.com/algorand/go-algorand/crypto/merklearray"
 	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/crypto/stateproof"
+	"github.com/algorand/go-algorand/daemon/algod/api/server/common"
 	"github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
@@ -507,5 +512,244 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		decodeStrictJSON(t, raw, &m)
 		require.NotNil(t, m.Version)
 		require.Equal(t, uint64(cfg.Version), *m.Version)
+	})
+}
+
+func loadSpecJSON(t *testing.T, relPath string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", relPath))
+	require.NoError(t, err)
+	var spec map[string]any
+	require.NoError(t, json.Unmarshal(data, &spec))
+	return spec
+}
+
+func nestedMap(t *testing.T, root map[string]any, keys ...string) map[string]any {
+	t.Helper()
+	cur := root
+	for _, k := range keys {
+		next, ok := cur[k].(map[string]any)
+		require.True(t, ok, "expected object at key %q in path %v", k, keys)
+		cur = next
+	}
+	return cur
+}
+
+func enumStrings(t *testing.T, schema map[string]any) []string {
+	t.Helper()
+	raw, ok := schema["enum"].([]any)
+	require.True(t, ok, "expected enum slice in schema %v", schema)
+	out := make([]string, len(raw))
+	for i, v := range raw {
+		s, ok := v.(string)
+		require.True(t, ok, "expected string enum value, got %T", v)
+		out[i] = s
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestOpenAPIEnumsInSync verifies that protocol enum lists in algod.oas3.yml
+// match the canonical Go definitions (TxType, basics.Status, SignedTxn sig types).
+func TestOpenAPIEnumsInSync(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	oas3 := loadSpecJSON(t, "algod.oas3.yml")
+
+	t.Run("TxType", func(t *testing.T) {
+		var expected []string
+		for _, name := range logic.TxnTypeNames {
+			if name == string(protocol.UnknownTx) {
+				continue
+			}
+			expected = append(expected, name)
+		}
+		slices.Sort(expected)
+
+		txnTypeSchema := nestedMap(t, oas3, "components", "schemas", "Transaction", "properties", "type")
+		require.Equal(t, expected, enumStrings(t, txnTypeSchema), "Transaction.type enum out of sync with logic.TxnTypeNames")
+
+		paramTypeSchema := nestedMap(t, oas3, "components", "parameters", "tx-type", "schema")
+		require.Equal(t, expected, enumStrings(t, paramTypeSchema), "parameters.tx-type enum out of sync with logic.TxnTypeNames")
+	})
+
+	t.Run("AccountStatus", func(t *testing.T) {
+		var expected []string
+		for s := basics.Status(0); s.String() != ""; s++ {
+			expected = append(expected, s.String())
+		}
+		slices.Sort(expected)
+
+		statusSchema := nestedMap(t, oas3, "components", "schemas", "Account", "properties", "status")
+		require.Equal(t, expected, enumStrings(t, statusSchema), "Account.status enum out of sync with basics.Status")
+	})
+
+	t.Run("SigType", func(t *testing.T) {
+		stxnFields := make(map[string]reflect.Type)
+		collectWireFields(reflect.TypeFor[transactions.SignedTxn](), "codec", stxnFields)
+		var expected []string
+		for tag := range stxnFields {
+			if tag == "txn" || tag == "sgnr" {
+				continue
+			}
+			expected = append(expected, tag)
+		}
+		slices.Sort(expected)
+
+		acctSigSchema := nestedMap(t, oas3, "components", "schemas", "Account", "properties", "sig-type")
+		require.Equal(t, expected, enumStrings(t, acctSigSchema), "Account.sig-type enum out of sync with transactions.SignedTxn")
+
+		paramSigSchema := nestedMap(t, oas3, "components", "parameters", "sig-type", "schema")
+		require.Equal(t, expected, enumStrings(t, paramSigSchema), "parameters.sig-type enum out of sync with transactions.SignedTxn")
+	})
+}
+
+func mapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// TestOpenAPISpecValidity enforces typing and structural invariants on both
+// algod.oas3.yml (OpenAPI 3.1 source of truth) and generated algod.oas2.json.
+func TestOpenAPISpecValidity(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	oas3 := loadSpecJSON(t, "algod.oas3.yml")
+	oas2 := loadSpecJSON(t, "algod.oas2.json")
+
+	require.Equal(t, "3.1.0", oas3["openapi"])
+	require.NotContains(t, oas3, "x-original-swagger-version")
+	require.Equal(t, "2.0", oas2["swagger"])
+
+	// Verify OAS3 and generated OAS2 have matching top-level collections.
+	oas3Paths := nestedMap(t, oas3, "paths")
+	oas2Paths := nestedMap(t, oas2, "paths")
+	require.Equal(t, mapKeys(oas3Paths), mapKeys(oas2Paths), "OAS3 and OAS2 paths differ")
+	require.Equal(t,
+		mapKeys(nestedMap(t, oas3, "components", "schemas")),
+		mapKeys(nestedMap(t, oas2, "definitions")),
+		"OAS3 schemas and OAS2 definitions differ",
+	)
+	require.Equal(t,
+		mapKeys(nestedMap(t, oas3, "components", "parameters")),
+		mapKeys(nestedMap(t, oas2, "parameters")),
+		"OAS3 and OAS2 parameters differ",
+	)
+	require.Equal(t,
+		mapKeys(nestedMap(t, oas3, "components", "responses")),
+		mapKeys(nestedMap(t, oas2, "responses")),
+		"OAS3 and OAS2 responses differ",
+	)
+
+	// Every common route (except CORS OPTIONS) must be documented in algod.oas3.yml.
+	for _, route := range common.Routes {
+		if route.Method == "OPTIONS" {
+			continue
+		}
+		pathItem, ok := oas3Paths[route.Path].(map[string]any)
+		require.True(t, ok, "common route %s %s missing from algod.oas3.yml", route.Method, route.Path)
+		_, ok = pathItem[strings.ToLower(route.Method)]
+		require.True(t, ok, "method %s missing on path %s in algod.oas3.yml", route.Method, route.Path)
+	}
+
+	checkResponses := func(t *testing.T, paths map[string]any) {
+		t.Helper()
+		for pathKey, rawItem := range paths {
+			item, ok := rawItem.(map[string]any)
+			require.True(t, ok)
+			for method, rawOp := range item {
+				if method == "parameters" {
+					continue
+				}
+				op, ok := rawOp.(map[string]any)
+				require.True(t, ok)
+				responses, ok := op["responses"].(map[string]any)
+				require.True(t, ok, "%s %s missing responses", method, pathKey)
+				require.NotEmpty(t, responses, "%s %s has empty responses", method, pathKey)
+				for code, rawResp := range responses {
+					resp, ok := rawResp.(map[string]any)
+					require.True(t, ok)
+					_, hasType := resp["type"]
+					require.False(t, hasType, "%s %s response %s must not have top-level 'type'", method, pathKey, code)
+					if _, hasRef := resp["$ref"]; !hasRef {
+						_, hasDesc := resp["description"]
+						require.True(t, hasDesc, "%s %s response %s missing description", method, pathKey, code)
+					}
+				}
+			}
+		}
+	}
+
+	var walkSpec func(t *testing.T, v any, path string, isOAS2 bool)
+	walkSpec = func(t *testing.T, v any, path string, isOAS2 bool) {
+		t.Helper()
+		switch node := v.(type) {
+		case map[string]any:
+			if ref, hasRef := node["$ref"]; hasRef {
+				if isOAS2 {
+					require.Len(t, node, 1, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
+					require.NotContains(t, ref, "#/components/", "OAS2 $ref at %s still points to #/components/", path)
+				}
+			}
+			if isOAS2 && !strings.HasSuffix(path, ".properties") {
+				for _, forbidden := range []string{"requestBody", "content", "style", "explode", "nullable", "const"} {
+					_, found := node[forbidden]
+					require.False(t, found, "OAS2 contains OAS3-only key %q at %s", forbidden, path)
+				}
+			}
+			if typ, ok := node["type"].(string); ok {
+				require.NotEqual(t, "number", typ, "disallowed 'number' type at %s; use 'integer' with format", path)
+				if typ == "integer" {
+					_, hasFmt := node["format"].(string)
+					require.True(t, hasFmt, "integer at %s must specify format (e.g. uint64 or int64)", path)
+				}
+				if typ == "object" {
+					_, hasProps := node["properties"]
+					_, hasAddl := node["additionalProperties"]
+					_, hasRef := node["$ref"]
+					require.True(t, hasProps || hasAddl || hasRef,
+						"untyped object at %s must declare properties or additionalProperties", path)
+				}
+				if typ == "array" {
+					_, hasItems := node["items"]
+					require.True(t, hasItems, "array at %s must declare items", path)
+				}
+			}
+			for k, child := range node {
+				walkSpec(t, child, path+"."+k, isOAS2)
+			}
+		case []any:
+			for i, child := range node {
+				walkSpec(t, child, fmt.Sprintf("%s[%d]", path, i), isOAS2)
+			}
+		}
+	}
+
+	t.Run("OAS3", func(t *testing.T) {
+		checkResponses(t, oas3Paths)
+		for name, rawResp := range nestedMap(t, oas3, "components", "responses") {
+			resp, ok := rawResp.(map[string]any)
+			require.True(t, ok)
+			_, hasDesc := resp["description"]
+			require.True(t, hasDesc, "components.responses.%s missing description", name)
+		}
+		walkSpec(t, oas3, "oas3", false)
+	})
+
+	t.Run("OAS2", func(t *testing.T) {
+		checkResponses(t, oas2Paths)
+		for name, rawResp := range nestedMap(t, oas2, "responses") {
+			resp, ok := rawResp.(map[string]any)
+			require.True(t, ok)
+			_, hasDesc := resp["description"]
+			require.True(t, hasDesc, "responses.%s missing description", name)
+		}
+		walkSpec(t, oas2, "oas2", true)
 	})
 }

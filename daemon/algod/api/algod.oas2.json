@@ -118,11 +118,11 @@
           "type": "string"
         },
         "status": {
-          "description": "\\[onl\\] delegation status of the account's MicroAlgos\n* Offline - indicates that the associated account is delegated.\n*  Online  - indicates that the associated account used as part of the delegation pool.\n*   NotParticipating - indicates that the associated account is neither a delegator nor a delegate.",
+          "description": "\\[onl\\] delegation status of the account's MicroAlgos\n* Offline - indicates that the associated account is delegated.\n*  Online  - indicates that the associated account used as part of the delegation pool.\n*   Not Participating - indicates that the associated account is neither a delegator nor a delegate.",
           "enum": [
             "Offline",
             "Online",
-            "NotParticipating"
+            "Not Participating"
           ],
           "type": "string",
           "x-go-type": "string"
@@ -6692,20 +6692,7 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "schema": {
-              "description": "An catchpoint abort response.",
-              "properties": {
-                "catchup-message": {
-                  "description": "Catchup abort response string",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "catchup-message"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/CatchpointAbortResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -6763,36 +6750,10 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "schema": {
-              "description": "An catchpoint start response.",
-              "properties": {
-                "catchup-message": {
-                  "description": "Catchup start response string",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "catchup-message"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/CatchpointStartResponse"
           },
           "201": {
-            "description": "",
-            "schema": {
-              "description": "An catchpoint start response.",
-              "properties": {
-                "catchup-message": {
-                  "description": "Catchup start response string",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "catchup-message"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/CatchpointStartResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -7992,165 +7953,7 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "schema": {
-              "description": "NodeStatus contains the information about a node status",
-              "properties": {
-                "catchpoint": {
-                  "description": "The current catchpoint that is being caught up to",
-                  "type": "string"
-                },
-                "catchpoint-acquired-blocks": {
-                  "description": "The number of blocks that have already been obtained by the node as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-processed-accounts": {
-                  "description": "The number of accounts from the current catchpoint that have been processed so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-processed-kvs": {
-                  "description": "The number of key-values (KVs) from the current catchpoint that have been processed so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-accounts": {
-                  "description": "The total number of accounts included in the current catchpoint",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-blocks": {
-                  "description": "The total number of blocks that are required to complete the current catchpoint catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-kvs": {
-                  "description": "The total number of key-values (KVs) included in the current catchpoint",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-verified-accounts": {
-                  "description": "The number of accounts from the current catchpoint that have been verified so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-verified-kvs": {
-                  "description": "The number of key-values (KVs) from the current catchpoint that have been verified so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchup-time": {
-                  "description": "CatchupTime in nanoseconds",
-                  "format": "int64",
-                  "type": "integer",
-                  "x-go-type": "int64"
-                },
-                "last-catchpoint": {
-                  "description": "The last catchpoint seen by the node",
-                  "type": "string"
-                },
-                "last-round": {
-                  "description": "LastRound indicates the last round seen",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "last-version": {
-                  "description": "LastVersion indicates the last consensus version supported",
-                  "type": "string"
-                },
-                "next-version": {
-                  "description": "NextVersion of consensus protocol to use",
-                  "type": "string"
-                },
-                "next-version-round": {
-                  "description": "NextVersionRound is the round at which the next consensus version will apply",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "next-version-supported": {
-                  "description": "NextVersionSupported indicates whether the next consensus version is supported by this node",
-                  "type": "boolean"
-                },
-                "stopped-at-unsupported-round": {
-                  "description": "StoppedAtUnsupportedRound indicates that the node does not support the new rounds and has stopped making progress",
-                  "type": "boolean"
-                },
-                "time-since-last-round": {
-                  "description": "TimeSinceLastRound in nanoseconds",
-                  "format": "int64",
-                  "type": "integer",
-                  "x-go-type": "int64"
-                },
-                "upgrade-delay": {
-                  "description": "Upgrade delay",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-next-protocol-vote-before": {
-                  "description": "Next protocol round",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-no-votes": {
-                  "description": "No votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-node-vote": {
-                  "description": "This node's upgrade vote",
-                  "type": "boolean"
-                },
-                "upgrade-vote-rounds": {
-                  "description": "Total voting rounds for current upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-votes": {
-                  "description": "Total votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-votes-required": {
-                  "description": "Yes votes required for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-yes-votes": {
-                  "description": "Yes votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "catchup-time",
-                "last-round",
-                "last-version",
-                "next-version",
-                "next-version-round",
-                "next-version-supported",
-                "stopped-at-unsupported-round",
-                "time-since-last-round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/NodeStatusResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -8196,165 +7999,7 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "schema": {
-              "description": "NodeStatus contains the information about a node status",
-              "properties": {
-                "catchpoint": {
-                  "description": "The current catchpoint that is being caught up to",
-                  "type": "string"
-                },
-                "catchpoint-acquired-blocks": {
-                  "description": "The number of blocks that have already been obtained by the node as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-processed-accounts": {
-                  "description": "The number of accounts from the current catchpoint that have been processed so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-processed-kvs": {
-                  "description": "The number of key-values (KVs) from the current catchpoint that have been processed so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-accounts": {
-                  "description": "The total number of accounts included in the current catchpoint",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-blocks": {
-                  "description": "The total number of blocks that are required to complete the current catchpoint catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-total-kvs": {
-                  "description": "The total number of key-values (KVs) included in the current catchpoint",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-verified-accounts": {
-                  "description": "The number of accounts from the current catchpoint that have been verified so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchpoint-verified-kvs": {
-                  "description": "The number of key-values (KVs) from the current catchpoint that have been verified so far as part of the catchup",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "catchup-time": {
-                  "description": "CatchupTime in nanoseconds",
-                  "format": "int64",
-                  "type": "integer",
-                  "x-go-type": "int64"
-                },
-                "last-catchpoint": {
-                  "description": "The last catchpoint seen by the node",
-                  "type": "string"
-                },
-                "last-round": {
-                  "description": "LastRound indicates the last round seen",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "last-version": {
-                  "description": "LastVersion indicates the last consensus version supported",
-                  "type": "string"
-                },
-                "next-version": {
-                  "description": "NextVersion of consensus protocol to use",
-                  "type": "string"
-                },
-                "next-version-round": {
-                  "description": "NextVersionRound is the round at which the next consensus version will apply",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "next-version-supported": {
-                  "description": "NextVersionSupported indicates whether the next consensus version is supported by this node",
-                  "type": "boolean"
-                },
-                "stopped-at-unsupported-round": {
-                  "description": "StoppedAtUnsupportedRound indicates that the node does not support the new rounds and has stopped making progress",
-                  "type": "boolean"
-                },
-                "time-since-last-round": {
-                  "description": "TimeSinceLastRound in nanoseconds",
-                  "format": "int64",
-                  "type": "integer",
-                  "x-go-type": "int64"
-                },
-                "upgrade-delay": {
-                  "description": "Upgrade delay",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-next-protocol-vote-before": {
-                  "description": "Next protocol round",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-no-votes": {
-                  "description": "No votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-node-vote": {
-                  "description": "This node's upgrade vote",
-                  "type": "boolean"
-                },
-                "upgrade-vote-rounds": {
-                  "description": "Total voting rounds for current upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-votes": {
-                  "description": "Total votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-votes-required": {
-                  "description": "Yes votes required for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "upgrade-yes-votes": {
-                  "description": "Yes votes cast for consensus upgrade",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "catchup-time",
-                "last-round",
-                "last-version",
-                "next-version",
-                "next-version-round",
-                "next-version-supported",
-                "stopped-at-unsupported-round",
-                "time-since-last-round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/NodeStatusResponse"
           },
           "400": {
             "description": "Bad Request -- number must be non-negative integer",
@@ -9283,7 +8928,7 @@
       }
     },
     "CatchpointAbortResponse": {
-      "description": "",
+      "description": "A catchpoint abort response.",
       "schema": {
         "description": "An catchpoint abort response.",
         "properties": {
@@ -9299,7 +8944,7 @@
       }
     },
     "CatchpointStartResponse": {
-      "description": "",
+      "description": "A catchpoint start response.",
       "schema": {
         "description": "An catchpoint start response.",
         "properties": {
@@ -9428,7 +9073,7 @@
       }
     },
     "NodeStatusResponse": {
-      "description": "",
+      "description": "NodeStatus contains the information about a node status.",
       "schema": {
         "description": "NodeStatus contains the information about a node status",
         "properties": {
