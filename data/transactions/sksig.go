@@ -196,6 +196,13 @@ func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Has
 	if err != nil {
 		return err
 	}
+	return p.batchPrep(verifier, message, batch)
+}
+
+// batchPrep enqueues the signature of p into batch when verifier is a
+// crypto.SigSchemeBatchPreparer, or verifies it in place otherwise. verifier is the one
+// that validateForVerification returned for p.
+func (p SaltedKeySig) batchPrep(verifier crypto.SigSchemeVerifier, message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	if preparer, ok := verifier.(crypto.SigSchemeBatchPreparer); ok {
 		return preparer.BatchPrep(message, p.PublicKey, p.Signature, batch)
 	}

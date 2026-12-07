@@ -22,6 +22,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
@@ -40,6 +41,9 @@ var (
 
 var errUnknownVersion = errors.New("unknown version")
 var errUnsupportedField = errors.New("field not supported by the multisig version")
+var errSubsigLogicSig = errors.New("logic signature in a multisig subsig")
+var errMultisigWeight = errors.New("signed weight below the multisig threshold")
+var errMultisigTooLarge = errors.New("multisig larger than the protocol allows")
 
 // MultisigSubsig is a struct that holds a pair of public key and signatures.
 // signatures may be empty
@@ -373,6 +377,83 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		}
 	}
 	return nil
+}
+
+// MultisigV2BatchPrep checks that msig, a version 2 multisig, authorizes msg for addr under
+// proto. The checks run from the cheapest to the costliest. The signatures come last: those
+// of a crypto.SigSchemeBatchPreparer are enqueued into batch, the others verified in place.
+func MultisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
+	if !proto.MultisigV2Enabled() || msig.Version != 2 {
+		return errUnknownVersion
+	}
+	// A zero threshold would let a multisig without any SKsig authorize.
+	if msig.Threshold == 0 {
+		return errInvalidThreshold
+	}
+	if len(msig.Subsigs) > maxMultisig {
+		return errInvalidNumberOfSignature
+	}
+
+	// Only a subsig that holds an SKsig signs and adds its weight.
+	var weight uint64
+	for i := range msig.Subsigs {
+		subsig := &msig.Subsigs[i]
+		if !subsig.Sig.Blank() {
+			return errUnsupportedField
+		}
+		if subsig.SKsig.Blank() {
+			continue
+		}
+		if subsig.SKsig.IsLogicSig() {
+			return errSubsigLogicSig
+		}
+		// A subsig weighs its ExtraWeight plus 1. The sums saturate at math.MaxUint64, which
+		// no threshold exceeds.
+		weight = basics.AddSaturate(weight, basics.AddSaturate(subsig.ExtraWeight, 1))
+	}
+	if weight < msig.Threshold {
+		return errMultisigWeight
+	}
+
+	if uint64(msig.encodedLength()) > proto.MaxMultisigV2Size {
+		return errMultisigTooLarge
+	}
+
+	if addr != multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs) {
+		return errInvalidAddress
+	}
+
+	// Every SKsig is validated before any signature is verified, so that one that does not
+	// derive the Key of its subsig is rejected without verifying the signatures before it.
+	verifiers := make([]crypto.SigSchemeVerifier, len(msig.Subsigs))
+	for i := range msig.Subsigs {
+		subsig := &msig.Subsigs[i]
+		if subsig.SKsig.Blank() {
+			continue
+		}
+		verifier, err := subsig.SKsig.validateForVerification(proto, basics.Address(subsig.Key))
+		if err != nil {
+			return err
+		}
+		verifiers[i] = verifier
+	}
+	for i, verifier := range verifiers {
+		if verifier == nil {
+			continue
+		}
+		if err := msig.Subsigs[i].SKsig.batchPrep(verifier, msg, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// encodedLength returns the length in bytes of the canonical encoding of msig.
+func (msig MultisigSig) encodedLength() int {
+	buf := protocol.GetEncodingBuf()
+	enc := msig.MarshalMsg(buf.Bytes())
+	defer protocol.PutEncodingBuf(buf.Update(enc))
+	return len(enc)
 }
 
 // MultisigAdd adds unisig to an existing msig

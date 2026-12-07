@@ -25,8 +25,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
@@ -342,6 +344,356 @@ func TestMultisigV2NotVerifiedAsVersion1(t *testing.T) {
 	require.ErrorIs(t, err, errUnknownVersion)
 	_, err = MultisigAddrGenWithSubsigs(2, msig.Threshold, msig.Subsigs)
 	require.ErrorIs(t, err, errUnknownVersion)
+}
+
+// multisigV2Subsig returns the subsig that lists acct in a version 2 multisig, without an
+// SKsig. Its Key is the salted address of acct.
+func multisigV2Subsig(acct basics_testing.SaltedKeySigTestAccount, extraWeight uint64) MultisigSubsig {
+	return MultisigSubsig{Key: crypto.PublicKey(acct.Address), ExtraWeight: extraWeight}
+}
+
+// multisigV2SKsig returns the SKsig of acct over msg.
+func multisigV2SKsig(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, msg crypto.Hashable) SaltedKeySig {
+	t.Helper()
+	signature, err := acct.Signer.Sign(msg)
+	require.NoError(t, err)
+	return SaltedKeySig{Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: signature}
+}
+
+// multisigV2Verify runs MultisigV2BatchPrep and then verifies the batch. The address is the
+// one msig derives, so that a test which changes msig fails for that change alone.
+func multisigV2Verify(proto config.ConsensusParams, msg crypto.Hashable, msig MultisigSig) error {
+	batch := crypto.MakeBatchVerifier()
+	addr := multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs)
+	if err := MultisigV2BatchPrep(proto, msg, addr, msig, batch); err != nil {
+		return err
+	}
+	return batch.Verify()
+}
+
+// The SKsig of every scheme authorizes a version 2 multisig: alone in a 1-of-1, and together
+// in one multisig that needs them all.
+func TestMultisigV2BatchPrep(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	msg := multisigTestMessage("test: txid 1000")
+	otherMsg := multisigTestMessage("test: txid 1001")
+
+	all := MultisigSig{Version: 2, Salt: 3, Threshold: uint64(len(basics_testing.SigSchemeTests))}
+	batched := 0
+	for i, scheme := range basics_testing.SigSchemeTests {
+		acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i), scheme.Scheme)
+		subsig := multisigV2Subsig(acct, 0)
+		subsig.SKsig = multisigV2SKsig(t, acct, msg)
+		all.Subsigs = append(all.Subsigs, subsig)
+		if subsig.SKsig.Batched() {
+			batched++
+		}
+
+		t.Run(scheme.Name, func(t *testing.T) {
+			msig := MultisigSig{Version: 2, Threshold: 1, Subsigs: []MultisigSubsig{subsig}}
+			require.NoError(t, multisigV2Verify(proto, msg, msig))
+
+			// The signature is over msg. That of a batched scheme fails with the batch.
+			invalid := crypto.ErrSigInvalid
+			if subsig.SKsig.Batched() {
+				invalid = crypto.ErrBatchHasFailedSigs
+			}
+			require.ErrorIs(t, multisigV2Verify(proto, otherMsg, msig), invalid)
+		})
+	}
+	require.NoError(t, multisigV2Verify(proto, msg, all))
+
+	// The multisig that a node decodes from the canonical encoding verifies as well.
+	var decoded MultisigSig
+	require.NoError(t, protocol.Decode(protocol.Encode(&all), &decoded))
+	require.True(t, all.Equal(decoded))
+	require.NoError(t, multisigV2Verify(proto, msg, decoded))
+
+	// The signatures of batched schemes wait in the batch; the others are verified in place.
+	addr, err := all.Address()
+	require.NoError(t, err)
+	batch := crypto.MakeBatchVerifier()
+	require.NoError(t, MultisigV2BatchPrep(proto, msg, addr, all, batch))
+	require.NotZero(t, batched)
+	require.Equal(t, batched, batch.GetNumberOfEnqueuedSignatures())
+	require.NoError(t, batch.Verify())
+
+	// MultisigBatchPrep stays version 1 only.
+	require.ErrorIs(t, MultisigVerify(msg, crypto.Digest(addr), all), errUnknownVersion)
+}
+
+// The subsigs that hold an SKsig must weigh at least the threshold. A subsig weighs its
+// ExtraWeight plus 1.
+func TestMultisigV2Weights(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	msg := multisigTestMessage("test: txid 1000")
+
+	schemes := []protocol.SigScheme{
+		protocol.SigSchemeEd25519, protocol.SigSchemeFalcon512, protocol.SigSchemeFalcon1024, protocol.SigSchemeMLDSA44,
+	}
+	accts := make([]basics_testing.SaltedKeySigTestAccount, len(schemes))
+	sksigs := make([]SaltedKeySig, len(schemes))
+	for i, scheme := range schemes {
+		accts[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i), scheme)
+		sksigs[i] = multisigV2SKsig(t, accts[i], msg)
+	}
+	// multisig returns a multisig with one subsig per extra weight, of which those listed
+	// in signers hold an SKsig.
+	multisig := func(threshold uint64, extraWeights []uint64, signers ...int) MultisigSig {
+		msig := MultisigSig{Version: 2, Threshold: threshold}
+		for i, extraWeight := range extraWeights {
+			msig.Subsigs = append(msig.Subsigs, multisigV2Subsig(accts[i], extraWeight))
+		}
+		for _, i := range signers {
+			msig.Subsigs[i].SKsig = sksigs[i]
+		}
+		return msig
+	}
+
+	// a threshold of 3 over the weights 1, 1, 2 and 1
+	extraWeights := []uint64{0, 0, 1, 0}
+	for _, signers := range [][]int{{0, 2}, {1, 2}, {2, 3}, {0, 1, 3}, {0, 1, 2, 3}} {
+		require.NoError(t, multisigV2Verify(proto, msg, multisig(3, extraWeights, signers...)), "signers %v", signers)
+	}
+	for _, signers := range [][]int{{}, {2}, {0, 1}, {1, 3}} {
+		err := multisigV2Verify(proto, msg, multisig(3, extraWeights, signers...))
+		require.ErrorIs(t, err, errMultisigWeight, "signers %v", signers)
+	}
+
+	// The weights are summed without wrapping around math.MaxUint64.
+	const maxUint64 = math.MaxUint64
+	for _, tc := range []struct {
+		name         string
+		threshold    uint64
+		extraWeights []uint64
+		signers      []int
+		valid        bool
+	}{
+		{"a weight of 2^64 reaches the largest threshold", maxUint64, []uint64{maxUint64}, []int{0}, true},
+		{"a weight of 2^64-1 reaches it", maxUint64, []uint64{maxUint64 - 1}, []int{0}, true},
+		{"a weight of 2^64-2 does not", maxUint64, []uint64{maxUint64 - 2}, []int{0}, false},
+		{"weights of 2^64-2 and 1 reach it", maxUint64, []uint64{maxUint64 - 2, 0}, []int{0, 1}, true},
+		{"two weights of 2^64 reach it", maxUint64, []uint64{maxUint64, maxUint64}, []int{0, 1}, true},
+		{"two weights of 2^64-1 reach it", maxUint64, []uint64{maxUint64 - 1, maxUint64 - 1}, []int{0, 1}, true},
+		{"a subsig without an SKsig adds no weight", 2, []uint64{maxUint64, 0}, []int{1}, false},
+	} {
+		err := multisigV2Verify(proto, msg, multisig(tc.threshold, tc.extraWeights, tc.signers...))
+		if tc.valid {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.ErrorIs(t, err, errMultisigWeight, tc.name)
+		}
+	}
+}
+
+// Each rule of version 2 rejects a multisig that is valid but for that rule.
+func TestMultisigV2Rejects(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	future := config.Consensus[protocol.ConsensusFuture]
+	msg := multisigTestMessage("test: txid 1000")
+	otherMsg := multisigTestMessage("test: txid 1001")
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeFalcon512)
+	unsigned := basics_testing.MakeSaltedKeySigTestAccount(t, 3, protocol.SigSchemeEd25519)
+	stranger := basics_testing.MakeSaltedKeySigTestAccount(t, 4, protocol.SigSchemeEd25519)
+
+	// valid is a 2-of-3 whose first two subsigs sign.
+	valid := MultisigSig{Version: 2, Threshold: 2, Subsigs: []MultisigSubsig{
+		multisigV2Subsig(ed, 0), multisigV2Subsig(falcon, 0), multisigV2Subsig(unsigned, 0),
+	}}
+	valid.Subsigs[0].SKsig = multisigV2SKsig(t, ed, msg)
+	valid.Subsigs[1].SKsig = multisigV2SKsig(t, falcon, msg)
+	require.NoError(t, multisigV2Verify(future, msg, valid))
+
+	// A subsig that holds a logic signature, with the program as its public key.
+	program := []byte{0x0e, 0x81, 0x01} // #pragma version 14; pushint 1
+	lsig := SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, PublicKey: program}
+	lsigSubsig := MultisigSubsig{Key: crypto.PublicKey(lsig.Address()), SKsig: lsig}
+	require.NoError(t, lsig.ValidateEnvelope(future, lsig.Address()))
+
+	for _, tc := range []struct {
+		name   string
+		change func(*MultisigSig)
+		err    error
+	}{
+		{"version 0", func(m *MultisigSig) { m.Version = 0 }, errUnknownVersion},
+		{"version 1", func(m *MultisigSig) { m.Version = 1 }, errUnknownVersion},
+		{"version 3", func(m *MultisigSig) { m.Version = 3 }, errUnknownVersion},
+		{"zero threshold", func(m *MultisigSig) { m.Threshold = 0 }, errInvalidThreshold},
+		{"one subsig more than a multisig holds", func(m *MultisigSig) {
+			m.Subsigs = append(m.Subsigs, make([]MultisigSubsig, maxMultisig+1-len(m.Subsigs))...)
+		}, errInvalidNumberOfSignature},
+		{"Sig in a subsig that signs", func(m *MultisigSig) { m.Subsigs[0].Sig[0] = 1 }, errUnsupportedField},
+		{"Sig in a subsig that does not sign", func(m *MultisigSig) { m.Subsigs[2].Sig[0] = 1 }, errUnsupportedField},
+		{"logic signature", func(m *MultisigSig) { m.Subsigs[2] = lsigSubsig }, errSubsigLogicSig},
+		{"threshold above the weight that signs", func(m *MultisigSig) { m.Threshold = 3 }, errMultisigWeight},
+		{"one SKsig missing", func(m *MultisigSig) { m.Subsigs[1].SKsig = SaltedKeySig{} }, errMultisigWeight},
+		{"SKsig of a key that is not the subsig's", func(m *MultisigSig) {
+			m.Subsigs[0].SKsig = multisigV2SKsig(t, stranger, msg)
+		}, errSaltedKeySigAuthorizerMismatch},
+		{"SKsig with another salt", func(m *MultisigSig) { m.Subsigs[0].SKsig.Salt++ }, errSaltedKeySigAuthorizerMismatch},
+		{"SKsig with another scheme", func(m *MultisigSig) {
+			m.Subsigs[0].SKsig.Scheme = protocol.SigSchemeFalcon512
+		}, errSaltedKeySigAuthorizerMismatch},
+		{"unknown scheme", func(m *MultisigSig) {
+			m.Subsigs[0].SKsig.Scheme = protocol.SigScheme{'x', '1'}
+		}, ErrSigSchemeNotSupported},
+		{"SKsig without a signature", func(m *MultisigSig) { m.Subsigs[0].SKsig.Signature = nil }, errSaltedKeySigEmpty},
+		{"public key too large for its scheme", func(m *MultisigSig) {
+			m.Subsigs[0].SKsig.PublicKey = make([]byte, len(ed.PublicKey)+1)
+		}, errSaltedKeySigTooLarge},
+		{"signature over another message, verified in place", func(m *MultisigSig) {
+			m.Subsigs[1].SKsig = multisigV2SKsig(t, falcon, otherMsg)
+		}, crypto.ErrSigInvalid},
+		{"signature over another message, batched", func(m *MultisigSig) {
+			m.Subsigs[0].SKsig = multisigV2SKsig(t, ed, otherMsg)
+		}, crypto.ErrBatchHasFailedSigs},
+	} {
+		msig := valid
+		msig.Subsigs = slices.Clone(valid.Subsigs)
+		tc.change(&msig)
+		require.ErrorIs(t, multisigV2Verify(future, msg, msig), tc.err, tc.name)
+	}
+
+	// As many subsigs as a multisig holds are valid.
+	full := valid
+	full.Subsigs = append(slices.Clone(valid.Subsigs), make([]MultisigSubsig, maxMultisig-len(valid.Subsigs))...)
+	require.NoError(t, multisigV2Verify(future, msg, full))
+
+	// The address is the one the multisig derives, not that of the same multisig with another salt.
+	addr, err := valid.Address()
+	require.NoError(t, err)
+	require.NoError(t, MultisigV2BatchPrep(future, msg, addr, valid, crypto.MakeBatchVerifier()))
+	salted := valid
+	salted.Salt++
+	saltedAddr, err := salted.Address()
+	require.NoError(t, err)
+	require.ErrorIs(t, MultisigV2BatchPrep(future, msg, saltedAddr, valid, crypto.MakeBatchVerifier()), errInvalidAddress)
+
+	// The canonical encoding is at most MaxMultisigV2Size.
+	size := uint64(len(protocol.Encode(&valid)))
+	require.EqualValues(t, size, valid.encodedLength())
+	proto := future
+	proto.MaxMultisigV2Size = size
+	require.NoError(t, multisigV2Verify(proto, msg, valid))
+	proto.MaxMultisigV2Size = size - 1
+	require.ErrorIs(t, multisigV2Verify(proto, msg, valid), errMultisigTooLarge)
+
+	// The scheme of an SKsig is enabled.
+	proto = future
+	proto.EnableSigSchemeFalcon512 = false
+	require.ErrorIs(t, multisigV2Verify(proto, msg, valid), ErrSigSchemeNotEnabled)
+
+	// A protocol without a MaxMultisigV2Size has no version 2.
+	for version, proto := range config.Consensus {
+		if !proto.MultisigV2Enabled() {
+			require.ErrorIs(t, multisigV2Verify(proto, msg, valid), errUnknownVersion, version)
+		}
+	}
+}
+
+// A subsig without an SKsig is not checked: whatever it holds, the multisig is valid when
+// the subsigs that sign reach the threshold.
+func TestMultisigV2SubsigsWithoutSKsig(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	msg := multisigTestMessage("test: txid 1000")
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeFalcon512)
+	// signed returns the subsig of acct with its SKsig over msg.
+	signed := func(acct basics_testing.SaltedKeySigTestAccount, extraWeight uint64) MultisigSubsig {
+		subsig := multisigV2Subsig(acct, extraWeight)
+		subsig.SKsig = multisigV2SKsig(t, acct, msg)
+		return subsig
+	}
+
+	signers := []MultisigSubsig{signed(ed, 0), signed(falcon, 0)}
+	for name, subsig := range map[string]MultisigSubsig{
+		"empty":                      {},
+		"key alone":                  {Key: repeatedKey(1)},
+		"extra weight alone":         {ExtraWeight: 1},
+		"largest extra weight":       {Key: repeatedKey(1), ExtraWeight: math.MaxUint64},
+		"key of a subsig that signs": multisigV2Subsig(ed, 0),
+	} {
+		// in every position, the first included
+		for i := range len(signers) + 1 {
+			msig := MultisigSig{Version: 2, Threshold: 2, Subsigs: slices.Insert(slices.Clone(signers), i, subsig)}
+			require.NoError(t, multisigV2Verify(proto, msg, msig), "%s in position %d", name, i)
+		}
+	}
+
+	// A key listed twice signs for both subsigs and has the weight of both.
+	twice := MultisigSig{Version: 2, Threshold: 3, Subsigs: []MultisigSubsig{signed(ed, 0), signed(ed, 1)}}
+	require.NoError(t, multisigV2Verify(proto, msg, twice))
+	twice.Subsigs[0].SKsig = SaltedKeySig{}
+	require.ErrorIs(t, multisigV2Verify(proto, msg, twice), errMultisigWeight)
+
+	// No rule refuses a threshold above the weight of all subsigs. Such a multisig lacks
+	// weight even when every subsig signs.
+	unreachable := MultisigSig{Version: 2, Threshold: 3, Subsigs: signers}
+	require.ErrorIs(t, multisigV2Verify(proto, msg, unreachable), errMultisigWeight)
+}
+
+// The checks run from the cheapest to the costliest. Of two faults, MultisigV2BatchPrep
+// returns the error of the one that takes less work to find, with no signature enqueued.
+func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	future := config.Consensus[protocol.ConsensusFuture]
+	smallCap := future
+	smallCap.MaxMultisigV2Size = 1
+	msg := multisigTestMessage("test: txid 1000")
+	otherMsg := multisigTestMessage("test: txid 1001")
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeFalcon512)
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeEd25519)
+	last := basics_testing.MakeSaltedKeySigTestAccount(t, 3, protocol.SigSchemeFalcon512)
+	stranger := basics_testing.MakeSaltedKeySigTestAccount(t, 4, protocol.SigSchemeFalcon512)
+
+	// valid is a 3-of-3: a signature verified in place, a batched one, and one in place.
+	valid := MultisigSig{Version: 2, Threshold: 3, Subsigs: []MultisigSubsig{
+		multisigV2Subsig(falcon, 0), multisigV2Subsig(ed, 0), multisigV2Subsig(last, 0),
+	}}
+	for i, acct := range []basics_testing.SaltedKeySigTestAccount{falcon, ed, last} {
+		valid.Subsigs[i].SKsig = multisigV2SKsig(t, acct, msg)
+	}
+	require.NoError(t, multisigV2Verify(future, msg, valid))
+	require.ErrorIs(t, multisigV2Verify(smallCap, msg, valid), errMultisigTooLarge)
+
+	for _, tc := range []struct {
+		name      string
+		proto     config.ConsensusParams
+		wrongAddr bool
+		change    func(*MultisigSig)
+		err       error
+	}{
+		{"zero threshold before the address", future, true, func(m *MultisigSig) { m.Threshold = 0 }, errInvalidThreshold},
+		{"weight before the size", smallCap, false, func(m *MultisigSig) { m.Subsigs[1].SKsig = SaltedKeySig{} }, errMultisigWeight},
+		{"size before the address", smallCap, true, func(*MultisigSig) {}, errMultisigTooLarge},
+		{"address before the SKsigs", future, true, func(m *MultisigSig) {
+			m.Subsigs[2].SKsig = multisigV2SKsig(t, stranger, msg)
+		}, errInvalidAddress},
+		{"every SKsig before the first signature", future, false, func(m *MultisigSig) {
+			m.Subsigs[0].SKsig = multisigV2SKsig(t, falcon, otherMsg)
+			m.Subsigs[2].SKsig = multisigV2SKsig(t, stranger, msg)
+		}, errSaltedKeySigAuthorizerMismatch},
+	} {
+		msig := valid
+		msig.Subsigs = slices.Clone(valid.Subsigs)
+		tc.change(&msig)
+		addr := multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs)
+		if tc.wrongAddr {
+			addr[0] ^= 1
+		}
+		batch := crypto.MakeBatchVerifier()
+		require.ErrorIs(t, MultisigV2BatchPrep(tc.proto, msg, addr, msig, batch), tc.err, tc.name)
+		require.Zero(t, batch.GetNumberOfEnqueuedSignatures(), tc.name)
+	}
 }
 
 // A threshold must fit the one byte it has in the address preimage, so that 258
