@@ -494,6 +494,85 @@ func TestP2PRemovePeerHoldsLockAcrossUnprotect(t *testing.T) {
 	require.Equal(t, newPeer, current, "replacement peer should remain mapped")
 }
 
+// TestP2PRemovePeerKeepsOpenPeer checks removePeer for a peer ID with two registered wsPeers.
+// A second gossip stream from one peer registers a second wsPeer, which takes the entry in
+// wsPeers and leaves the first one open. When the second one closes first, the first one must
+// be the peer's entry again: it still carries gossip, and the peer keeps its protection. The
+// entry goes, and the peer is unprotected, only when no open wsPeer of that ID is left.
+func TestP2PRemovePeerKeepsOpenPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	remotePeerID := peer.ID("12D3KooWRemotePeer")
+	otherPeerID := peer.ID("12D3KooWOtherPeer")
+	setup := func() (*P2PNetwork, *mockService, *wsPeer, *wsPeer) {
+		mockSvc := &mockService{id: peer.ID("12D3KooWSelfPeer")}
+		net := &P2PNetwork{
+			log:             logging.TestingLog(t),
+			service:         mockSvc,
+			wsPeers:         make(map[peer.ID]*wsPeer),
+			wsPeersToIDs:    make(map[*wsPeer]peer.ID),
+			identityTracker: noopIdentityTracker{},
+		}
+		first, second, other := &wsPeer{}, &wsPeer{}, &wsPeer{}
+		// as addPeer leaves them: the second wsPeer of the ID has the entry
+		net.wsPeers[remotePeerID] = second
+		net.wsPeersToIDs[first] = remotePeerID
+		net.wsPeersToIDs[second] = remotePeerID
+		net.wsPeers[otherPeerID] = other
+		net.wsPeersToIDs[other] = otherPeerID
+		return net, mockSvc, first, second
+	}
+	entry := func(net *P2PNetwork) *wsPeer {
+		net.wsPeersLock.RLock()
+		defer net.wsPeersLock.RUnlock()
+		return net.wsPeers[remotePeerID]
+	}
+
+	t.Run("newer closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		changes := net.wsPeersChangeCounter.Load()
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Same(t, first, entry(net), "the open wsPeer of the same peer did not take the entry back")
+		require.Zero(t, mockSvc.unprotectCalls.Load(), "a peer with an open wsPeer was unprotected")
+		require.Greater(t, net.wsPeersChangeCounter.Load(), changes)
+		require.NotContains(t, net.wsPeersToIDs, second)
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+		require.Len(t, net.wsPeers, 1, "another peer's entry changed")
+	})
+
+	t.Run("older closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Same(t, second, entry(net))
+		require.Zero(t, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+	})
+
+	t.Run("older is closing", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		// the first wsPeer has begun to close and has not reached removePeer yet
+		first.didSignalClose.Store(1)
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net), "a closing wsPeer took the entry")
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load(), "a wsPeer without the entry unprotected the peer")
+		require.Empty(t, net.wsPeersToIDs[first])
+	})
+}
+
 func TestP2PNetworkAddress(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
