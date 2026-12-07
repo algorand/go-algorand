@@ -301,7 +301,14 @@ func getNumberOfBatchableSigsInTxn(stx *transactions.SignedTxn, groupIndex int) 
 	case regularSig:
 		return 1, nil
 	case multiSig:
-		return uint64(stx.Msig.Signatures()), nil
+		// Verification enqueues a Sig, and an SKsig of a batched scheme.
+		sigs := 0
+		for i := range stx.Msig.Subsigs {
+			if !stx.Msig.Subsigs[i].Sig.Blank() || stx.Msig.Subsigs[i].SKsig.Batched() {
+				sigs++
+			}
+		}
+		return uint64(sigs), nil
 	case logicSig:
 		// Currently the sigs in here are not batched. Something to consider later.
 		return 0, nil

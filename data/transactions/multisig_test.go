@@ -640,6 +640,36 @@ func TestMultisigV2SubsigsWithoutSKsig(t *testing.T) {
 	require.ErrorIs(t, multisigV2Verify(proto, msg, unreachable), errMultisigWeight)
 }
 
+// Signatures counts the subsigs that sign in the version of the multisig. MultisigBatchPrep
+// compares it with the threshold of version 1, where an SKsig is not verified.
+func TestMultisigSignatures(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeFalcon512)
+
+	// One key of a version 1 multisig signs. The SKsigs of the other subsigs do not count.
+	_, v1 := oneOfN(t, 3, msg)
+	require.Equal(t, 1, v1.Signatures())
+	v1.Subsigs[1].SKsig = multisigV2SKsig(t, ed, msg)
+	v1.Subsigs[2].SKsig = multisigV2SKsig(t, falcon, msg)
+	require.Equal(t, 1, v1.Signatures())
+	// Any version but 2 counts as version 1 does.
+	v1.Version = 3
+	require.Equal(t, 1, v1.Signatures())
+
+	v2 := MultisigSig{Version: 2, Threshold: 2, Subsigs: []MultisigSubsig{
+		multisigV2Subsig(ed, 0), multisigV2Subsig(falcon, 0), multisigV2Subsig(ed, 0)}}
+	require.Zero(t, v2.Signatures())
+	v2.Subsigs[0].SKsig = multisigV2SKsig(t, ed, msg)
+	v2.Subsigs[1].SKsig = multisigV2SKsig(t, falcon, msg)
+	require.Equal(t, 2, v2.Signatures())
+	// A Sig in the third subsig does not count.
+	v2.Subsigs[2].Sig = v1.Subsigs[0].Sig
+	require.Equal(t, 2, v2.Signatures())
+}
+
 // The checks run from the cheapest to the costliest. Of two faults, MultisigV2BatchPrep
 // returns the error of the one that takes less work to find, with no signature enqueued.
 func TestMultisigV2ChecksCheapestFirst(t *testing.T) {

@@ -106,11 +106,16 @@ func (msig MultisigSig) Preimage() (version uint8, threshold uint64, pks []crypt
 }
 
 // Signatures returns the actual number of signatures included in the
-// multisig. That is, the number of subsigs that are not blank.
+// multisig. That is, the number of subsigs with an SKsig in version 2, and
+// with a Sig in any other version: only those sign.
 func (msig MultisigSig) Signatures() int {
 	sigs := 0
 	for i := range msig.Subsigs {
-		if !msig.Subsigs[i].Sig.Blank() {
+		signs := !msig.Subsigs[i].Sig.Blank()
+		if msig.Version == 2 {
+			signs = !msig.Subsigs[i].SKsig.Blank()
+		}
+		if signs {
 			sigs++
 		}
 	}

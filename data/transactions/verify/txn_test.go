@@ -2762,6 +2762,248 @@ func TestMultisigOlderNodesCannotDecode(t *testing.T) {
 	}
 }
 
+// multisigV2Policy returns a version 2 multisig that lists accts with weight 1 each and needs
+// them all, without any SKsig, and its address.
+func multisigV2Policy(t *testing.T, accts ...basics_testing.SaltedKeySigTestAccount) (transactions.MultisigSig, basics.Address) {
+	t.Helper()
+
+	msig := transactions.MultisigSig{Version: 2, Threshold: uint64(len(accts))}
+	for _, acct := range accts {
+		msig.Subsigs = append(msig.Subsigs, transactions.MultisigSubsig{Key: crypto.PublicKey(acct.Address)})
+	}
+	addr, err := msig.Address()
+	require.NoError(t, err)
+	return msig, addr
+}
+
+// multisigV2SKsig returns the SKsig of acct over msg.
+func multisigV2SKsig(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, msg crypto.Hashable) transactions.SaltedKeySig {
+	t.Helper()
+
+	signature, err := acct.Signer.Sign(msg)
+	require.NoError(t, err)
+	return transactions.SaltedKeySig{Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: signature}
+}
+
+// multisigV2Sign returns a copy of msig, the policy of accts, with the SKsig of each over msg.
+func multisigV2Sign(t *testing.T, msig transactions.MultisigSig, msg crypto.Hashable, accts ...basics_testing.SaltedKeySigTestAccount) transactions.MultisigSig {
+	t.Helper()
+
+	msig.Subsigs = slices.Clone(msig.Subsigs)
+	for i, acct := range accts {
+		msig.Subsigs[i].SKsig = multisigV2SKsig(t, acct, msg)
+	}
+	return msig
+}
+
+// multisigV2Carrier returns the multisig that authorizes stxn: the LMsig of its LogicSig when
+// that has a program, its Msig otherwise.
+func multisigV2Carrier(stxn *transactions.SignedTxn) *transactions.MultisigSig {
+	if stxn.Lsig.HasProgram() {
+		return &stxn.Lsig.LMsig
+	}
+	return &stxn.Msig
+}
+
+// makeMultisigV2Txn returns a payment from the version 2 multisig of accts, which all sign:
+// the transaction in Msig, or as LMsig the program of a LogicSig when delegated.
+func makeMultisigV2Txn(t *testing.T, delegated bool, accts ...basics_testing.SaltedKeySigTestAccount) transactions.SignedTxn {
+	t.Helper()
+
+	msig, addr := multisigV2Policy(t, accts...)
+	stxn := transactions.SignedTxn{
+		Txn: createPayTransaction(config.Consensus[protocol.ConsensusFuture].MinTxnFee, 40, 60, 1, addr, basics.Address{1}),
+	}
+	var msg crypto.Hashable = stxn.Txn
+	if delegated {
+		ops, err := logic.AssembleStringWithVersion("int 1", 1)
+		require.NoError(t, err)
+		stxn.Lsig.Logic = ops.Program
+		msg = logic.MultisigProgram{Addr: crypto.Digest(addr), Program: ops.Program}
+	}
+	*multisigV2Carrier(&stxn) = multisigV2Sign(t, msig, msg, accts...)
+	return stxn
+}
+
+// TestTxnValidationMultisigV2 checks that a version 2 multisig authorizes a transaction from
+// Msig and a LogicSig program from LMsig, with the SKsigs of every scheme, under the
+// protocols that enable version 2. Under every other protocol it is rejected: nodes that
+// predate version 2 cannot decode it, so a node accepting it would split from them.
+func TestTxnValidationMultisigV2(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	require.True(t, config.Consensus[protocol.ConsensusFuture].MultisigV2Enabled())
+
+	type signers struct {
+		name  string
+		accts []basics_testing.SaltedKeySigTestAccount
+	}
+	every := signers{name: "every scheme"}
+	var cases []signers
+	for i, scheme := range basics_testing.SigSchemeTests {
+		acct := basics_testing.MakeSaltedKeySigTestAccount(t, byte(i), scheme.Scheme)
+		cases = append(cases, signers{scheme.Name, []basics_testing.SaltedKeySigTestAccount{acct}})
+		every.accts = append(every.accts, acct)
+	}
+	cases = append(cases, every)
+
+	for _, delegated := range []bool{false, true} {
+		carrier := "msig"
+		if delegated {
+			carrier = "lsig.lmsig"
+		}
+		for _, tc := range cases {
+			t.Run(carrier+"/"+tc.name, func(t *testing.T) {
+				stxn := makeMultisigV2Txn(t, delegated, tc.accts...)
+				group := []transactions.SignedTxn{stxn}
+
+				// A copy whose first SKsig signs another message.
+				var changed transactions.SignedTxn
+				require.NoError(t, protocol.Decode(protocol.Encode(&stxn), &changed))
+				sksig := &multisigV2Carrier(&changed).Subsigs[0].SKsig
+				*sksig = multisigV2SKsig(t, tc.accts[0], transactions.Transaction{})
+
+				for cv, proto := range config.Consensus {
+					blkHdr := createDummyBlockHeader(cv)
+					cache := MakeVerifiedTransactionCache(10)
+					_, err := TxnGroup(group, &blkHdr, cache, &DummyLedgerForSignature{})
+					if !proto.MultisigV2Enabled() {
+						require.Error(t, err, cv)
+						// Where LMsig exists, the error is the one of every version but 1.
+						if !delegated || proto.LogicSigLMsig {
+							require.ErrorContains(t, err, "unknown version", cv)
+						}
+						require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, cv), 1, cv)
+						continue
+					}
+					require.NoError(t, err, cv)
+					require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, cv), cv)
+
+					// The copy fails, and the cache does not take it for the verified transaction.
+					require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{{changed}}, spec, cv), 1, cv)
+					_, err = TxnGroup([]transactions.SignedTxn{changed}, &blkHdr, nil, &DummyLedgerForSignature{})
+					require.ErrorContains(t, err, invalidSaltedKeySigErrText(*sksig), cv)
+				}
+			})
+		}
+	}
+}
+
+// TestTxnValidationMultisigV2Carriers checks what verification decides for a version 2
+// multisig outside transactions.MultisigV2BatchPrep: the address it must derive, the message
+// it signs in each carrier, and the carriers that do not take it.
+func TestTxnValidationMultisigV2Carriers(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	verify := func(stxn transactions.SignedTxn) error {
+		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})
+		return err
+	}
+	ops, err := logic.AssembleStringWithVersion("int 1", 1)
+	require.NoError(t, err)
+	program := ops.Program
+	acct := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	msig, addr := multisigV2Policy(t, acct)
+	fee := config.Consensus[protocol.ConsensusFuture].MinTxnFee
+
+	// The multisig address is the authorizer: the AuthAddr of a rekeyed sender.
+	t.Run("authorizer", func(t *testing.T) {
+		txn := createPayTransaction(fee, 40, 60, 1, basics.Address{2}, basics.Address{1})
+		for _, delegated := range []bool{false, true} {
+			stxn := transactions.SignedTxn{Txn: txn, AuthAddr: addr}
+			var msg crypto.Hashable = txn
+			if delegated {
+				stxn.Lsig.Logic = program
+				msg = logic.MultisigProgram{Addr: crypto.Digest(addr), Program: program}
+			}
+			*multisigV2Carrier(&stxn) = multisigV2Sign(t, msig, msg, acct)
+			require.NoError(t, verify(stxn), "delegated %v", delegated)
+
+			// Without the AuthAddr the sender is the authorizer, and no multisig derives it.
+			stxn.AuthAddr = basics.Address{}
+			require.ErrorContains(t, verify(stxn), "Invalid address", "delegated %v", delegated)
+		}
+	})
+
+	// An LMsig signs the program with the address. The Msig of a LogicSig signs the program
+	// alone, which is not the message of a version 2 multisig in either field.
+	t.Run("lsig.msig", func(t *testing.T) {
+		// LogicSig.Msig takes version 1 alone, also under a protocol that enables it together
+		// with version 2.
+		proto := config.Consensus[protocol.ConsensusFuture]
+		proto.LogicSigMsig = true
+		config.Consensus["test-lsig-msig-v2"] = proto
+		defer delete(config.Consensus, "test-lsig-msig-v2")
+		blkHdr := createDummyBlockHeader("test-lsig-msig-v2")
+		verify := func(stxn transactions.SignedTxn) error {
+			_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})
+			return err
+		}
+
+		stxn := transactions.SignedTxn{
+			Txn:  createPayTransaction(fee, 40, 60, 1, addr, basics.Address{1}),
+			Lsig: transactions.LogicSig{Logic: program},
+		}
+		overProgram := multisigV2Sign(t, msig, logic.Program(program), acct)
+		stxn.Lsig.Msig = overProgram
+		require.ErrorContains(t, verify(stxn), "unknown version")
+
+		stxn.Lsig.Msig = transactions.MultisigSig{}
+		stxn.Lsig.LMsig = overProgram
+		require.ErrorContains(t, verify(stxn), invalidSaltedKeySigErrText(overProgram.Subsigs[0].SKsig))
+
+		stxn.Lsig.LMsig = multisigV2Sign(t, msig, logic.MultisigProgram{Addr: crypto.Digest(addr), Program: program}, acct)
+		require.NoError(t, verify(stxn))
+	})
+
+	// Under a protocol without version 2, a multisig of any version takes the checks of
+	// version 1 in their order, as an unknown version does under every protocol. A multisig
+	// without subsigs shows it: those checks reject it for that before they read the version.
+	t.Run("without subsigs", func(t *testing.T) {
+		stxn := transactions.SignedTxn{Txn: createPayTransaction(fee, 40, 60, 1, addr, basics.Address{1})}
+		for cv, proto := range config.Consensus {
+			blkHdr := createDummyBlockHeader(cv)
+			for _, version := range []uint8{2, 3} {
+				stxn.Msig = transactions.MultisigSig{Version: version, Threshold: 1}
+				expected := "Invalid number of signatures"
+				if version == 2 && proto.MultisigV2Enabled() {
+					expected = "signed weight below the multisig threshold"
+				}
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})
+				require.ErrorContains(t, err, expected, "version %d under %s", version, cv)
+			}
+		}
+	})
+
+	// An ls SKsig in a subsig is rejected: its program would have to be evaluated.
+	t.Run("ls sksig", func(t *testing.T) {
+		salt, lsAddr, err := basics.CanonicalAddressSalt(protocol.SigSchemeLogicSig, program)
+		require.NoError(t, err)
+		for _, delegated := range []bool{false, true} {
+			// The account alone reaches the threshold, and a program is the second member.
+			msig := transactions.MultisigSig{Version: 2, Threshold: 1, Subsigs: []transactions.MultisigSubsig{
+				{Key: crypto.PublicKey(acct.Address)},
+				{Key: crypto.PublicKey(lsAddr)},
+			}}
+			addr, err := msig.Address()
+			require.NoError(t, err)
+			stxn := transactions.SignedTxn{Txn: createPayTransaction(fee, 40, 60, 1, addr, basics.Address{1})}
+			var msg crypto.Hashable = stxn.Txn
+			if delegated {
+				stxn.Lsig.Logic = program
+				msg = logic.MultisigProgram{Addr: crypto.Digest(addr), Program: program}
+			}
+			carrier := multisigV2Carrier(&stxn)
+			*carrier = multisigV2Sign(t, msig, msg, acct)
+			require.NoError(t, verify(stxn), "delegated %v", delegated)
+
+			carrier.Subsigs[1].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, Salt: salt, PublicKey: program}
+			require.ErrorContains(t, verify(stxn), "logic signature in a multisig subsig", "delegated %v", delegated)
+		}
+	})
+}
+
 func TestAuthAddrSenderDiff(t *testing.T) {
 	partitiontest.PartitionTest(t)
 

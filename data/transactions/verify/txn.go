@@ -420,7 +420,7 @@ func stxnCoreChecks(gi int, groupCtx *GroupContext, batch crypto.BatchEnqueuer) 
 		batch.EnqueueSignature(crypto.SignatureVerifier(s.Authorizer()), s.Txn, s.Sig)
 		return nil
 	case multiSig:
-		if err := transactions.MultisigBatchPrep(s.Txn, crypto.Digest(s.Authorizer()), s.Msig, batch); err != nil {
+		if err := multisigBatchPrep(groupCtx.consensusParams, s.Txn, s.Authorizer(), s.Msig, batch); err != nil {
 			return &TxGroupError{err: fmt.Errorf("multisig validation failed: %w", err), GroupIndex: gi, Reason: TxGroupErrorReasonMsigNotWellFormed}
 		}
 		sigs := s.Msig.Signatures()
@@ -457,6 +457,16 @@ func stxnCoreChecks(gi int, groupCtx *GroupContext, batch crypto.BatchEnqueuer) 
 	default:
 		return &TxGroupError{err: errUnknownSignature, GroupIndex: gi, Reason: TxGroupErrorReasonGeneric}
 	}
+}
+
+// multisigBatchPrep checks that msig authorizes msg for addr. Only a version 2 msig under a
+// protocol that enables version 2 takes transactions.MultisigV2BatchPrep. Under any other
+// protocol every msig takes transactions.MultisigBatchPrep, which accepts version 1 alone.
+func multisigBatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig transactions.MultisigSig, batch crypto.BatchEnqueuer) error {
+	if proto.MultisigV2Enabled() && msig.Version == 2 {
+		return transactions.MultisigV2BatchPrep(proto, msg, addr, msig, batch)
+	}
+	return transactions.MultisigBatchPrep(msg, crypto.Digest(addr), msig, batch)
 }
 
 // LogicSigSanityCheck checks that the signature is valid and that the program is basically well formed.
@@ -613,22 +623,25 @@ func logicSigSanityCheckBatchPrep(gi int, groupCtx *GroupContext, batch crypto.B
 		program := logic.Program(lsig.Logic)
 		batch.EnqueueSignature(crypto.PublicKey(txn.Authorizer()), &program, lsig.Sig)
 	} else {
-		var program crypto.Hashable
 		var msig transactions.MultisigSig
+		var err error
 		if hasLMsig {
 			if !groupCtx.consensusParams.LogicSigLMsig {
 				return errors.New("LogicSig LMsig field not supported in this consensus version")
 			}
-			program = logic.MultisigProgram{Addr: crypto.Digest(txn.Authorizer()), Program: lsig.Logic}
+			program := logic.MultisigProgram{Addr: crypto.Digest(txn.Authorizer()), Program: lsig.Logic}
 			msig = transactions.MultisigSig(lsig.LMsig)
+			err = multisigBatchPrep(groupCtx.consensusParams, program, txn.Authorizer(), msig, batch)
 		} else {
 			if !groupCtx.consensusParams.LogicSigMsig {
 				return errors.New("LogicSig Msig field not supported in this consensus version")
 			}
-			program = logic.Program(lsig.Logic)
+			program := logic.Program(lsig.Logic)
 			msig = lsig.Msig
+			// Msig takes version 1 alone, under every protocol.
+			err = transactions.MultisigBatchPrep(program, crypto.Digest(txn.Authorizer()), msig, batch)
 		}
-		if err := transactions.MultisigBatchPrep(program, crypto.Digest(txn.Authorizer()), msig, batch); err != nil {
+		if err != nil {
 			return fmt.Errorf("logic multisig validation failed: %w", err)
 		}
 

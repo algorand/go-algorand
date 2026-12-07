@@ -32,6 +32,7 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
@@ -370,6 +371,39 @@ func TestGetNumberOfBatchableSaltedKeySigs(t *testing.T) {
 	batchSigs, err = falconJob.GetNumberOfBatchableItems()
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), batchSigs)
+}
+
+// TestGetNumberOfBatchableMultisigV2Sigs checks that a version 2 multisig counts the SKsigs
+// that its verification enqueues: those of a batched scheme, in Msig.
+func TestGetNumberOfBatchableMultisigV2Sigs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ed1 := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	ed2 := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeEd25519)
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 3, protocol.SigSchemeFalcon512)
+
+	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	cases := []struct {
+		name     string
+		stxn     transactions.SignedTxn
+		expected uint64
+	}{
+		{"batched and in place", makeMultisigV2Txn(t, false, ed1, falcon, ed2), 2},
+		{"in place", makeMultisigV2Txn(t, false, falcon), 0},
+		// A LogicSig verifies its signatures in a batch of its own.
+		{"lsig.lmsig", makeMultisigV2Txn(t, true, ed1, ed2), 0},
+	}
+	for _, tc := range cases {
+		group := []transactions.SignedTxn{tc.stxn}
+		batchSigs, err := UnverifiedTxnSigJob{TxnGroup: group}.GetNumberOfBatchableItems()
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.expected, batchSigs, tc.name)
+
+		batch := crypto.MakeBatchVerifier()
+		_, err = txnGroupBatchPrep(group, &blkHdr, &DummyLedgerForSignature{}, batch, nil)
+		require.NoError(t, err, tc.name)
+		require.EqualValues(t, tc.expected, batch.GetNumberOfEnqueuedSignatures(), tc.name)
+	}
 }
 
 // TestStreamToBatchPoolShutdown tests what happens when the exec pool shuts down
@@ -1219,4 +1253,79 @@ func TestProcessBatchEd25519SaltedKeySigAttribution(t *testing.T) {
 	require.NoError(t, results["regular"])
 	require.NoError(t, results["good-ed"])
 	require.ErrorIs(t, results["bad-ed"], crypto.ErrBatchHasFailedSigs)
+}
+
+// TestProcessBatchMultisigV2Attribution checks that a version 2 multisig that fails takes no
+// other group of the batch with it, whether an SKsig fails with the batch or in place.
+func TestProcessBatchMultisigV2Attribution(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ed1 := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	ed2 := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeEd25519)
+	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 3, protocol.SigSchemeFalcon512)
+	otherMsg := transactions.Transaction{}
+
+	_, regular, _, _ := generateTestObjects(2, 2, 0, 0)
+	good := makeMultisigV2Txn(t, false, ed1, ed2)
+	// The last SKsig signs another message, which the batch finds.
+	badBatched := makeMultisigV2Txn(t, false, ed2, ed1)
+	badBatched.Msig.Subsigs[1].SKsig = multisigV2SKsig(t, ed1, otherMsg)
+	// The last SKsig signs another message, which is found in place after the first SKsig
+	// was enqueued.
+	badInPlace := makeMultisigV2Txn(t, false, ed1, falcon)
+	badInPlace.Msig.Subsigs[1].SKsig = multisigV2SKsig(t, falcon, otherMsg)
+
+	blkHdr := createDummyBlockHeader(protocol.ConsensusFuture)
+	pin := crypto.MakeBatchVerifier()
+	_, err := txnGroupBatchPrep([]transactions.SignedTxn{badInPlace}, &blkHdr, &DummyLedgerForSignature{}, pin, nil)
+	require.ErrorIs(t, err, crypto.ErrSigInvalid)
+	require.Equal(t, 1, pin.GetNumberOfEnqueuedSignatures())
+
+	resultChan := make(chan *VerificationResult, 5)
+	droppedChan := make(chan *UnverifiedTxnSigJob, 5)
+	cache := MakeVerifiedTransactionCache(1000)
+	tbp := &txnSigBatchProcessor{
+		TxnGroupBatchSigVerifier: TxnGroupBatchSigVerifier{
+			cache:  cache,
+			nbw:    MakeNewBlockWatcher(blkHdr),
+			ledger: &DummyLedgerForSignature{},
+		},
+		resultChan:  resultChan,
+		droppedChan: droppedChan,
+	}
+	// Each failing group sits between two good ones, so a leak in either direction would show.
+	groups := map[string][]transactions.SignedTxn{
+		"regular-first": {regular[0]},
+		"bad-batched":   {badBatched},
+		"good":          {good},
+		"bad-in-place":  {badInPlace},
+		"regular-last":  {regular[1]},
+	}
+	var jobs []execpool.InputJob
+	for _, name := range []string{"regular-first", "bad-batched", "good", "bad-in-place", "regular-last"} {
+		jobs = append(jobs, &UnverifiedTxnSigJob{TxnGroup: groups[name], BacklogMessage: name})
+	}
+	tbp.ProcessBatch(jobs)
+
+	require.Empty(t, droppedChan)
+	results := make(map[string]error, len(jobs))
+	for range jobs {
+		result := <-resultChan
+		results[result.BacklogMessage.(string)] = result.Err
+	}
+	require.NoError(t, results["regular-first"])
+	require.NoError(t, results["good"])
+	require.NoError(t, results["regular-last"])
+	require.ErrorIs(t, results["bad-batched"], crypto.ErrBatchHasFailedSigs)
+	require.ErrorIs(t, results["bad-in-place"], crypto.ErrSigInvalid)
+
+	// The cache holds the groups that verified, and no other.
+	for name, group := range groups {
+		unverified := cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, protocol.ConsensusFuture)
+		if results[name] == nil {
+			require.Empty(t, unverified, name)
+		} else {
+			require.Len(t, unverified, 1, name)
+		}
+	}
 }
