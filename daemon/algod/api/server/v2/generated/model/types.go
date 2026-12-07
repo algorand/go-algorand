@@ -3197,7 +3197,7 @@ type AccountApplicationsInformationParams struct {
 	Next *Next `form:"next,omitempty" json:"next,omitempty"`
 
 	// Include Include additional items in the response. Use `params` to include full application parameters (global state, schema, etc.). Multiple values can be comma-separated. Defaults to returning only application IDs and local state.
-	Include *[]AccountApplicationsInformationParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+	Include *Include `form:"include,omitempty" json:"include,omitempty"`
 }
 
 // AccountApplicationsInformationParamsInclude defines parameters for AccountApplicationsInformation.

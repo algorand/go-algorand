@@ -1407,7 +1407,7 @@ func (v2 *Handlers) AccountApplicationsInformation(ctx echo.Context, address bas
 	// Determine includeParams first, as it affects limit validation
 	includeParams := false
 	if params.Include != nil {
-		if slices.Contains(*params.Include, model.AccountApplicationsInformationParamsIncludeParams) {
+		if slices.Contains(*params.Include, string(model.AccountApplicationsInformationParamsIncludeParams)) {
 			includeParams = true
 		}
 	}

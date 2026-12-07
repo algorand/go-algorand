@@ -1454,7 +1454,10 @@
             "items": {
               "$ref": "#/components/schemas/BalanceRecord"
             },
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "x-go-name": "Accounts"
           },
           "AppResources": {
@@ -1462,14 +1465,20 @@
             "items": {
               "$ref": "#/components/schemas/AppResourceRecord"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "AssetResources": {
             "description": "Modified asset parameter and holding records.",
             "items": {
               "$ref": "#/components/schemas/AssetResourceRecord"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -3271,13 +3280,19 @@
             "description": "New value bytes (null/omitted if deleted).",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "OldData": {
             "description": "Previous value bytes (null/omitted if newly created).",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -3294,7 +3309,10 @@
               "$ref": "#/components/schemas/ModifiedCreatable"
             },
             "description": "Created or deleted assets and applications keyed by creatable index.",
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "Hdr": {
             "$ref": "#/components/schemas/BlockHeader",
@@ -3305,7 +3323,10 @@
               "$ref": "#/components/schemas/KvValueDelta"
             },
             "description": "Modified key/value pairs in the ledger KV store. Lossy in JSON: keys are raw binary box keys (8-byte big-endian app ID plus box name) whose non-UTF-8 bytes are replaced with U+FFFD, which corrupts keys for most app IDs and can cause distinct keys to collide. Use format=msgpack for lossless encoding.",
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "x-algorand-lossy-json": true,
             "x-go-name": "KVMods"
           },
@@ -3328,7 +3349,10 @@
               "$ref": "#/components/schemas/IncludedTransactions"
             },
             "description": "Transactions included in the block, keyed by transaction ID.",
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "Txleases": {
             "additionalProperties": {
@@ -3337,7 +3361,10 @@
               "x-go-type": "basics.Round"
             },
             "description": "Transaction leases added in this delta mapped to expiration round. Only populated in msgpack format; null in JSON.",
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "x-algorand-lossy-json": true
           }
         },
@@ -6623,20 +6650,7 @@
             "$ref": "#/components/parameters/next"
           },
           {
-            "description": "Include additional items in the response. Use `params` to include full application parameters (global state, schema, etc.). Multiple values can be comma-separated. Defaults to returning only application IDs and local state.",
-            "explode": false,
-            "in": "query",
-            "name": "include",
-            "schema": {
-              "items": {
-                "enum": [
-                  "params"
-                ],
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "style": "form"
+            "$ref": "#/components/parameters/include"
           }
         ],
         "responses": {
@@ -8606,7 +8620,7 @@
           },
           "501": {
             "content": {
-              "application/json": {
+              "text/plain": {
                 "schema": {
                   "type": "string"
                 }
@@ -9120,7 +9134,7 @@
           },
           "501": {
             "content": {
-              "application/json": {
+              "text/plain": {
                 "schema": {
                   "type": "string"
                 }

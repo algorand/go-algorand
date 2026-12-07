@@ -789,7 +789,7 @@ func TestAccountApplicationsInformation(t *testing.T) {
 		0, 0, false)
 
 	// 6a. Invalid limits - larger than configured max (with include=params, max is 1000)
-	includeParams := []model.AccountApplicationsInformationParamsInclude{model.AccountApplicationsInformationParamsIncludeParams}
+	includeParams := model.Include{string(model.AccountApplicationsInformationParamsIncludeParams)}
 	ctx, rec := newReq(t)
 	err := handlers.AccountApplicationsInformation(ctx, addr, model.AccountApplicationsInformationParams{
 		Limit: func() *uint64 {
@@ -828,7 +828,7 @@ func TestAccountApplicationsInformation(t *testing.T) {
 	require.Equal(t, "{\"message\":\"limit parameter must be a positive integer\"}\n", rec.Body.String())
 
 	// 7. Test include=params flag
-	includeParamsArray := []model.AccountApplicationsInformationParamsInclude{model.AccountApplicationsInformationParamsIncludeParams}
+	includeParamsArray := model.Include{string(model.AccountApplicationsInformationParamsIncludeParams)}
 	ctx, rec = newReq(t)
 	err = handlers.AccountApplicationsInformation(ctx, addr, model.AccountApplicationsInformationParams{
 		Limit:   &limit,
@@ -861,7 +861,7 @@ func TestAccountApplicationsInformation(t *testing.T) {
 	}
 
 	// 9. Test invalid include value (should be ignored, params NOT included)
-	invalidInclude := []model.AccountApplicationsInformationParamsInclude{"invalid-value"}
+	invalidInclude := model.Include{"invalid-value"}
 	ctx, rec = newReq(t)
 	err = handlers.AccountApplicationsInformation(ctx, addr, model.AccountApplicationsInformationParams{
 		Limit:   &limit,

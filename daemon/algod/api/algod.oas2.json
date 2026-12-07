@@ -5437,17 +5437,7 @@
             "$ref": "#/parameters/next"
           },
           {
-            "collectionFormat": "csv",
-            "description": "Include additional items in the response. Use `params` to include full application parameters (global state, schema, etc.). Multiple values can be comma-separated. Defaults to returning only application IDs and local state.",
-            "in": "query",
-            "items": {
-              "enum": [
-                "params"
-              ],
-              "type": "string"
-            },
-            "name": "include",
-            "type": "array"
+            "$ref": "#/parameters/include"
           }
         ],
         "produces": [
@@ -6894,7 +6884,8 @@
           }
         ],
         "produces": [
-          "application/json"
+          "application/json",
+          "text/plain"
         ],
         "responses": {
           "200": {
@@ -7295,7 +7286,8 @@
           }
         ],
         "produces": [
-          "application/json"
+          "application/json",
+          "text/plain"
         ],
         "responses": {
           "200": {
