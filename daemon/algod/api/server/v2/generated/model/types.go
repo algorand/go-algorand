@@ -1209,7 +1209,7 @@ type LedgerStateDelta struct {
 	// Header Block header metadata and state commitments.
 	Header *BlockHeader `json:"Hdr,omitempty"`
 
-	// KVMods Modified key/value pairs in the ledger KV store.
+	// KVMods Modified key/value pairs in the ledger KV store. Lossy in JSON: keys are raw binary box keys (8-byte big-endian app ID plus box name) whose non-UTF-8 bytes are replaced with U+FFFD, which corrupts keys for most app IDs and can cause distinct keys to collide. Use format=msgpack for lossless encoding.
 	KVMods *map[string]KvValueDelta `json:"KvMods,omitempty"`
 
 	// PrevTimestamp Timestamp of the previous block in seconds since epoch.
@@ -1930,7 +1930,7 @@ type RawAppLocalState struct {
 	// Schema Application state schema in canonical wire encoding.
 	Schema *RawStateSchema `json:"hsch,omitempty"`
 
-	// KeyValue Local state key/value map.
+	// KeyValue Local state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.
 	KeyValue *map[string]RawTealValue `json:"tkv,omitempty"`
 }
 
@@ -1951,7 +1951,7 @@ type RawAppParams struct {
 	// ForeignBoxReads If true, any app may read this app's boxes.
 	ForeignBoxReads *bool `json:"fbr,omitempty"`
 
-	// GlobalState Global state key/value map.
+	// GlobalState Global state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.
 	GlobalState *map[string]RawTealValue `json:"gs,omitempty"`
 
 	// GlobalStateSchema Application state schema in canonical wire encoding.
@@ -1981,10 +1981,10 @@ type RawAssetParams struct {
 	// MetadataHash 32-byte metadata hash commitment.
 	MetadataHash *[]byte `json:"am,omitempty"`
 
-	// AssetName Name of the asset.
+	// AssetName Name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	AssetName *string `json:"an,omitempty"`
 
-	// URL URL for additional asset information.
+	// URL URL for additional asset information. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	URL *string `json:"au,omitempty"`
 
 	// Clawback Clawback account address.
@@ -2008,7 +2008,7 @@ type RawAssetParams struct {
 	// Total Total number of base units of the asset.
 	Total *uint64 `json:"t,omitempty"`
 
-	// UnitName Unit name of the asset.
+	// UnitName Unit name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	UnitName *string `json:"un,omitempty"`
 }
 
@@ -2065,7 +2065,7 @@ type RawStateSchema struct {
 
 // RawTealValue TEAL key/value entry in canonical wire encoding.
 type RawTealValue struct {
-	// Bytes Byte-slice value.
+	// Bytes Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	Bytes *string `json:"tb,omitempty"`
 
 	// Type Value type (1=bytes, 2=uint).
@@ -2731,16 +2731,16 @@ type TransactionProofHashtype string
 
 // TxnEvalDelta Application evaluation delta stored in transaction apply data.
 type TxnEvalDelta struct {
-	// GlobalDelta Global state deltas keyed by state key.
+	// GlobalDelta Global state deltas keyed by state key. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.
 	GlobalDelta *map[string]ValueDelta `json:"gd,omitempty"`
 
 	// InnerTxns Inner transactions generated during application execution.
 	InnerTxns *[]SignedTransactionWithApplyData `json:"itx,omitempty"`
 
-	// LocalDeltas Local state deltas keyed by account offset.
+	// LocalDeltas Local state deltas keyed by account offset. Lossy in JSON: inner state keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.
 	LocalDeltas *map[string]map[string]ValueDelta `json:"ld,omitempty"`
 
-	// Logs Log messages emitted during application execution.
+	// Logs Log messages emitted during application execution. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack (or GET /v2/blocks/{round}/logs) for lossless encoding.
 	Logs *[]string `json:"lg,omitempty"`
 
 	// SharedAccounts Shared accounts referenced by inner transactions.
@@ -2758,7 +2758,7 @@ type ValueDelta struct {
 	// Action Delta action (1=SetBytes, 2=SetUint, 3=Delete).
 	Action *uint64 `json:"at,omitempty"`
 
-	// Bytes Byte-slice value.
+	// Bytes Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	Bytes *string `json:"bs,omitempty"`
 
 	// Uint Uint value.
@@ -3178,7 +3178,7 @@ type AccountInformationParams struct {
 	// Exclude Exclude additional items from the account. Use `all` to exclude asset holdings, application local state, created asset parameters, and created application parameters. Use `created-apps-params` to exclude only the parameters of created applications (returns only application IDs). Use `created-assets-params` to exclude only the parameters of created assets (returns only asset IDs). Multiple values can be comma-separated (e.g., `created-apps-params,created-assets-params`). Note: `all` and `none` cannot be combined with other values. Defaults to `none`.
 	Exclude *[]AccountInformationParamsExclude `form:"exclude,omitempty" json:"exclude,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.
 	Format *AccountInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3205,7 +3205,7 @@ type AccountApplicationsInformationParamsInclude string
 
 // AccountApplicationInformationParams defines parameters for AccountApplicationInformation.
 type AccountApplicationInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.
 	Format *AccountApplicationInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3223,7 +3223,7 @@ type AccountAssetsInformationParams struct {
 
 // AccountAssetInformationParams defines parameters for AccountAssetInformation.
 type AccountAssetInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.
 	Format *AccountAssetInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3235,7 +3235,7 @@ type GetPendingTransactionsByAddressParams struct {
 	// Max Truncated number of transactions to display. If max=0, returns all pending txns.
 	Max *uint64 `form:"max,omitempty" json:"max,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
 	Format *GetPendingTransactionsByAddressParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3277,7 +3277,7 @@ type GetBlockParams struct {
 	// HeaderOnly If true, only the block header (exclusive of payset or certificate) may be included in response.
 	HeaderOnly *bool `form:"header-only,omitempty" json:"header-only,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for full blocks (binary logs, state deltas, asset strings, and omitted cert); use msgpack for lossless encoding.
 	Format *GetBlockParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3309,7 +3309,7 @@ type StartCatchupParams struct {
 
 // GetLedgerStateDeltaForTransactionGroupParams defines parameters for GetLedgerStateDeltaForTransactionGroup.
 type GetLedgerStateDeltaForTransactionGroupParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
 	Format *GetLedgerStateDeltaForTransactionGroupParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3318,7 +3318,7 @@ type GetLedgerStateDeltaForTransactionGroupParamsFormat string
 
 // GetLedgerStateDeltaParams defines parameters for GetLedgerStateDelta.
 type GetLedgerStateDeltaParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
 	Format *GetLedgerStateDeltaParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3327,7 +3327,7 @@ type GetLedgerStateDeltaParamsFormat string
 
 // GetTransactionGroupLedgerStateDeltasForRoundParams defines parameters for GetTransactionGroupLedgerStateDeltasForRound.
 type GetTransactionGroupLedgerStateDeltasForRoundParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
 	Format *GetTransactionGroupLedgerStateDeltasForRoundParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3382,7 +3382,7 @@ type GetPendingTransactionsParams struct {
 	// Max Truncated number of transactions to display. If max=0, returns all pending txns.
 	Max *uint64 `form:"max,omitempty" json:"max,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
 	Format *GetPendingTransactionsParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3391,7 +3391,7 @@ type GetPendingTransactionsParamsFormat string
 
 // PendingTransactionInformationParams defines parameters for PendingTransactionInformation.
 type PendingTransactionInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
 	Format *PendingTransactionInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3400,7 +3400,7 @@ type PendingTransactionInformationParamsFormat string
 
 // SimulateTransactionParams defines parameters for SimulateTransaction.
 type SimulateTransactionParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
 	Format *SimulateTransactionParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 

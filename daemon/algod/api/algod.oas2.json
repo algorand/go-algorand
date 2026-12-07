@@ -1311,7 +1311,8 @@
         }
       },
       "type": "object",
-      "x-algorand-format": "BlockCertificate"
+      "x-algorand-format": "BlockCertificate",
+      "x-algorand-lossy-json": true
     },
     "BlockHeader": {
       "description": "Block header metadata and state commitments.",
@@ -2071,8 +2072,9 @@
           "additionalProperties": {
             "$ref": "#/definitions/KvValueDelta"
           },
-          "description": "Modified key/value pairs in the ledger KV store.",
+          "description": "Modified key/value pairs in the ledger KV store. Lossy in JSON: keys are raw binary box keys (8-byte big-endian app ID plus box name) whose non-UTF-8 bytes are replaced with U+FFFD, which corrupts keys for most app IDs and can cause distinct keys to collide. Use format=msgpack for lossless encoding.",
           "type": "object",
+          "x-algorand-lossy-json": true,
           "x-go-name": "KVMods"
         },
         "PrevTimestamp": {
@@ -2103,7 +2105,8 @@
             "x-go-type": "basics.Round"
           },
           "description": "Transaction leases added in this delta mapped to expiration round. Only populated in msgpack format; null in JSON.",
-          "type": "object"
+          "type": "object",
+          "x-algorand-lossy-json": true
         }
       },
       "type": "object",
@@ -3303,8 +3306,9 @@
           "additionalProperties": {
             "$ref": "#/definitions/RawTealValue"
           },
-          "description": "Local state key/value map.",
+          "description": "Local state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
           "type": "object",
+          "x-algorand-lossy-json": true,
           "x-go-name": "KeyValue"
         }
       },
@@ -3347,8 +3351,9 @@
           "additionalProperties": {
             "$ref": "#/definitions/RawTealValue"
           },
-          "description": "Global state key/value map.",
+          "description": "Global state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
           "type": "object",
+          "x-algorand-lossy-json": true,
           "x-go-name": "GlobalState"
         },
         "gsch": {
@@ -3400,13 +3405,15 @@
           "x-go-name": "MetadataHash"
         },
         "an": {
-          "description": "Name of the asset.",
+          "description": "Name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
           "type": "string",
+          "x-algorand-lossy-json": true,
           "x-go-name": "AssetName"
         },
         "au": {
-          "description": "URL for additional asset information.",
+          "description": "URL for additional asset information. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
           "type": "string",
+          "x-algorand-lossy-json": true,
           "x-go-name": "URL"
         },
         "c": {
@@ -3451,8 +3458,9 @@
           "x-go-name": "Total"
         },
         "un": {
-          "description": "Unit name of the asset.",
+          "description": "Unit name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
           "type": "string",
+          "x-algorand-lossy-json": true,
           "x-go-name": "UnitName"
         }
       },
@@ -3568,8 +3576,9 @@
       "description": "TEAL key/value entry in canonical wire encoding.",
       "properties": {
         "tb": {
-          "description": "Byte-slice value.",
+          "description": "Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
           "type": "string",
+          "x-algorand-lossy-json": true,
           "x-go-name": "Bytes"
         },
         "tt": {
@@ -4900,8 +4909,9 @@
           "additionalProperties": {
             "$ref": "#/definitions/ValueDelta"
           },
-          "description": "Global state deltas keyed by state key.",
+          "description": "Global state deltas keyed by state key. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
           "type": "object",
+          "x-algorand-lossy-json": true,
           "x-go-name": "GlobalDelta"
         },
         "itx": {
@@ -4919,16 +4929,18 @@
             },
             "type": "object"
           },
-          "description": "Local state deltas keyed by account offset.",
+          "description": "Local state deltas keyed by account offset. Lossy in JSON: inner state keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
           "type": "object",
+          "x-algorand-lossy-json": true,
           "x-go-name": "LocalDeltas"
         },
         "lg": {
-          "description": "Log messages emitted during application execution.",
+          "description": "Log messages emitted during application execution. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack (or GET /v2/blocks/{round}/logs) for lossless encoding.",
           "items": {
             "type": "string"
           },
           "type": "array",
+          "x-algorand-lossy-json": true,
           "x-go-name": "Logs"
         },
         "sa": {
@@ -4966,8 +4978,9 @@
           "x-go-name": "Action"
         },
         "bs": {
-          "description": "Byte-slice value.",
+          "description": "Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
           "type": "string",
+          "x-algorand-lossy-json": true,
           "x-go-name": "Bytes"
         },
         "ui": {
@@ -5035,7 +5048,7 @@
       "name": "algorand",
       "url": "https://www.algorand.com/get-in-touch/contact"
     },
-    "description": "API endpoint for algod operations.",
+    "description": "API endpoint for algod operations.\n\nEncoding note: operations and schema properties marked with `x-algorand-lossy-json: true` serialize raw protocol/ledger structs directly as JSON. In JSON, Go string fields and string map keys containing non-UTF-8 bytes have invalid UTF-8 sequences replaced with U+FFFD (and distinct binary map keys can collide into duplicate JSON keys), and certain msgpack-only fields (`cert`, `Txleases`) are omitted or null. Use `format=msgpack` for lossless encoding.",
     "title": "Algod REST API.",
     "version": "0.0.1"
   },
@@ -5381,7 +5394,7 @@
             "type": "array"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.",
             "enum": [
               "json",
               "msgpack"
@@ -5558,7 +5571,7 @@
             "x-go-type": "basics.AppIndex"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.",
             "enum": [
               "json",
               "msgpack"
@@ -5739,7 +5752,7 @@
             "x-go-type": "basics.AssetIndex"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.",
             "enum": [
               "json",
               "msgpack"
@@ -5808,7 +5821,7 @@
     },
     "/v2/accounts/{address}/transactions/pending": {
       "get": {
-        "description": "Get the list of pending transactions by address, sorted by priority, in decreasing order, truncated at the end at MAX. If MAX = 0, returns all pending transactions.",
+        "description": "Get the list of pending transactions by address, sorted by priority, in decreasing order, truncated at the end at MAX. If MAX = 0, returns all pending transactions. JSON encoding is lossy for non-UTF-8 bytes in asset parameters (apar.{an,un,au}), which are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
         "operationId": "GetPendingTransactionsByAddress",
         "parameters": [
           {
@@ -5829,7 +5842,7 @@
             "x-go-type": "uint64"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -5901,7 +5914,8 @@
         "tags": [
           "public",
           "participating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/applications/{application-id}": {
@@ -6221,6 +6235,7 @@
     },
     "/v2/blocks/{round}": {
       "get": {
+        "description": "Get the block for the given round. JSON encoding is lossy for full blocks: non-UTF-8 bytes in application logs (dt.lg), state delta keys and values (dt.gd, dt.ld), and asset parameters (apar.an, apar.un, apar.au), including inside inner transactions, are replaced with U+FFFD (and distinct binary map keys can collide), and the block certificate (cert) is omitted. Use format=msgpack for lossless encoding.",
         "operationId": "GetBlock",
         "parameters": [
           {
@@ -6240,7 +6255,7 @@
             "type": "boolean"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for full blocks (binary logs, state deltas, asset strings, and omitted cert); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -6304,7 +6319,8 @@
         "tags": [
           "public",
           "nonparticipating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/blocks/{round}/hash": {
@@ -6792,7 +6808,7 @@
     },
     "/v2/deltas/txn/group/{id}": {
       "get": {
-        "description": "Get a ledger delta for a given transaction group.",
+        "description": "Get a ledger delta for a given transaction group. JSON encoding is lossy: non-UTF-8 bytes in KV/box keys (KvMods), application global/local state keys and values (gs, tkv, tb), and asset parameters (an, un, au) are replaced with U+FFFD (and distinct binary map keys can collide), and Txleases is always null. Use format=msgpack for lossless encoding.",
         "operationId": "GetLedgerStateDeltaForTransactionGroup",
         "parameters": [
           {
@@ -6804,7 +6820,7 @@
             "type": "string"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -6863,12 +6879,13 @@
         "tags": [
           "public",
           "nonparticipating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/deltas/{round}": {
       "get": {
-        "description": "Get ledger deltas for a round.",
+        "description": "Get ledger deltas for a round. JSON encoding is lossy: non-UTF-8 bytes in KV/box keys (KvMods), application global/local state keys and values (gs, tkv, tb), and asset parameters (an, un, au) are replaced with U+FFFD (and distinct binary map keys can collide), and Txleases is always null. Use format=msgpack for lossless encoding.",
         "operationId": "GetLedgerStateDelta",
         "parameters": [
           {
@@ -6882,7 +6899,7 @@
             "x-go-type": "basics.Round"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -6941,12 +6958,13 @@
         "tags": [
           "public",
           "nonparticipating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/deltas/{round}/txn/group": {
       "get": {
-        "description": "Get ledger deltas for transaction groups in a given round.",
+        "description": "Get ledger deltas for transaction groups in a given round. JSON encoding is lossy: non-UTF-8 bytes in KV/box keys (KvMods), application global/local state keys and values (gs, tkv, tb), and asset parameters (an, un, au) are replaced with U+FFFD (and distinct binary map keys can collide), and Txleases is always null. Use format=msgpack for lossless encoding.",
         "operationId": "GetTransactionGroupLedgerStateDeltasForRound",
         "parameters": [
           {
@@ -6960,7 +6978,7 @@
             "x-go-type": "basics.Round"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -7030,7 +7048,8 @@
         "tags": [
           "public",
           "nonparticipating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/devmode/blocks/offset": {
@@ -8428,7 +8447,7 @@
     },
     "/v2/transactions/pending": {
       "get": {
-        "description": "Get the list of pending transactions, sorted by priority, in decreasing order, truncated at the end at MAX. If MAX = 0, returns all pending transactions.",
+        "description": "Get the list of pending transactions, sorted by priority, in decreasing order, truncated at the end at MAX. If MAX = 0, returns all pending transactions. JSON encoding is lossy for non-UTF-8 bytes in asset parameters (apar.{an,un,au}), which are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
         "operationId": "GetPendingTransactions",
         "parameters": [
           {
@@ -8440,7 +8459,7 @@
             "x-go-type": "uint64"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -8506,12 +8525,13 @@
         "tags": [
           "public",
           "participating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/transactions/pending/{txid}": {
       "get": {
-        "description": "Given a transaction ID of a recently submitted transaction, it returns information about it.  There are several cases when this might succeed:\n- transaction committed (committed round > 0)\n- transaction still in the pool (committed round = 0, pool error = \"\")\n- transaction removed from pool due to error (committed round = 0, pool error != \"\")\nOr the transaction may have happened sufficiently long ago that the node no longer remembers it, and this will return an error.",
+        "description": "Given a transaction ID of a recently submitted transaction, it returns information about it.  There are several cases when this might succeed:\n- transaction committed (committed round > 0)\n- transaction still in the pool (committed round = 0, pool error = \"\")\n- transaction removed from pool due to error (committed round = 0, pool error != \"\")\nOr the transaction may have happened sufficiently long ago that the node no longer remembers it, and this will return an error.\n\nJSON encoding is lossy for non-UTF-8 bytes in asset parameters (txn.txn.apar.{an,un,au}, including inside inner-txns), which are replaced with U+FFFD; logs and state deltas on this endpoint are base64-encoded and lossless. Use format=msgpack for fully lossless encoding.",
         "operationId": "PendingTransactionInformation",
         "parameters": [
           {
@@ -8523,7 +8543,7 @@
             "type": "string"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -8570,7 +8590,8 @@
         "tags": [
           "public",
           "participating"
-        ]
+        ],
+        "x-algorand-lossy-json": true
       }
     },
     "/v2/transactions/simulate": {
@@ -8579,10 +8600,11 @@
           "application/json",
           "application/msgpack"
         ],
+        "description": "Simulates a raw transaction or transaction group as it would be evaluated on the network. JSON encoding is lossy for non-UTF-8 bytes in asset parameters (apar.{an,un,au}, including inside inner-txns) in both request bodies and responses; logs, state deltas, execution traces, and initial states in the response are base64-encoded and lossless. Use application/msgpack and format=msgpack for fully lossless encoding.",
         "operationId": "SimulateTransaction",
         "parameters": [
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
+            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
             "enum": [
               "json",
               "msgpack"
@@ -8592,7 +8614,7 @@
             "type": "string"
           },
           {
-            "description": "The transactions to simulate, along with any other inputs.",
+            "description": "The transactions to simulate, along with any other inputs. JSON request bodies cannot represent non-UTF-8 bytes in asset parameters (apar.{an,un,au}); use application/msgpack for lossless input.",
             "in": "body",
             "name": "request",
             "required": true,
@@ -8680,6 +8702,7 @@
           "public",
           "nonparticipating"
         ],
+        "x-algorand-lossy-json": true,
         "x-codegen-request-body-name": "request"
       }
     },
