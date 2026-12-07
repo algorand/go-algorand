@@ -515,13 +515,56 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 	})
 }
 
-func loadSpecJSON(t *testing.T, relPath string) map[string]any {
+func loadSpecRawAndJSON(t *testing.T, relPath string) ([]byte, map[string]any) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", relPath))
 	require.NoError(t, err)
 	var spec map[string]any
 	require.NoError(t, json.Unmarshal(data, &spec))
+	return data, spec
+}
+
+func loadSpecJSON(t *testing.T, relPath string) map[string]any {
+	t.Helper()
+	_, spec := loadSpecRawAndJSON(t, relPath)
 	return spec
+}
+
+func resolveJSONPointer(doc map[string]any, ref string) bool {
+	if !strings.HasPrefix(ref, "#/") {
+		return false
+	}
+	var cur any = doc
+	for _, part := range strings.Split(ref[2:], "/") {
+		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return false
+		}
+		next, exists := m[part]
+		if !exists {
+			return false
+		}
+		cur = next
+	}
+	return true
+}
+
+func schemaTypes(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func nestedMap(t *testing.T, root map[string]any, keys ...string) map[string]any {
@@ -620,8 +663,16 @@ func TestOpenAPISpecValidity(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	oas3 := loadSpecJSON(t, "algod.oas3.yml")
+	oas3Raw, oas3 := loadSpecRawAndJSON(t, "algod.oas3.yml")
 	oas2 := loadSpecJSON(t, "algod.oas2.json")
+
+	// algod.oas3.yml must be formatted as canonical JSON (2-space indent, sorted keys, trailing newline).
+	var canonicalBuf bytes.Buffer
+	enc := json.NewEncoder(&canonicalBuf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	require.NoError(t, enc.Encode(oas3))
+	require.Equal(t, canonicalBuf.String(), string(oas3Raw), "algod.oas3.yml must be canonical JSON")
 
 	require.Equal(t, "3.1.0", oas3["openapi"])
 	require.NotContains(t, oas3, "x-original-swagger-version")
@@ -686,12 +737,16 @@ func TestOpenAPISpecValidity(t *testing.T) {
 		}
 	}
 
-	var walkSpec func(t *testing.T, v any, path string, isOAS2 bool)
-	walkSpec = func(t *testing.T, v any, path string, isOAS2 bool) {
+	var walkSpec func(t *testing.T, root map[string]any, v any, path string, isOAS2 bool, refs map[string]bool)
+	walkSpec = func(t *testing.T, root map[string]any, v any, path string, isOAS2 bool, refs map[string]bool) {
 		t.Helper()
 		switch node := v.(type) {
 		case map[string]any:
-			if ref, hasRef := node["$ref"]; hasRef {
+			if rawRef, hasRef := node["$ref"]; hasRef {
+				ref, ok := rawRef.(string)
+				require.True(t, ok, "$ref at %s must be a string", path)
+				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
+				refs[ref] = true
 				if isOAS2 {
 					require.Len(t, node, 1, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
 					require.NotContains(t, ref, "#/components/", "OAS2 $ref at %s still points to #/components/", path)
@@ -702,8 +757,12 @@ func TestOpenAPISpecValidity(t *testing.T) {
 					_, found := node[forbidden]
 					require.False(t, found, "OAS2 contains OAS3-only key %q at %s", forbidden, path)
 				}
+				if inVal, hasIn := node["in"].(string); hasIn && inVal != "body" && !strings.HasPrefix(path, "oas2.securityDefinitions.") {
+					_, hasSchema := node["schema"]
+					require.False(t, hasSchema, "OAS2 non-body parameter at %s must not have 'schema'", path)
+				}
 			}
-			if typ, ok := node["type"].(string); ok {
+			for _, typ := range schemaTypes(node["type"]) {
 				require.NotEqual(t, "number", typ, "disallowed 'number' type at %s; use 'integer' with format", path)
 				if typ == "integer" {
 					_, hasFmt := node["format"].(string)
@@ -722,11 +781,11 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				}
 			}
 			for k, child := range node {
-				walkSpec(t, child, path+"."+k, isOAS2)
+				walkSpec(t, root, child, path+"."+k, isOAS2, refs)
 			}
 		case []any:
 			for i, child := range node {
-				walkSpec(t, child, fmt.Sprintf("%s[%d]", path, i), isOAS2)
+				walkSpec(t, root, child, fmt.Sprintf("%s[%d]", path, i), isOAS2, refs)
 			}
 		}
 	}
@@ -739,7 +798,14 @@ func TestOpenAPISpecValidity(t *testing.T) {
 			_, hasDesc := resp["description"]
 			require.True(t, hasDesc, "components.responses.%s missing description", name)
 		}
-		walkSpec(t, oas3, "oas3", false)
+		refs := make(map[string]bool)
+		walkSpec(t, oas3, oas3, "oas3", false, refs)
+		for name := range nestedMap(t, oas3, "components", "schemas") {
+			require.True(t, refs["#/components/schemas/"+name], "components.schemas.%s is unreferenced", name)
+		}
+		for name := range nestedMap(t, oas3, "components", "responses") {
+			require.True(t, refs["#/components/responses/"+name], "components.responses.%s is unreferenced", name)
+		}
 	})
 
 	t.Run("OAS2", func(t *testing.T) {
@@ -750,6 +816,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 			_, hasDesc := resp["description"]
 			require.True(t, hasDesc, "responses.%s missing description", name)
 		}
-		walkSpec(t, oas2, "oas2", true)
+		refs := make(map[string]bool)
+		walkSpec(t, oas2, oas2, "oas2", true, refs)
 	})
 }

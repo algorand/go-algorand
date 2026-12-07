@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	. "github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
-	"github.com/algorand/go-algorand/data/basics"
 	"github.com/labstack/echo/v4"
 	"github.com/oapi-codegen/runtime"
 )
@@ -35,7 +34,7 @@ type ServerInterface interface {
 	AddParticipationKey(ctx echo.Context) error
 	// GenerateParticipationKeys Generate and install participation keys to the node.
 	// (POST /v2/participation/generate/{address})
-	GenerateParticipationKeys(ctx echo.Context, address basics.Address, params GenerateParticipationKeysParams) error
+	GenerateParticipationKeys(ctx echo.Context, address Address, params GenerateParticipationKeysParams) error
 	// DeleteParticipationKeyByID Delete a given participation key by ID
 	// (DELETE /v2/participation/{participation-id})
 	DeleteParticipationKeyByID(ctx echo.Context, participationId string) error
@@ -110,7 +109,7 @@ func (w *ServerInterfaceWrapper) AddParticipationKey(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GenerateParticipationKeys(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {

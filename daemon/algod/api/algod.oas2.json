@@ -5217,10 +5217,7 @@
         ],
         "responses": {
           "200": {
-            "description": "DebugPprof is the response to the /debug/extra/pprof endpoint",
-            "schema": {
-              "$ref": "#/definitions/DebugSettingsProf"
-            }
+            "$ref": "#/responses/DebugSettingsProfResponse"
           }
         },
         "tags": [
@@ -5235,10 +5232,7 @@
         ],
         "responses": {
           "200": {
-            "description": "DebugPprof is the response to the /debug/extra/pprof endpoint",
-            "schema": {
-              "$ref": "#/definitions/DebugSettingsProf"
-            }
+            "$ref": "#/responses/DebugSettingsProfResponse"
           }
         },
         "tags": [
@@ -5369,13 +5363,7 @@
         "operationId": "AccountInformation",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
             "collectionFormat": "csv",
@@ -5394,14 +5382,7 @@
             "type": "array"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -5410,10 +5391,7 @@
         ],
         "responses": {
           "200": {
-            "description": "AccountResponse wraps the Account type in a response.",
-            "schema": {
-              "$ref": "#/definitions/Account"
-            }
+            "$ref": "#/responses/AccountResponse"
           },
           "400": {
             "description": "Bad request",
@@ -5450,27 +5428,13 @@
         "operationId": "AccountApplicationsInformation",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
-            "description": "Maximum number of results to return.",
-            "format": "uint64",
-            "in": "query",
-            "name": "limit",
-            "type": "integer",
-            "x-go-type": "uint64"
+            "$ref": "#/parameters/limit"
           },
           {
-            "description": "The next page of results. Use the next token provided by the previous results.",
-            "in": "query",
-            "name": "next",
-            "type": "string"
+            "$ref": "#/parameters/next"
           },
           {
             "collectionFormat": "csv",
@@ -5491,31 +5455,7 @@
         ],
         "responses": {
           "200": {
-            "description": "AccountApplicationsInformationResponse contains a list of application resources for an account.",
-            "schema": {
-              "properties": {
-                "application-resources": {
-                  "items": {
-                    "$ref": "#/definitions/AccountApplicationResource"
-                  },
-                  "type": "array"
-                },
-                "next-token": {
-                  "description": "Used for pagination, when making another request provide this token with the next parameter. The next token is the next application ID to use as the pagination cursor.",
-                  "type": "string"
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/AccountApplicationsInformationResponse"
           },
           "400": {
             "description": "Malformed address",
@@ -5552,33 +5492,13 @@
         "operationId": "AccountApplicationInformation",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
-            "description": "An application identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "application-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AppIndex"
+            "$ref": "#/parameters/application-id"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -5587,27 +5507,7 @@
         ],
         "responses": {
           "200": {
-            "description": "AccountApplicationResponse describes the account's application local state and global state (AppLocalState and AppParams, if either exists) for a specific application ID. Global state will only be returned if the provided address is the application's creator.",
-            "schema": {
-              "properties": {
-                "app-local-state": {
-                  "$ref": "#/definitions/ApplicationLocalState"
-                },
-                "created-app": {
-                  "$ref": "#/definitions/ApplicationParams"
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/AccountApplicationResponse"
           },
           "400": {
             "description": "Malformed address or application ID",
@@ -5644,27 +5544,13 @@
         "operationId": "AccountAssetsInformation",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
-            "description": "Maximum number of results to return.",
-            "format": "uint64",
-            "in": "query",
-            "name": "limit",
-            "type": "integer",
-            "x-go-type": "uint64"
+            "$ref": "#/parameters/limit"
           },
           {
-            "description": "The next page of results. Use the next token provided by the previous results.",
-            "in": "query",
-            "name": "next",
-            "type": "string"
+            "$ref": "#/parameters/next"
           }
         ],
         "produces": [
@@ -5672,31 +5558,7 @@
         ],
         "responses": {
           "200": {
-            "description": "AccountAssetsInformationResponse contains a list of assets held by an account.",
-            "schema": {
-              "properties": {
-                "asset-holdings": {
-                  "items": {
-                    "$ref": "#/definitions/AccountAssetHolding"
-                  },
-                  "type": "array"
-                },
-                "next-token": {
-                  "description": "Used for pagination, when making another request provide this token with the next parameter.",
-                  "type": "string"
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/AccountAssetsInformationResponse"
           },
           "400": {
             "description": "Malformed address",
@@ -5733,33 +5595,13 @@
         "operationId": "AccountAssetInformation",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
-            "description": "An asset identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "asset-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AssetIndex"
+            "$ref": "#/parameters/asset-id"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -5768,27 +5610,7 @@
         ],
         "responses": {
           "200": {
-            "description": "AccountAssetResponse describes the account's asset holding and asset parameters (if either exist) for a specific asset ID. Asset parameters will only be returned if the provided address is the asset's creator.",
-            "schema": {
-              "properties": {
-                "asset-holding": {
-                  "$ref": "#/definitions/AssetHolding"
-                },
-                "created-asset": {
-                  "$ref": "#/definitions/AssetParams"
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/AccountAssetResponse"
           },
           "400": {
             "description": "Malformed address or asset ID",
@@ -5825,31 +5647,13 @@
         "operationId": "GetPendingTransactionsByAddress",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
-            "description": "Truncated number of transactions to display. If max=0, returns all pending txns.",
-            "format": "uint64",
-            "in": "query",
-            "name": "max",
-            "type": "integer",
-            "x-go-type": "uint64"
+            "$ref": "#/parameters/max"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -5858,29 +5662,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A potentially truncated list of transactions currently in the node's transaction pool. You can compute whether or not the list is truncated if the number of elements in the **top-transactions** array is fewer than **total-transactions**.",
-            "schema": {
-              "description": "PendingTransactions is an array of signed transactions exactly as they were submitted.",
-              "properties": {
-                "top-transactions": {
-                  "description": "An array of signed transaction objects.",
-                  "items": {
-                    "$ref": "#/definitions/SignedTransaction"
-                  },
-                  "type": "array"
-                },
-                "total-transactions": {
-                  "description": "Total number of transactions in the pool.",
-                  "format": "uint64",
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "top-transactions",
-                "total-transactions"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/PendingTransactionsResponse"
           },
           "400": {
             "description": "Max must be a non-negative integer",
@@ -5924,14 +5706,7 @@
         "operationId": "GetApplicationByID",
         "parameters": [
           {
-            "description": "An application identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "application-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AppIndex"
+            "$ref": "#/parameters/application-id"
           }
         ],
         "produces": [
@@ -5939,10 +5714,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Application information",
-            "schema": {
-              "$ref": "#/definitions/Application"
-            }
+            "$ref": "#/responses/ApplicationResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -5985,14 +5757,7 @@
         "operationId": "GetApplicationBoxByName",
         "parameters": [
           {
-            "description": "An application identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "application-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AppIndex"
+            "$ref": "#/parameters/application-id"
           },
           {
             "description": "A box name, in the goal app call arg form 'encoding:value'. For ints, use the form 'int:1234'. For raw bytes, use the form 'b64:A=='. For printable strings, use the form 'str:hello'. For addresses, use the form 'addr:XYZ...'.",
@@ -6007,10 +5772,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Box information",
-            "schema": {
-              "$ref": "#/definitions/Box"
-            }
+            "$ref": "#/responses/BoxResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -6053,14 +5815,7 @@
         "operationId": "GetApplicationBoxes",
         "parameters": [
           {
-            "description": "An application identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "application-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AppIndex"
+            "$ref": "#/parameters/application-id"
           },
           {
             "description": "Max number of box names to return. If max is not set, or max == 0, returns all box-names.",
@@ -6117,31 +5872,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Boxes of an application",
-            "schema": {
-              "properties": {
-                "boxes": {
-                  "items": {
-                    "$ref": "#/definitions/BoxDescriptor"
-                  },
-                  "type": "array"
-                },
-                "next-token": {
-                  "description": "Used for pagination, when making another request provide this token with the next parameter. The next token is the box name to use as the pagination cursor, encoded in the goal app call arg form.",
-                  "type": "string"
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "boxes"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/BoxesResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -6178,14 +5909,7 @@
         "operationId": "GetAssetByID",
         "parameters": [
           {
-            "description": "An asset identifier.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "asset-id",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.AssetIndex"
+            "$ref": "#/parameters/asset-id"
           }
         ],
         "produces": [
@@ -6193,10 +5917,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Asset information",
-            "schema": {
-              "$ref": "#/definitions/Asset"
-            }
+            "$ref": "#/responses/AssetResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -6239,14 +5960,7 @@
         "operationId": "GetBlock",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           },
           {
             "description": "If true, only the block header (exclusive of payset or certificate) may be included in response.",
@@ -6255,14 +5969,7 @@
             "type": "boolean"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for full blocks (binary logs, state deltas, asset strings, and omitted cert); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -6271,21 +5978,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Encoded block object.",
-            "schema": {
-              "properties": {
-                "block": {
-                  "$ref": "#/definitions/Block"
-                },
-                "cert": {
-                  "$ref": "#/definitions/BlockCertificate"
-                }
-              },
-              "required": [
-                "block"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/BlockResponse"
           },
           "400": {
             "description": "Bad Request - Non integer number",
@@ -6328,14 +6021,7 @@
         "operationId": "GetBlockHash",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -6343,19 +6029,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Hash of a block header.",
-            "schema": {
-              "properties": {
-                "blockHash": {
-                  "description": "Block header hash.",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "blockHash"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/BlockHashResponse"
           },
           "400": {
             "description": "Bad Request - Non integer number",
@@ -6397,14 +6071,7 @@
         "operationId": "GetLightBlockHeaderProof",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -6412,10 +6079,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Proof of a light block header.",
-            "schema": {
-              "$ref": "#/definitions/LightBlockHeaderProof"
-            }
+            "$ref": "#/responses/LightBlockHeaderProofResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -6464,14 +6128,7 @@
         "operationId": "GetBlockLogs",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -6479,21 +6136,7 @@
         ],
         "responses": {
           "200": {
-            "description": "All logs emitted in the given round. Each app call, whether top-level or inner, that contains logs results in a separate AppCallLogs object. Therefore there may be multiple AppCallLogs with the same application ID and outer transaction ID in the event of multiple inner app calls to the same app. App calls with no logs are not included in the response. AppCallLogs are returned in the same order that their corresponding app call appeared in the block (pre-order traversal of inner app calls)",
-            "schema": {
-              "properties": {
-                "logs": {
-                  "items": {
-                    "$ref": "#/definitions/AppCallLogs"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "logs"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/BlockLogsResponse"
           },
           "400": {
             "description": "Bad Request - Non integer number",
@@ -6532,14 +6175,7 @@
         "operationId": "GetTransactionProof",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           },
           {
             "description": "The transaction ID for which to generate a proof.",
@@ -6560,14 +6196,7 @@
             "type": "string"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -6575,10 +6204,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Proof of transaction in a block.",
-            "schema": {
-              "$ref": "#/definitions/TransactionProof"
-            }
+            "$ref": "#/responses/TransactionProofResponse"
           },
           "400": {
             "description": "Malformed round number or transaction ID",
@@ -6620,14 +6246,7 @@
         "operationId": "GetBlockTxids",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -6635,22 +6254,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Top level transaction IDs in a block.",
-            "schema": {
-              "properties": {
-                "blockTxids": {
-                  "description": "Block transaction IDs.",
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "blockTxids"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/BlockTxidsResponse"
           },
           "400": {
             "description": "Bad Request - Non integer number",
@@ -6693,14 +6297,7 @@
         "operationId": "AbortCatchup",
         "parameters": [
           {
-            "description": "A catch point",
-            "format": "catchpoint",
-            "in": "path",
-            "name": "catchpoint",
-            "pattern": "[0-9]{1,10}#[A-Z0-9]{1,53}",
-            "required": true,
-            "type": "string",
-            "x-algorand-format": "Catchpoint String"
+            "$ref": "#/parameters/catchpoint"
           }
         ],
         "produces": [
@@ -6743,14 +6340,7 @@
         "operationId": "StartCatchup",
         "parameters": [
           {
-            "description": "A catch point",
-            "format": "catchpoint",
-            "in": "path",
-            "name": "catchpoint",
-            "pattern": "[0-9]{1,10}#[A-Z0-9]{1,53}",
-            "required": true,
-            "type": "string",
-            "x-algorand-format": "Catchpoint String"
+            "$ref": "#/parameters/catchpoint"
           },
           {
             "description": "Specify the minimum number of blocks which the ledger must be advanced by in order to start the catchup. This is useful for simplifying tools which support fast catchup, they can run the catchup unconditionally and the node will skip the catchup if it is not needed.",
@@ -6820,14 +6410,7 @@
             "type": "string"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -6836,10 +6419,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Response containing a ledger state delta for a single transaction group.",
-            "schema": {
-              "$ref": "#/definitions/LedgerStateDelta"
-            }
+            "$ref": "#/responses/LedgerStateDeltaForTransactionGroupResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -6889,24 +6469,10 @@
         "operationId": "GetLedgerStateDelta",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -6915,10 +6481,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Contains ledger deltas",
-            "schema": {
-              "$ref": "#/definitions/LedgerStateDelta"
-            }
+            "$ref": "#/responses/LedgerStateDeltaResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -6968,24 +6531,10 @@
         "operationId": "GetTransactionGroupLedgerStateDeltasForRound",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -6994,21 +6543,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Response containing all ledger state deltas for transaction groups, with their associated Ids, in a single round.",
-            "schema": {
-              "properties": {
-                "Deltas": {
-                  "items": {
-                    "$ref": "#/definitions/LedgerStateDeltaForTransactionGroup"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "Deltas"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/TransactionGroupLedgerStateDeltasForRoundResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -7061,21 +6596,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Response containing the timestamp offset in seconds",
-            "schema": {
-              "properties": {
-                "offset": {
-                  "description": "Timestamp offset in seconds.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                }
-              },
-              "required": [
-                "offset"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/GetBlockTimeStampOffsetResponse"
           },
           "400": {
             "description": "TimeStamp offset not set.",
@@ -7181,43 +6702,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Supply represents the current supply of MicroAlgos in the system.",
-            "schema": {
-              "description": "Supply represents the current supply of MicroAlgos in the system",
-              "properties": {
-                "current_round": {
-                  "description": "Round",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "online-money": {
-                  "description": "Total stake held by accounts with status Online at current_round, including those whose participation keys have expired but have not yet been marked offline.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "online-stake": {
-                  "description": "Online stake used by agreement to vote for current_round, excluding accounts whose participation keys have expired.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "total-money": {
-                  "description": "TotalMoney",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                }
-              },
-              "required": [
-                "current_round",
-                "online-money",
-                "online-stake",
-                "total-money"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/SupplyResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -7289,21 +6774,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Response containing the ledger's minimum sync round",
-            "schema": {
-              "properties": {
-                "round": {
-                  "description": "The minimum sync round for the ledger.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/GetSyncRoundResponse"
           },
           "400": {
             "description": "Sync round not set.",
@@ -7346,14 +6817,7 @@
         "operationId": "SetSyncRound",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -7407,21 +6871,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Response containing the network peers of the node",
-            "schema": {
-              "properties": {
-                "Peers": {
-                  "items": {
-                    "$ref": "#/definitions/PeerStatus"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "Peers"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/GetPeersResponse"
           }
         },
         "tags": [
@@ -7476,13 +6926,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A list of participation keys",
-            "schema": {
-              "items": {
-                "$ref": "#/definitions/ParticipationKey"
-              },
-              "type": "array"
-            }
+            "$ref": "#/responses/ParticipationKeysResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -7540,19 +6984,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Participation ID of the submission",
-            "schema": {
-              "properties": {
-                "partId": {
-                  "description": "encoding of the participation ID.",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "partId"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/PostParticipationResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -7601,13 +7033,7 @@
         "operationId": "GenerateParticipationKeys",
         "parameters": [
           {
-            "description": "An account public key.",
-            "in": "path",
-            "name": "address",
-            "pattern": "[A-Z0-9]{58}",
-            "required": true,
-            "type": "string",
-            "x-go-type": "basics.Address"
+            "$ref": "#/parameters/address"
           },
           {
             "description": "Key dilution for two-level participation keys (defaults to sqrt of validity window).",
@@ -7750,10 +7176,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A detailed description of a participation ID",
-            "schema": {
-              "$ref": "#/definitions/ParticipationKey"
-            }
+            "$ref": "#/responses/ParticipationKeyResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -7818,10 +7241,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A detailed description of a participation ID",
-            "schema": {
-              "$ref": "#/definitions/ParticipationKey"
-            }
+            "$ref": "#/responses/ParticipationKeyResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -7903,14 +7323,7 @@
         "operationId": "GetStateProof",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -7918,10 +7331,7 @@
         ],
         "responses": {
           "200": {
-            "description": "StateProofResponse wraps the StateProof type in a response.",
-            "schema": {
-              "$ref": "#/definitions/StateProof"
-            }
+            "$ref": "#/responses/StateProofResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -8003,14 +7413,7 @@
         "operationId": "WaitForBlock",
         "parameters": [
           {
-            "description": "A round number.",
-            "format": "uint64",
-            "in": "path",
-            "minimum": 0,
-            "name": "round",
-            "required": true,
-            "type": "integer",
-            "x-go-type": "basics.Round"
+            "$ref": "#/parameters/round"
           }
         ],
         "produces": [
@@ -8085,27 +7488,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Teal compile Result",
-            "schema": {
-              "properties": {
-                "hash": {
-                  "description": "base32 SHA512_256 of program bytes (Address style)",
-                  "type": "string"
-                },
-                "result": {
-                  "description": "base64 encoded program bytes",
-                  "type": "string"
-                },
-                "sourcemap": {
-                  "$ref": "#/definitions/SourceMap"
-                }
-              },
-              "required": [
-                "hash",
-                "result"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/CompileResponse"
           },
           "400": {
             "description": "Bad Request - Teal Compile Error",
@@ -8164,19 +7547,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Teal disassembly Result",
-            "schema": {
-              "properties": {
-                "result": {
-                  "description": "disassembled Teal code",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "result"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/DisassembleResponse"
           },
           "400": {
             "description": "Bad Request - Teal Compile Error",
@@ -8240,19 +7611,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Transaction ID of the submission.",
-            "schema": {
-              "properties": {
-                "txId": {
-                  "description": "encoding of the transaction hash.",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "txId"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/PostTransactionsResponse"
           },
           "400": {
             "description": "Bad Request - Malformed Algorand transaction ",
@@ -8368,53 +7727,7 @@
         ],
         "responses": {
           "200": {
-            "description": "TransactionParams contains the parameters that help a client construct a new transaction.",
-            "schema": {
-              "description": "TransactionParams contains the parameters that help a client construct\na new transaction.",
-              "properties": {
-                "consensus-version": {
-                  "description": "ConsensusVersion indicates the consensus protocol version\nas of LastRound.",
-                  "type": "string"
-                },
-                "fee": {
-                  "description": "Fee is the suggested transaction fee\nFee is in units of micro-Algos per byte.\nFee may fall to zero but transactions must still have a fee of\nat least MinTxnFee for the current network protocol.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                },
-                "genesis-hash": {
-                  "description": "GenesisHash is the hash of the genesis block.",
-                  "format": "byte",
-                  "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-                  "type": "string"
-                },
-                "genesis-id": {
-                  "description": "GenesisID is an ID listed in the genesis block.",
-                  "type": "string"
-                },
-                "last-round": {
-                  "description": "LastRound indicates the last round seen",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "min-fee": {
-                  "description": "The minimum transaction fee (not per byte) required for the txn to validate for the current network protocol.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                }
-              },
-              "required": [
-                "consensus-version",
-                "fee",
-                "genesis-hash",
-                "genesis-id",
-                "last-round",
-                "min-fee"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/TransactionParametersResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -8451,22 +7764,10 @@
         "operationId": "GetPendingTransactions",
         "parameters": [
           {
-            "description": "Truncated number of transactions to display. If max=0, returns all pending txns.",
-            "format": "uint64",
-            "in": "query",
-            "name": "max",
-            "type": "integer",
-            "x-go-type": "uint64"
+            "$ref": "#/parameters/max"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -8475,29 +7776,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A potentially truncated list of transactions currently in the node's transaction pool. You can compute whether or not the list is truncated if the number of elements in the **top-transactions** array is fewer than **total-transactions**.",
-            "schema": {
-              "description": "PendingTransactions is an array of signed transactions exactly as they were submitted.",
-              "properties": {
-                "top-transactions": {
-                  "description": "An array of signed transaction objects.",
-                  "items": {
-                    "$ref": "#/definitions/SignedTransaction"
-                  },
-                  "type": "array"
-                },
-                "total-transactions": {
-                  "description": "Total number of transactions in the pool.",
-                  "format": "uint64",
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "top-transactions",
-                "total-transactions"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/PendingTransactionsResponse"
           },
           "401": {
             "description": "Invalid API Token",
@@ -8543,14 +7822,7 @@
             "type": "string"
           },
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           }
         ],
         "produces": [
@@ -8604,14 +7876,7 @@
         "operationId": "SimulateTransaction",
         "parameters": [
           {
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.",
-            "enum": [
-              "json",
-              "msgpack"
-            ],
-            "in": "query",
-            "name": "format",
-            "type": "string"
+            "$ref": "#/parameters/format"
           },
           {
             "description": "The transactions to simulate, along with any other inputs. JSON request bodies cannot represent non-UTF-8 bytes in asset parameters (apar.{an,un,au}); use application/msgpack for lossless input.",
@@ -8629,45 +7894,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Result of a transaction group simulation.",
-            "schema": {
-              "properties": {
-                "eval-overrides": {
-                  "$ref": "#/definitions/SimulationEvalOverrides"
-                },
-                "exec-trace-config": {
-                  "$ref": "#/definitions/SimulateTraceConfig"
-                },
-                "initial-states": {
-                  "$ref": "#/definitions/SimulateInitialStates"
-                },
-                "last-round": {
-                  "description": "The round immediately preceding this simulation. State changes through this round were used to run this simulation.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                },
-                "txn-groups": {
-                  "description": "A result object for each transaction group that was simulated.",
-                  "items": {
-                    "$ref": "#/definitions/SimulateTransactionGroupResult"
-                  },
-                  "type": "array"
-                },
-                "version": {
-                  "description": "The version of this response object.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "uint64"
-                }
-              },
-              "required": [
-                "last-round",
-                "txn-groups",
-                "version"
-              ],
-              "type": "object"
-            }
+            "$ref": "#/responses/SimulateResponse"
           },
           "400": {
             "description": "Bad Request",
@@ -8715,10 +7942,7 @@
         ],
         "responses": {
           "200": {
-            "description": "VersionsResponse is the response to 'GET /versions'",
-            "schema": {
-              "$ref": "#/definitions/Version"
-            }
+            "$ref": "#/responses/VersionsResponse"
           }
         },
         "tags": [

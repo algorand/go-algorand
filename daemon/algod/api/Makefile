@@ -17,18 +17,20 @@ all:	$(GEN)
 # versioning to be controlled in go.mod instead of here.
 generate: all
 
+.DELETE_ON_ERROR:
+
 OAPI := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1
 
 # Pattern rule for all routes.go generation
-%/routes.go: %/routes.yml algod.oas3.yml
-	$(OAPI) -config $^
+%/routes.go: %/routes.yml algod.oas3.yml Makefile
+	$(OAPI) -config $< algod.oas3.yml
 
 # Only one types.go, but it's still more succinct to use a pattern
-%/types.go: %/types.yml algod.oas3.yml
-	$(OAPI) -config $^
+%/types.go: %/types.yml algod.oas3.yml Makefile
+	$(OAPI) -config $< algod.oas3.yml
 
 # Generate the legacy OpenAPI 2.0 spec locally from the OpenAPI 3.1 source of truth.
-# Makefile is included as a dependency so everything rebuilds when build rules change.
+# Makefile is included as a dependency on all generated targets so everything rebuilds when build rules change.
 algod.oas2.json:	algod.oas3.yml oas3to2.py Makefile
 	jq < $< > /dev/null  # fail with a nice explanation if json is malformed
 	! grep '"type": "number"' $<  # Don't use the number type. Use integer (and format uint64 usually)

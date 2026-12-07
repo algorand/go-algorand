@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/algorand/go-algorand/data/basics"
+	. "github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
 	"github.com/labstack/echo/v4"
 	"github.com/oapi-codegen/runtime"
 )
@@ -22,7 +22,7 @@ type ServerInterface interface {
 	GetSyncRound(ctx echo.Context) error
 	// SetSyncRound Given a round, tells the ledger to keep that round in its cache.
 	// (POST /v2/ledger/sync/{round})
-	SetSyncRound(ctx echo.Context, round basics.Round) error
+	SetSyncRound(ctx echo.Context, round Round) error
 }
 
 // ServerInterfaceWrapper converts echo contexts to parameters.
@@ -52,7 +52,7 @@ func (w *ServerInterfaceWrapper) GetSyncRound(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) SetSyncRound(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {

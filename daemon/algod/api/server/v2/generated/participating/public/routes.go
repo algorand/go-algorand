@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	. "github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
-	"github.com/algorand/go-algorand/data/basics"
 	"github.com/labstack/echo/v4"
 	"github.com/oapi-codegen/runtime"
 )
@@ -17,7 +16,7 @@ import (
 type ServerInterface interface {
 	// GetPendingTransactionsByAddress Get a list of unconfirmed transactions currently in the transaction pool by address.
 	// (GET /v2/accounts/{address}/transactions/pending)
-	GetPendingTransactionsByAddress(ctx echo.Context, address basics.Address, params GetPendingTransactionsByAddressParams) error
+	GetPendingTransactionsByAddress(ctx echo.Context, address Address, params GetPendingTransactionsByAddressParams) error
 	// RawTransaction Broadcasts a raw transaction or transaction group to the network.
 	// (POST /v2/transactions)
 	RawTransaction(ctx echo.Context, params RawTransactionParams) error
@@ -38,7 +37,7 @@ type ServerInterfaceWrapper struct {
 func (w *ServerInterfaceWrapper) GetPendingTransactionsByAddress(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {

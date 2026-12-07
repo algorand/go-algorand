@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	. "github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
-	"github.com/algorand/go-algorand/data/basics"
 	"github.com/labstack/echo/v4"
 	"github.com/oapi-codegen/runtime"
 )
@@ -17,58 +16,58 @@ import (
 type ServerInterface interface {
 	// AccountInformation Get account information.
 	// (GET /v2/accounts/{address})
-	AccountInformation(ctx echo.Context, address basics.Address, params AccountInformationParams) error
+	AccountInformation(ctx echo.Context, address Address, params AccountInformationParams) error
 	// AccountApplicationsInformation Get a list of applications held by an account.
 	// (GET /v2/accounts/{address}/applications)
-	AccountApplicationsInformation(ctx echo.Context, address basics.Address, params AccountApplicationsInformationParams) error
+	AccountApplicationsInformation(ctx echo.Context, address Address, params AccountApplicationsInformationParams) error
 	// AccountApplicationInformation Get account information about a given app.
 	// (GET /v2/accounts/{address}/applications/{application-id})
-	AccountApplicationInformation(ctx echo.Context, address basics.Address, applicationId basics.AppIndex, params AccountApplicationInformationParams) error
+	AccountApplicationInformation(ctx echo.Context, address Address, applicationId ApplicationId, params AccountApplicationInformationParams) error
 	// AccountAssetsInformation Get a list of assets held by an account, inclusive of asset params.
 	// (GET /v2/accounts/{address}/assets)
-	AccountAssetsInformation(ctx echo.Context, address basics.Address, params AccountAssetsInformationParams) error
+	AccountAssetsInformation(ctx echo.Context, address Address, params AccountAssetsInformationParams) error
 	// AccountAssetInformation Get account information about a given asset.
 	// (GET /v2/accounts/{address}/assets/{asset-id})
-	AccountAssetInformation(ctx echo.Context, address basics.Address, assetId basics.AssetIndex, params AccountAssetInformationParams) error
+	AccountAssetInformation(ctx echo.Context, address Address, assetId AssetId, params AccountAssetInformationParams) error
 	// GetApplicationByID Get application information.
 	// (GET /v2/applications/{application-id})
-	GetApplicationByID(ctx echo.Context, applicationId basics.AppIndex) error
+	GetApplicationByID(ctx echo.Context, applicationId ApplicationId) error
 	// GetApplicationBoxByName Get box information for a given application.
 	// (GET /v2/applications/{application-id}/box)
-	GetApplicationBoxByName(ctx echo.Context, applicationId basics.AppIndex, params GetApplicationBoxByNameParams) error
+	GetApplicationBoxByName(ctx echo.Context, applicationId ApplicationId, params GetApplicationBoxByNameParams) error
 	// GetApplicationBoxes Get all box names for a given application.
 	// (GET /v2/applications/{application-id}/boxes)
-	GetApplicationBoxes(ctx echo.Context, applicationId basics.AppIndex, params GetApplicationBoxesParams) error
+	GetApplicationBoxes(ctx echo.Context, applicationId ApplicationId, params GetApplicationBoxesParams) error
 	// GetAssetByID Get asset information.
 	// (GET /v2/assets/{asset-id})
-	GetAssetByID(ctx echo.Context, assetId basics.AssetIndex) error
+	GetAssetByID(ctx echo.Context, assetId AssetId) error
 	// GetBlock Get the block for the given round.
 	// (GET /v2/blocks/{round})
-	GetBlock(ctx echo.Context, round basics.Round, params GetBlockParams) error
+	GetBlock(ctx echo.Context, round Round, params GetBlockParams) error
 	// GetBlockHash Get the block hash for the block on the given round.
 	// (GET /v2/blocks/{round}/hash)
-	GetBlockHash(ctx echo.Context, round basics.Round) error
+	GetBlockHash(ctx echo.Context, round Round) error
 	// GetLightBlockHeaderProof Gets a proof for a given light block header inside a state proof commitment
 	// (GET /v2/blocks/{round}/lightheader/proof)
-	GetLightBlockHeaderProof(ctx echo.Context, round basics.Round) error
+	GetLightBlockHeaderProof(ctx echo.Context, round Round) error
 	// GetBlockLogs Get all of the logs from outer and inner app calls in the given round
 	// (GET /v2/blocks/{round}/logs)
-	GetBlockLogs(ctx echo.Context, round basics.Round) error
+	GetBlockLogs(ctx echo.Context, round Round) error
 	// GetTransactionProof Get a proof for a transaction in a block.
 	// (GET /v2/blocks/{round}/transactions/{txid}/proof)
-	GetTransactionProof(ctx echo.Context, round basics.Round, txid string, params GetTransactionProofParams) error
+	GetTransactionProof(ctx echo.Context, round Round, txid string, params GetTransactionProofParams) error
 	// GetBlockTxids Get the top level transaction IDs for the block on the given round.
 	// (GET /v2/blocks/{round}/txids)
-	GetBlockTxids(ctx echo.Context, round basics.Round) error
+	GetBlockTxids(ctx echo.Context, round Round) error
 	// GetLedgerStateDeltaForTransactionGroup Get a LedgerStateDelta object for a given transaction group
 	// (GET /v2/deltas/txn/group/{id})
 	GetLedgerStateDeltaForTransactionGroup(ctx echo.Context, id string, params GetLedgerStateDeltaForTransactionGroupParams) error
 	// GetLedgerStateDelta Get a LedgerStateDelta object for a given round
 	// (GET /v2/deltas/{round})
-	GetLedgerStateDelta(ctx echo.Context, round basics.Round, params GetLedgerStateDeltaParams) error
+	GetLedgerStateDelta(ctx echo.Context, round Round, params GetLedgerStateDeltaParams) error
 	// GetTransactionGroupLedgerStateDeltasForRound Get LedgerStateDelta objects for all transaction groups in a given round
 	// (GET /v2/deltas/{round}/txn/group)
-	GetTransactionGroupLedgerStateDeltasForRound(ctx echo.Context, round basics.Round, params GetTransactionGroupLedgerStateDeltasForRoundParams) error
+	GetTransactionGroupLedgerStateDeltasForRound(ctx echo.Context, round Round, params GetTransactionGroupLedgerStateDeltasForRoundParams) error
 	// GetBlockTimeStampOffset Returns the timestamp offset. Timestamp offsets can only be set in dev mode.
 	// (GET /v2/devmode/blocks/offset)
 	GetBlockTimeStampOffset(ctx echo.Context) error
@@ -80,13 +79,13 @@ type ServerInterface interface {
 	GetSupply(ctx echo.Context) error
 	// GetStateProof Get a state proof that covers a given round
 	// (GET /v2/stateproofs/{round})
-	GetStateProof(ctx echo.Context, round basics.Round) error
+	GetStateProof(ctx echo.Context, round Round) error
 	// GetStatus Gets the current node status.
 	// (GET /v2/status)
 	GetStatus(ctx echo.Context) error
 	// WaitForBlock Gets the node status after waiting for a round after the given round.
 	// (GET /v2/status/wait-for-block-after/{round})
-	WaitForBlock(ctx echo.Context, round basics.Round) error
+	WaitForBlock(ctx echo.Context, round Round) error
 	// TealCompile Compile TEAL source code to binary, produce its hash
 	// (POST /v2/teal/compile)
 	TealCompile(ctx echo.Context, params TealCompileParams) error
@@ -110,7 +109,7 @@ type ServerInterfaceWrapper struct {
 func (w *ServerInterfaceWrapper) AccountInformation(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -142,7 +141,7 @@ func (w *ServerInterfaceWrapper) AccountInformation(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) AccountApplicationsInformation(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -181,7 +180,7 @@ func (w *ServerInterfaceWrapper) AccountApplicationsInformation(ctx echo.Context
 func (w *ServerInterfaceWrapper) AccountApplicationInformation(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -189,7 +188,7 @@ func (w *ServerInterfaceWrapper) AccountApplicationInformation(ctx echo.Context)
 	}
 
 	// ------------- Path parameter "application-id" -------------
-	var applicationId basics.AppIndex
+	var applicationId ApplicationId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "application-id", ctx.Param("application-id"), &applicationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -214,7 +213,7 @@ func (w *ServerInterfaceWrapper) AccountApplicationInformation(ctx echo.Context)
 func (w *ServerInterfaceWrapper) AccountAssetsInformation(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -246,7 +245,7 @@ func (w *ServerInterfaceWrapper) AccountAssetsInformation(ctx echo.Context) erro
 func (w *ServerInterfaceWrapper) AccountAssetInformation(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "address" -------------
-	var address basics.Address
+	var address Address
 
 	err = runtime.BindStyledParameterWithOptions("simple", "address", ctx.Param("address"), &address, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -254,7 +253,7 @@ func (w *ServerInterfaceWrapper) AccountAssetInformation(ctx echo.Context) error
 	}
 
 	// ------------- Path parameter "asset-id" -------------
-	var assetId basics.AssetIndex
+	var assetId AssetId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "asset-id", ctx.Param("asset-id"), &assetId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -279,7 +278,7 @@ func (w *ServerInterfaceWrapper) AccountAssetInformation(ctx echo.Context) error
 func (w *ServerInterfaceWrapper) GetApplicationByID(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "application-id" -------------
-	var applicationId basics.AppIndex
+	var applicationId ApplicationId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "application-id", ctx.Param("application-id"), &applicationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -295,7 +294,7 @@ func (w *ServerInterfaceWrapper) GetApplicationByID(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetApplicationBoxByName(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "application-id" -------------
-	var applicationId basics.AppIndex
+	var applicationId ApplicationId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "application-id", ctx.Param("application-id"), &applicationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -320,7 +319,7 @@ func (w *ServerInterfaceWrapper) GetApplicationBoxByName(ctx echo.Context) error
 func (w *ServerInterfaceWrapper) GetApplicationBoxes(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "application-id" -------------
-	var applicationId basics.AppIndex
+	var applicationId ApplicationId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "application-id", ctx.Param("application-id"), &applicationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -380,7 +379,7 @@ func (w *ServerInterfaceWrapper) GetApplicationBoxes(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetAssetByID(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "asset-id" -------------
-	var assetId basics.AssetIndex
+	var assetId AssetId
 
 	err = runtime.BindStyledParameterWithOptions("simple", "asset-id", ctx.Param("asset-id"), &assetId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -396,7 +395,7 @@ func (w *ServerInterfaceWrapper) GetAssetByID(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetBlock(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -428,7 +427,7 @@ func (w *ServerInterfaceWrapper) GetBlock(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetBlockHash(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -444,7 +443,7 @@ func (w *ServerInterfaceWrapper) GetBlockHash(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetLightBlockHeaderProof(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -460,7 +459,7 @@ func (w *ServerInterfaceWrapper) GetLightBlockHeaderProof(ctx echo.Context) erro
 func (w *ServerInterfaceWrapper) GetBlockLogs(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -476,7 +475,7 @@ func (w *ServerInterfaceWrapper) GetBlockLogs(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetTransactionProof(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -516,7 +515,7 @@ func (w *ServerInterfaceWrapper) GetTransactionProof(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetBlockTxids(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -557,7 +556,7 @@ func (w *ServerInterfaceWrapper) GetLedgerStateDeltaForTransactionGroup(ctx echo
 func (w *ServerInterfaceWrapper) GetLedgerStateDelta(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -582,7 +581,7 @@ func (w *ServerInterfaceWrapper) GetLedgerStateDelta(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetTransactionGroupLedgerStateDeltasForRound(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -641,7 +640,7 @@ func (w *ServerInterfaceWrapper) GetSupply(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) GetStateProof(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -666,7 +665,7 @@ func (w *ServerInterfaceWrapper) GetStatus(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) WaitForBlock(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "round" -------------
-	var round basics.Round
+	var round Round
 
 	err = runtime.BindStyledParameterWithOptions("simple", "round", ctx.Param("round"), &round, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "uint64", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {

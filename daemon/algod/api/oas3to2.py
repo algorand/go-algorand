@@ -24,6 +24,12 @@ OAS3_ONLY_SCHEMA_KEYS = {
     "writeOnly",
 }
 
+UNSUPPORTED_OAS3_SCHEMA_KEYS = {
+    "oneOf",
+    "anyOf",
+    "not",
+}
+
 
 def rewrite_ref(ref: str) -> str:
     for old_prefix, new_prefix in REF_PREFIX_MAP:
@@ -42,12 +48,22 @@ def convert_schema(schema):
 
     out = {}
     for k, v in schema.items():
+        if k in UNSUPPORTED_OAS3_SCHEMA_KEYS:
+            raise ValueError(f"OAS 3.1 schema keyword {k!r} cannot be represented in OAS 2.0")
         if k in OAS3_ONLY_SCHEMA_KEYS:
             continue
         if k == "type" and isinstance(v, list):
             non_null = [t for t in v if t != "null"]
             if non_null:
                 out["type"] = non_null[0]
+            continue
+        if k == "exclusiveMinimum" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["minimum"] = v
+            out["exclusiveMinimum"] = True
+            continue
+        if k == "exclusiveMaximum" and isinstance(v, (int, float)) and not isinstance(v, bool):
+            out["maximum"] = v
+            out["exclusiveMaximum"] = True
             continue
         if k == "const":
             out["enum"] = [v]
@@ -69,7 +85,7 @@ def convert_schema(schema):
     return out
 
 
-def convert_parameter(param: dict) -> dict:
+def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
     if "$ref" in param:
         return {"$ref": rewrite_ref(param["$ref"])}
 
@@ -84,13 +100,19 @@ def convert_parameter(param: dict) -> dict:
         out[k] = v
 
     if isinstance(schema, dict):
-        converted_schema = convert_schema(schema)
-        if "$ref" in converted_schema:
-            out["schema"] = converted_schema
+        if "$ref" in schema:
+            ref = schema["$ref"]
+            prefix = "#/components/schemas/"
+            if not (ref.startswith(prefix) and component_schemas and ref[len(prefix):] in component_schemas):
+                raise ValueError(f"non-body parameter {param.get('name')!r} uses unresolvable schema $ref {ref!r}")
+            converted_schema = convert_schema(component_schemas[ref[len(prefix):]])
+            if "$ref" in converted_schema:
+                raise ValueError(f"non-body parameter {param.get('name')!r} resolves to nested schema $ref {converted_schema['$ref']!r}")
         else:
-            for sk, sv in converted_schema.items():
-                if sk not in out:
-                    out[sk] = sv
+            converted_schema = convert_schema(schema)
+        for sk, sv in converted_schema.items():
+            if sk not in out:
+                out[sk] = sv
 
     if out.get("type") == "array":
         if style == "form" and explode is False:
@@ -99,6 +121,8 @@ def convert_parameter(param: dict) -> dict:
             out["collectionFormat"] = "pipes"
         elif style == "spaceDelimited":
             out["collectionFormat"] = "ssv"
+        elif out.get("in") == "query" and style in (None, "form") and explode is not False:
+            out["collectionFormat"] = "multi"
 
     return out
 
@@ -114,7 +138,7 @@ def pick_content_schema(content: dict):
     return None
 
 
-def convert_response(resp: dict) -> dict:
+def convert_response(resp: dict, component_schemas: dict = None) -> dict:
     if "$ref" in resp:
         return {"$ref": rewrite_ref(resp["$ref"])}
 
@@ -126,7 +150,7 @@ def convert_response(resp: dict) -> dict:
                 out["schema"] = schema
             continue
         if k == "headers" and isinstance(v, dict):
-            out["headers"] = {hk: convert_parameter(hv) for hk, hv in v.items()}
+            out["headers"] = {hk: convert_parameter(hv, component_schemas) for hk, hv in v.items()}
             continue
         out[k] = v
 
@@ -147,14 +171,16 @@ def collect_response_media_types(resp: dict, component_responses: dict) -> list:
     return list(resp.get("content", {}).keys())
 
 
-def convert_operation(op: dict, component_responses: dict) -> dict:
+def convert_operation(op: dict, component_responses: dict, component_schemas: dict = None) -> dict:
     out = {}
-    params = [convert_parameter(p) for p in op.get("parameters", [])]
+    params = [convert_parameter(p, component_schemas) for p in op.get("parameters", [])]
     consumes = []
     produces = []
 
     if "requestBody" in op:
         rb = op["requestBody"]
+        if "$ref" in rb:
+            raise ValueError(f"requestBody $ref {rb['$ref']!r} is not supported by oas3to2")
         content = rb.get("content", {})
         for ct in content:
             if ct not in consumes:
@@ -177,7 +203,7 @@ def convert_operation(op: dict, component_responses: dict) -> dict:
         for ct in collect_response_media_types(resp, component_responses):
             if ct not in produces:
                 produces.append(ct)
-        responses[code] = convert_response(resp)
+        responses[code] = convert_response(resp, component_schemas)
 
     for k, v in op.items():
         if k in ("parameters", "requestBody", "responses", "servers"):
@@ -232,6 +258,7 @@ def convert_security_schemes(schemes: dict) -> dict:
 
 def convert_oas3_to_oas2(oas3: dict) -> dict:
     components = oas3.get("components", {})
+    component_schemas = components.get("schemas", {})
     component_responses = components.get("responses", {})
 
     host, base_path, schemes = convert_servers(oas3.get("servers", []))
@@ -250,28 +277,28 @@ def convert_oas3_to_oas2(oas3: dict) -> dict:
     for path_key, path_item in oas3.get("paths", {}).items():
         out_item = {}
         if "parameters" in path_item:
-            out_item["parameters"] = [convert_parameter(p) for p in path_item["parameters"]]
+            out_item["parameters"] = [convert_parameter(p, component_schemas) for p in path_item["parameters"]]
         for method in HTTP_METHODS:
             if method in path_item:
-                out_item[method] = convert_operation(path_item[method], component_responses)
+                out_item[method] = convert_operation(path_item[method], component_responses, component_schemas)
         paths[path_key] = out_item
     oas2["paths"] = paths
 
     if "schemas" in components:
         oas2["definitions"] = {
             name: convert_schema(schema)
-            for name, schema in components["schemas"].items()
+            for name, schema in component_schemas.items()
         }
 
     if "parameters" in components:
         oas2["parameters"] = {
-            name: convert_parameter(param)
+            name: convert_parameter(param, component_schemas)
             for name, param in components["parameters"].items()
         }
 
     if component_responses:
         oas2["responses"] = {
-            name: convert_response(resp)
+            name: convert_response(resp, component_schemas)
             for name, resp in component_responses.items()
         }
 

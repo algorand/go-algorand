@@ -25,10 +25,10 @@ type ServerInterface interface {
 	PutDebugSettingsProf(ctx echo.Context) error
 	// AbortCatchup Aborts a catchpoint catchup.
 	// (DELETE /v2/catchup/{catchpoint})
-	AbortCatchup(ctx echo.Context, catchpoint string) error
+	AbortCatchup(ctx echo.Context, catchpoint Catchpoint) error
 	// StartCatchup Starts a catchpoint catchup.
 	// (POST /v2/catchup/{catchpoint})
-	StartCatchup(ctx echo.Context, catchpoint string, params StartCatchupParams) error
+	StartCatchup(ctx echo.Context, catchpoint Catchpoint, params StartCatchupParams) error
 
 	// (GET /v2/node/peers)
 	GetPeers(ctx echo.Context) error
@@ -78,7 +78,7 @@ func (w *ServerInterfaceWrapper) PutDebugSettingsProf(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) AbortCatchup(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "catchpoint" -------------
-	var catchpoint string
+	var catchpoint Catchpoint
 
 	err = runtime.BindStyledParameterWithOptions("simple", "catchpoint", ctx.Param("catchpoint"), &catchpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "catchpoint", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -94,7 +94,7 @@ func (w *ServerInterfaceWrapper) AbortCatchup(ctx echo.Context) error {
 func (w *ServerInterfaceWrapper) StartCatchup(ctx echo.Context) error {
 	var err error
 	// ------------- Path parameter "catchpoint" -------------
-	var catchpoint string
+	var catchpoint Catchpoint
 
 	err = runtime.BindStyledParameterWithOptions("simple", "catchpoint", ctx.Param("catchpoint"), &catchpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "catchpoint", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {

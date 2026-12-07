@@ -3178,7 +3178,7 @@ type AccountInformationParams struct {
 	// Exclude Exclude additional items from the account. Use `all` to exclude asset holdings, application local state, created asset parameters, and created application parameters. Use `created-apps-params` to exclude only the parameters of created applications (returns only application IDs). Use `created-assets-params` to exclude only the parameters of created assets (returns only asset IDs). Multiple values can be comma-separated (e.g., `created-apps-params,created-assets-params`). Note: `all` and `none` cannot be combined with other values. Defaults to `none`.
 	Exclude *[]AccountInformationParamsExclude `form:"exclude,omitempty" json:"exclude,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *AccountInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3191,10 +3191,10 @@ type AccountInformationParamsFormat string
 // AccountApplicationsInformationParams defines parameters for AccountApplicationsInformation.
 type AccountApplicationsInformationParams struct {
 	// Limit Maximum number of results to return.
-	Limit *uint64 `form:"limit,omitempty" json:"limit,omitempty"`
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Next The next page of results. Use the next token provided by the previous results.
-	Next *string `form:"next,omitempty" json:"next,omitempty"`
+	Next *Next `form:"next,omitempty" json:"next,omitempty"`
 
 	// Include Include additional items in the response. Use `params` to include full application parameters (global state, schema, etc.). Multiple values can be comma-separated. Defaults to returning only application IDs and local state.
 	Include *[]AccountApplicationsInformationParamsInclude `form:"include,omitempty" json:"include,omitempty"`
@@ -3205,7 +3205,7 @@ type AccountApplicationsInformationParamsInclude string
 
 // AccountApplicationInformationParams defines parameters for AccountApplicationInformation.
 type AccountApplicationInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *AccountApplicationInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3215,15 +3215,15 @@ type AccountApplicationInformationParamsFormat string
 // AccountAssetsInformationParams defines parameters for AccountAssetsInformation.
 type AccountAssetsInformationParams struct {
 	// Limit Maximum number of results to return.
-	Limit *uint64 `form:"limit,omitempty" json:"limit,omitempty"`
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Next The next page of results. Use the next token provided by the previous results.
-	Next *string `form:"next,omitempty" json:"next,omitempty"`
+	Next *Next `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // AccountAssetInformationParams defines parameters for AccountAssetInformation.
 type AccountAssetInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *AccountAssetInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3233,9 +3233,9 @@ type AccountAssetInformationParamsFormat string
 // GetPendingTransactionsByAddressParams defines parameters for GetPendingTransactionsByAddress.
 type GetPendingTransactionsByAddressParams struct {
 	// Max Truncated number of transactions to display. If max=0, returns all pending txns.
-	Max *uint64 `form:"max,omitempty" json:"max,omitempty"`
+	Max *Max `form:"max,omitempty" json:"max,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetPendingTransactionsByAddressParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3277,7 +3277,7 @@ type GetBlockParams struct {
 	// HeaderOnly If true, only the block header (exclusive of payset or certificate) may be included in response.
 	HeaderOnly *bool `form:"header-only,omitempty" json:"header-only,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for full blocks (binary logs, state deltas, asset strings, and omitted cert); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetBlockParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3309,7 +3309,7 @@ type StartCatchupParams struct {
 
 // GetLedgerStateDeltaForTransactionGroupParams defines parameters for GetLedgerStateDeltaForTransactionGroup.
 type GetLedgerStateDeltaForTransactionGroupParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetLedgerStateDeltaForTransactionGroupParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3318,7 +3318,7 @@ type GetLedgerStateDeltaForTransactionGroupParamsFormat string
 
 // GetLedgerStateDeltaParams defines parameters for GetLedgerStateDelta.
 type GetLedgerStateDeltaParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetLedgerStateDeltaParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3327,7 +3327,7 @@ type GetLedgerStateDeltaParamsFormat string
 
 // GetTransactionGroupLedgerStateDeltasForRoundParams defines parameters for GetTransactionGroupLedgerStateDeltasForRound.
 type GetTransactionGroupLedgerStateDeltasForRoundParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy (binary KvMods/app state keys and values, asset strings, and null Txleases); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetTransactionGroupLedgerStateDeltasForRoundParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3380,9 +3380,9 @@ type RawTransactionAsyncParams struct {
 // GetPendingTransactionsParams defines parameters for GetPendingTransactions.
 type GetPendingTransactionsParams struct {
 	// Max Truncated number of transactions to display. If max=0, returns all pending txns.
-	Max *uint64 `form:"max,omitempty" json:"max,omitempty"`
+	Max *Max `form:"max,omitempty" json:"max,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *GetPendingTransactionsParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3391,7 +3391,7 @@ type GetPendingTransactionsParamsFormat string
 
 // PendingTransactionInformationParams defines parameters for PendingTransactionInformation.
 type PendingTransactionInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *PendingTransactionInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
@@ -3400,7 +3400,7 @@ type PendingTransactionInformationParamsFormat string
 
 // SimulateTransactionParams defines parameters for SimulateTransaction.
 type SimulateTransactionParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. JSON is lossy for non-UTF-8 asset parameter strings (apar.{an,un,au}); use msgpack for lossless encoding.
+	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
 	Format *SimulateTransactionParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
 
