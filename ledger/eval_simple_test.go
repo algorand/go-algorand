@@ -1645,6 +1645,114 @@ func TestSaltedLogicSigRekeyedAddressAuthorization(t *testing.T) {
 	require.ErrorContains(t, tryBlock([]transactions.SignedTxn{lsRekeyToEd, lsSpendByLs}), "should have been authorized by")
 }
 
+// TestMultisigV2Spend sends a payment from a version 2 multisig account through block
+// evaluation, which checks its fee, and block validation, which verifies the multisig. The
+// payment is accepted with the fee its multisig needs, and not with one microAlgo less.
+func TestMultisigV2Spend(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.MultisigV2Enabled())
+	minFee := proto.MinFee()
+
+	for _, tc := range basics_testing.SigSchemeTests {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+
+			// The account is a 2-of-3 of keys of the scheme.
+			accts := make([]basics_testing.SaltedKeySigTestAccount, 3)
+			policy := transactions.MultisigSig{Version: 2, Threshold: 2}
+			for i := range accts {
+				accts[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i), tc.Scheme)
+				policy.Subsigs = append(policy.Subsigs, transactions.MultisigSubsig{Key: crypto.PublicKey(accts[i].Address)})
+			}
+			sender, err := policy.Address()
+			require.NoError(t, err)
+
+			genesisInitState, _, _ := ledgertesting.GenesisWithProto(10, protocol.ConsensusFuture)
+			genesisInitState.Accounts[sender] = basics.AccountData{
+				MicroAlgos: basics.MicroAlgos{Raw: 10_000_000},
+				Status:     basics.Offline,
+			}
+			l, err := OpenLedger(logging.TestingLog(t), t.Name(), true, genesisInitState, config.GetDefaultLocal())
+			require.NoError(t, err)
+			defer l.Close()
+
+			// payment returns a payment from the account that pays fee, signed by the first two
+			// keys. Each has another note, so no two are the same transaction.
+			var payments uint64
+			payment := func(fee basics.MicroAlgos) transactions.SignedTxn {
+				payments++
+				txn := transactions.Transaction{
+					Type: protocol.PaymentTx,
+					Header: transactions.Header{
+						Sender:      sender,
+						Fee:         fee,
+						FirstValid:  l.Latest() + 1,
+						LastValid:   l.Latest() + 1,
+						GenesisHash: l.GenesisHash(),
+						Note:        binary.BigEndian.AppendUint64(nil, payments),
+					},
+					PaymentTxnFields: transactions.PaymentTxnFields{Receiver: sender},
+				}
+				msig := policy
+				msig.Subsigs = slices.Clone(policy.Subsigs)
+				for i, acct := range accts[:policy.Threshold] {
+					msig.Subsigs[i].SKsig = signSaltedKeyRekeyTestTxn(t, acct, txn, basics.Address{}).SKsig
+				}
+				return transactions.SignedTxn{Txn: txn, Msig: msig}
+			}
+
+			// tryBlock evaluates a block that holds stxn and then validates it.
+			tryBlock := func(stxn transactions.SignedTxn) error {
+				genesisHdr, err := l.BlockHdr(basics.Round(0))
+				require.NoError(t, err)
+				eval, err := l.StartEvaluator(bookkeeping.MakeBlock(genesisHdr).BlockHeader, 0, 0, nil)
+				require.NoError(t, err)
+				if err := eval.TransactionGroup(stxn.WithAD()); err != nil {
+					return err
+				}
+				unfinishedBlock, err := eval.GenerateBlock(nil)
+				require.NoError(t, err)
+				fb := unfinishedBlock.FinishBlock(committee.Seed{0x01}, basics.Address{0x01}, false)
+
+				backlogPool := execpool.MakeBacklog(nil, 0, execpool.LowPriority, nil)
+				defer backlogPool.Shutdown()
+				_, err = l.Validate(context.Background(), fb, backlogPool)
+				return err
+			}
+
+			// feeNeeded is the least fee, in microAlgos, of a payment that msig authorizes. On top
+			// of the minimum fee, msig pays PerByteTxnSurcharge for each byte of its encoding, and
+			// no less than an SKsig of the scheme pays alone.
+			feeNeeded := func(msig transactions.MultisigSig) uint64 {
+				size, overflow := proto.PerByteTxnSurcharge.MulInt(len(protocol.Encode(&msig)))
+				require.False(t, overflow)
+				usage := basics.Micros(1e6) + max(size, transactions.SigSchemeFeeContribution(proto, tc.Scheme))
+				fee, _, overflow := minFee.FeeForUsage(usage, 1e6, 0)
+				require.False(t, overflow)
+				return fee.Raw
+			}
+
+			// The fee pays for the bytes of the SKsigs, and the length of a Falcon signature
+			// depends on the transaction it signs, which holds the fee. shortBy signs payments
+			// until one pays the given microAlgos less than the fee it needs. Without the notes
+			// it could alternate forever between two fees, each signed into lengths that need
+			// the other.
+			shortBy := func(short uint64) transactions.SignedTxn {
+				stxn := payment(minFee)
+				for stxn.Txn.Fee.Raw+short != feeNeeded(stxn.Msig) {
+					stxn = payment(basics.MicroAlgos{Raw: feeNeeded(stxn.Msig) - short})
+				}
+				return stxn
+			}
+			require.NoError(t, tryBlock(shortBy(0)))
+			require.ErrorContains(t, tryBlock(shortBy(1)), "fees is less than")
+		})
+	}
+}
+
 func TestSaltedChallengedAccountCanHeartbeatForZeroFee(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
