@@ -456,6 +456,23 @@ func (msig MultisigSig) encodedLength() int {
 	return len(enc)
 }
 
+// feeContribution is the fee factor that a version 2 msig adds: PerByteTxnSurcharge for each
+// byte of its encoding, and at least SigSchemeFeeContribution of each SKsig, so that it costs
+// no less than an SKsig alone.
+func (msig MultisigSig) feeContribution(proto config.ConsensusParams) basics.Micros {
+	// A protocol without transaction size pricing ignores the LMsig of a LogicSig that has no
+	// program. The MultisigV2Enabled check keeps such an LMsig from changing the fee.
+	if !proto.MultisigV2Enabled() || msig.Version != 2 {
+		return 0
+	}
+	fee, _ := proto.PerByteTxnSurcharge.MulInt(msig.encodedLength())
+	for i := range msig.Subsigs {
+		// A blank SKsig has the zero Scheme, which contributes zero.
+		fee = max(fee, SigSchemeFeeContribution(proto, msig.Subsigs[i].SKsig.Scheme))
+	}
+	return fee
+}
+
 // MultisigAdd adds unisig to an existing msig
 func MultisigAdd(unisig []MultisigSig, msig *MultisigSig) (err error) {
 	if len(unisig) < 1 || msig == nil {
