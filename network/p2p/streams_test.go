@@ -232,9 +232,8 @@ func TestStream_CloseWaitsForHandlers(t *testing.T) {
 	}
 
 	// a direct tracked spawn (as done by DialPeersUntilTargetCount) is accepted before close.
-	// it opens no stream if it finds the first setup under way. If it starts after that setup
-	// has failed it calls NewStream itself, which fails at once. Either way it finishes
-	// quickly, but close() below must still account for it.
+	// The first setup is held in NewStream, so this one finds it under way and opens no
+	// stream. It finishes quickly, but close() below must still account for it.
 	require.True(t, sm.goHandleConnected(conn, false))
 
 	closeDone := make(chan struct{})

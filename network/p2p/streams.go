@@ -75,8 +75,8 @@ type streamManager struct {
 	// setupEnded holds the peers with a counted attempt for which a setup attempt on an open
 	// outgoing connection has ended (see endConnAttempt). Guarded by streamsLock.
 	setupEnded map[peer.ID]struct{}
-	// opening holds the peers for which a handleConnected call is setting up a gossip stream.
-	// Guarded by streamsLock.
+	// opening holds the peers for which a setUpStream call is setting up a gossip stream, or is
+	// about to (see markOpeningLocked). Guarded by streamsLock.
 	opening map[peer.ID]struct{}
 
 	// handlersWg tracks handler goroutines (handleConnected, streamHandler) that run
@@ -140,29 +140,48 @@ func (n *streamManager) endHandler() {
 	n.handlersWg.Done()
 }
 
-// goHandleConnected runs handleConnected for conn in a new goroutine tracked by handlersWg,
+// goHandleConnected runs setUpStream for conn in a new goroutine tracked by handlersWg,
 // so that close() waits for it. It returns false without spawning anything if the
-// stream manager is closing. This is the only way handleConnected should be started
+// stream manager is closing. This is the only way a gossip setup should be started
 // asynchronously: an untracked goroutine can outlive the service and log after shutdown.
-// It counts an attempt for the peer before it returns and holds it until handleConnected is
+// It counts an attempt for the peer before it returns and holds it until setUpStream is
 // done, so the protection the caller saw lasts until the setup ends.
 // With protect, for a connection the mesh adopts, it also protects the peer once the attempt
 // is counted. It protects nothing if it returns false.
+// It adds the peer to opening under the streamsLock hold that protects it: streamHandler
+// accepts a stream from a protected peer unless opensStream reports a setup, so a stream that
+// arrives before the goroutine runs must find the peer there.
 func (n *streamManager) goHandleConnected(conn network.Conn, protect bool) bool {
 	if !n.beginHandler() {
 		return false
 	}
 	remotePeer := conn.RemotePeer()
+	n.streamsLock.Lock()
+	n.inflight[remotePeer]++
 	if protect {
-		n.beginProtectedAttempt(remotePeer)
-	} else {
-		n.beginPeerAttempt(remotePeer)
+		n.host.ConnManager().Protect(remotePeer, cnmgrTag)
 	}
+	opening := n.markOpeningLocked(remotePeer)
+	n.streamsLock.Unlock()
 	go func() {
 		defer n.endHandler()
 		defer n.endPeerAttempt(remotePeer)
-		n.handleConnected(conn)
+		n.setUpStream(conn, opening)
 	}()
+	return true
+}
+
+// markOpeningLocked adds the peer to opening and returns true, unless the peer has a gossip
+// stream or is in opening already. The caller passes the result to setUpStream, which removes
+// the peer from opening.
+func (n *streamManager) markOpeningLocked(remotePeer peer.ID) bool {
+	if _, ok := n.streams[remotePeer]; ok {
+		return false
+	}
+	if _, ok := n.opening[remotePeer]; ok {
+		return false
+	}
+	n.opening[remotePeer] = struct{}{}
 	return true
 }
 
@@ -222,7 +241,7 @@ func (n *streamManager) beginPeerAttempt(remotePeer peer.ID) {
 }
 
 // beginProtectedAttempt counts an attempt for the peer and protects the peer, as the mesh does
-// for a peer it dials or adopts.
+// for a peer it dials. goHandleConnected does the same for a peer the mesh adopts.
 func (n *streamManager) beginProtectedAttempt(remotePeer peer.ID) {
 	n.streamsLock.Lock()
 	n.inflight[remotePeer]++
@@ -346,8 +365,8 @@ func (n *streamManager) closeWithoutStream(conns []network.Conn, now time.Time) 
 	return closed
 }
 
-// opensStream reports whether a handleConnected call is setting up a gossip stream to the peer,
-// or the peer's gossip stream is one this node opened.
+// opensStream reports whether the peer is in opening, or the peer's gossip stream is one this
+// node opened.
 func (n *streamManager) opensStream(remotePeer peer.ID) bool {
 	n.streamsLock.Lock()
 	defer n.streamsLock.Unlock()
@@ -537,7 +556,18 @@ func newStreamOnConn(ctx context.Context, conn network.Conn, protos []protocol.I
 	return stream, nil
 }
 
+// handleConnected sets up a gossip stream to the peer on conn, unless the peer has one or
+// another call is setting one up.
 func (n *streamManager) handleConnected(conn network.Conn) {
+	n.streamsLock.Lock()
+	opening := n.markOpeningLocked(conn.RemotePeer())
+	n.streamsLock.Unlock()
+	n.setUpStream(conn, opening)
+}
+
+// setUpStream opens a gossip stream to the peer on conn and hands it to the gossip handler.
+// opening is the result of markOpeningLocked for the peer.
+func (n *streamManager) setUpStream(conn network.Conn, opening bool) {
 	remotePeer := conn.RemotePeer()
 	localPeer := n.host.ID()
 	n.beginPeerAttempt(remotePeer)
@@ -545,16 +575,7 @@ func (n *streamManager) handleConnected(conn network.Conn) {
 
 	// The node sets up one gossip stream to a peer at a time. Two connections to the peer can
 	// reach this point together, and one gossip stream is enough.
-	n.streamsLock.Lock()
-	_, ok := n.streams[remotePeer]
-	if _, opening := n.opening[remotePeer]; opening {
-		ok = true
-	}
-	if !ok {
-		n.opening[remotePeer] = struct{}{}
-	}
-	n.streamsLock.Unlock()
-	if ok {
+	if !opening {
 		n.log.Debugf("%s: already have or am opening a stream to/from %s", localPeer.String(), remotePeer.String())
 		return // the peer has a gossip stream, or another call is setting one up
 	}

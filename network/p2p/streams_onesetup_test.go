@@ -19,6 +19,7 @@ package p2p
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -197,6 +198,61 @@ func TestStream_KeepsOwnStreamOnDialedConn(t *testing.T) {
 		require.EqualValues(t, 1, handlerCalls.Load(), "the gossip handler saw the peer's stream")
 		require.Same(t, own, registered(sm))
 		require.False(t, own.wasReset())
+	})
+
+	t.Run("adopted, setup goroutine not started", func(t *testing.T) {
+		t.Parallel()
+		handlerCalls := &atomic.Int32{}
+		handler := func(context.Context, peer.ID, network.Stream, bool) error {
+			handlerCalls.Add(1)
+			return nil
+		}
+		sm, h := newTestStreamManagerWithHandler(localPeer, true, handler)
+		dialed := newMockConn(localPeer, remotePeer, network.DirOutbound)
+		own := newMockStream(dialed, testProto, network.DirOutbound)
+		h.newStreamFn = func(context.Context, peer.ID, ...protocol.ID) (network.Stream, error) {
+			return own, nil
+		}
+		// Hold the setup goroutine at its host.ID call: goHandleConnected does not ask for
+		// the ID and the goroutine it starts does. The wait is bounded so that an ID call on
+		// the test's own goroutine fails the test instead of hanging it.
+		held := make(chan struct{}, 1)
+		releaseCh := make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseCh) })
+		defer release()
+		h.idFn = func() peer.ID {
+			select {
+			case held <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseCh:
+			case <-time.After(5 * time.Second):
+			}
+			return localPeer
+		}
+
+		// the mesh adopts the connection: the peer is protected when goHandleConnected
+		// returns, and the goroutine it started stops before it sets anything up
+		require.True(t, sm.goHandleConnected(dialed, true))
+		require.True(t, h.cm.IsProtected(remotePeer, cnmgrTag))
+		select {
+		case <-held:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the setup goroutine did not start")
+		}
+
+		theirs := newMockStream(dialed, testProto, network.DirInbound)
+		sm.streamHandler(theirs)
+		require.True(t, theirs.wasReset(), "the peer's stream was not turned down")
+		require.Zero(t, handlerCalls.Load(), "the gossip handler saw the peer's stream")
+
+		release()
+		sm.close()
+		require.Same(t, own, registered(sm))
+		require.False(t, own.wasReset())
+		require.EqualValues(t, 1, handlerCalls.Load())
+		require.Empty(t, sm.inflightPeers())
 	})
 
 	t.Run("stream on a connection the peer made", func(t *testing.T) {
