@@ -52,26 +52,6 @@ const (
 	FormatMsgpack Format = "msgpack"
 )
 
-// Defines values for SigType.
-const (
-	SigTypeLsig  SigType = "lsig"
-	SigTypeMsig  SigType = "msig"
-	SigTypePqsig SigType = "pqsig"
-	SigTypeSig   SigType = "sig"
-)
-
-// Defines values for TxType.
-const (
-	TxTypeAcfg   TxType = "acfg"
-	TxTypeAfrz   TxType = "afrz"
-	TxTypeAppl   TxType = "appl"
-	TxTypeAxfer  TxType = "axfer"
-	TxTypeHb     TxType = "hb"
-	TxTypeKeyreg TxType = "keyreg"
-	TxTypePay    TxType = "pay"
-	TxTypeStpf   TxType = "stpf"
-)
-
 // Defines values for AccountInformationParamsExclude.
 const (
 	AccountInformationParamsExcludeAll                 AccountInformationParamsExclude = "all"
@@ -1117,9 +1097,9 @@ type GenesisAllocation struct {
 	State   struct {
 		MicroAlgos      uint64  `json:"algo"`
 		Status          uint64  `json:"onl"`
-		SelectionPK     *string `json:"sel,omitempty"`
-		StateProofPK    *string `json:"stprf,omitempty"`
-		VotePK          *string `json:"vote,omitempty"`
+		SelectionPK     *[]byte `json:"sel,omitempty"`
+		StateProofPK    *[]byte `json:"stprf,omitempty"`
+		VotePK          *[]byte `json:"vote,omitempty"`
 		VoteFirstValid  *uint64 `json:"voteFst,omitempty"`
 		VoteKeyDilution *uint64 `json:"voteKD,omitempty"`
 		VoteLastValid   *uint64 `json:"voteLst,omitempty"`
@@ -2814,15 +2794,6 @@ type Next = string
 
 // Round defines model for round.
 type Round = basics.Round
-
-// SigType defines model for sig-type.
-type SigType string
-
-// TxID defines model for tx-id.
-type TxID = string
-
-// TxType defines model for tx-type.
-type TxType string
 
 // AccountApplicationResponse defines model for AccountApplicationResponse.
 type AccountApplicationResponse struct {

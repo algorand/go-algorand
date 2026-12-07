@@ -228,6 +228,7 @@ func TestProtocolModelTypeCompatibility(t *testing.T) {
 		tagKey    string
 	}{
 		{"SignedTransaction", reflect.TypeFor[transactions.SignedTxn](), reflect.TypeFor[model.SignedTransaction](), "codec"},
+		{"Genesis", reflect.TypeFor[bookkeeping.Genesis](), reflect.TypeFor[model.Genesis](), "codec"},
 		{"Block", reflect.TypeFor[bookkeeping.Block](), reflect.TypeFor[model.Block](), "codec"},
 		{"BlockHeader", reflect.TypeFor[bookkeeping.BlockHeader](), reflect.TypeFor[model.BlockHeader](), "codec"},
 		{"BlockCertificate", reflect.TypeFor[agreement.Certificate](), reflect.TypeFor[model.BlockCertificate](), "codec"},
@@ -535,7 +536,7 @@ func resolveJSONPointer(doc map[string]any, ref string) bool {
 		return false
 	}
 	var cur any = doc
-	for _, part := range strings.Split(ref[2:], "/") {
+	for part := range strings.SplitSeq(ref[2:], "/") {
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		m, ok := cur.(map[string]any)
 		if !ok {
@@ -612,9 +613,6 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 
 		txnTypeSchema := nestedMap(t, oas3, "components", "schemas", "Transaction", "properties", "type")
 		require.Equal(t, expected, enumStrings(t, txnTypeSchema), "Transaction.type enum out of sync with logic.TxnTypeNames")
-
-		paramTypeSchema := nestedMap(t, oas3, "components", "parameters", "tx-type", "schema")
-		require.Equal(t, expected, enumStrings(t, paramTypeSchema), "parameters.tx-type enum out of sync with logic.TxnTypeNames")
 	})
 
 	t.Run("AccountStatus", func(t *testing.T) {
@@ -642,9 +640,6 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 
 		acctSigSchema := nestedMap(t, oas3, "components", "schemas", "Account", "properties", "sig-type")
 		require.Equal(t, expected, enumStrings(t, acctSigSchema), "Account.sig-type enum out of sync with transactions.SignedTxn")
-
-		paramSigSchema := nestedMap(t, oas3, "components", "parameters", "sig-type", "schema")
-		require.Equal(t, expected, enumStrings(t, paramSigSchema), "parameters.sig-type enum out of sync with transactions.SignedTxn")
 	})
 }
 
@@ -802,6 +797,9 @@ func TestOpenAPISpecValidity(t *testing.T) {
 		walkSpec(t, oas3, oas3, "oas3", false, refs)
 		for name := range nestedMap(t, oas3, "components", "schemas") {
 			require.True(t, refs["#/components/schemas/"+name], "components.schemas.%s is unreferenced", name)
+		}
+		for name := range nestedMap(t, oas3, "components", "parameters") {
+			require.True(t, refs["#/components/parameters/"+name], "components.parameters.%s is unreferenced", name)
 		}
 		for name := range nestedMap(t, oas3, "components", "responses") {
 			require.True(t, refs["#/components/responses/"+name], "components.responses.%s is unreferenced", name)

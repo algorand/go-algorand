@@ -10,6 +10,8 @@ GEN := \
 
 all:	$(GEN)
 
+.PHONY: generate fmt-spec clean
+
 # `make generate` exists because the old Makefile was written in a way
 # that presumed oapi-codegen was already installed. CI used `make
 # generate` to install it first.  Now `go run` makes everything work
@@ -35,6 +37,11 @@ algod.oas2.json:	algod.oas3.yml oas3to2.py Makefile
 	jq < $< > /dev/null  # fail with a nice explanation if json is malformed
 	! grep '"type": "number"' $<  # Don't use the number type. Use integer (and format uint64 usually)
 	python3 oas3to2.py < $< > $@
+
+# Reformat algod.oas3.yml as canonical JSON after editing it by hand. TestOpenAPISpecValidity
+# enforces this formatting, since it keeps spec diffs readable.
+fmt-spec:
+	python3 canonicalize.py algod.oas3.yml
 
 clean:
 	rm -rf $(GEN)
