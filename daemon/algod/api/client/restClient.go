@@ -767,21 +767,23 @@ func (client RestClient) Compile(program []byte, useSourceMap bool) (compiledPro
 		return
 	}
 
-	// if we want sourcemap, then we convert the *map[string]interface{} into *logic.SourceMap
+	// if we want sourcemap, then convert the model.SourceMap into *logic.SourceMap
 	if compileResponse.Sourcemap == nil {
 		return nil, crypto.Digest{}, nil, fmt.Errorf("requesting for sourcemap but get nothing")
 	}
 
-	var srcMapInstance logic.SourceMap
-	var jsonBytes []byte
-
-	if jsonBytes, err = json.Marshal(*compileResponse.Sourcemap); err != nil {
-		return nil, crypto.Digest{}, nil, err
+	sourceMap = &logic.SourceMap{
+		Version:  compileResponse.Sourcemap.Version,
+		Sources:  compileResponse.Sourcemap.Sources,
+		Names:    compileResponse.Sourcemap.Names,
+		Mappings: compileResponse.Sourcemap.Mappings,
 	}
-	if err = json.Unmarshal(jsonBytes, &srcMapInstance); err != nil {
-		return nil, crypto.Digest{}, nil, err
+	if compileResponse.Sourcemap.File != nil {
+		sourceMap.File = *compileResponse.Sourcemap.File
 	}
-	sourceMap = &srcMapInstance
+	if compileResponse.Sourcemap.SourceRoot != nil {
+		sourceMap.SourceRoot = *compileResponse.Sourcemap.SourceRoot
+	}
 
 	return
 }
