@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Convert an OpenAPI 3.1 (JSON-formatted) spec on stdin to OpenAPI 2.0 JSON on stdout."""
+
+import json
+import sys
+from urllib.parse import urlparse
+
+HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch")
+
+REF_PREFIX_MAP = (
+    ("#/components/schemas/", "#/definitions/"),
+    ("#/components/parameters/", "#/parameters/"),
+    ("#/components/responses/", "#/responses/"),
+)
+
+# Schema keywords introduced in OpenAPI 3.x / JSON Schema 2020-12 that are not valid in OAS 2.0.
+OAS3_ONLY_SCHEMA_KEYS = {
+    "nullable",
+    "contentEncoding",
+    "contentMediaType",
+    "prefixItems",
+    "examples",
+    "deprecated",
+    "writeOnly",
+}
+
+
+def rewrite_ref(ref: str) -> str:
+    for old_prefix, new_prefix in REF_PREFIX_MAP:
+        if ref.startswith(old_prefix):
+            return new_prefix + ref[len(old_prefix):]
+    return ref
+
+
+def convert_schema(schema):
+    if not isinstance(schema, dict):
+        return schema
+
+    # OAS 2.0 forbids sibling keys next to $ref.
+    if "$ref" in schema:
+        return {"$ref": rewrite_ref(schema["$ref"])}
+
+    out = {}
+    for k, v in schema.items():
+        if k in OAS3_ONLY_SCHEMA_KEYS:
+            continue
+        if k == "type" and isinstance(v, list):
+            non_null = [t for t in v if t != "null"]
+            if non_null:
+                out["type"] = non_null[0]
+            continue
+        if k == "const":
+            out["enum"] = [v]
+            continue
+        if k == "properties" and isinstance(v, dict):
+            out["properties"] = {pk: convert_schema(pv) for pk, pv in v.items()}
+            continue
+        if k == "additionalProperties" and isinstance(v, dict):
+            out["additionalProperties"] = convert_schema(v)
+            continue
+        if k == "items":
+            out["items"] = convert_schema(v)
+            continue
+        if k == "allOf" and isinstance(v, list):
+            out["allOf"] = [convert_schema(item) for item in v]
+            continue
+        out[k] = v
+
+    return out
+
+
+def convert_parameter(param: dict) -> dict:
+    if "$ref" in param:
+        return {"$ref": rewrite_ref(param["$ref"])}
+
+    out = {}
+    schema = param.get("schema")
+    style = param.get("style")
+    explode = param.get("explode")
+
+    for k, v in param.items():
+        if k in ("schema", "style", "explode", "allowReserved", "example", "examples"):
+            continue
+        out[k] = v
+
+    if isinstance(schema, dict):
+        converted_schema = convert_schema(schema)
+        if "$ref" in converted_schema:
+            out["schema"] = converted_schema
+        else:
+            for sk, sv in converted_schema.items():
+                if sk not in out:
+                    out[sk] = sv
+
+    if out.get("type") == "array":
+        if style == "form" and explode is False:
+            out["collectionFormat"] = "csv"
+        elif style == "pipeDelimited":
+            out["collectionFormat"] = "pipes"
+        elif style == "spaceDelimited":
+            out["collectionFormat"] = "ssv"
+
+    return out
+
+
+def pick_content_schema(content: dict):
+    if not content:
+        return None
+    if "application/json" in content and "schema" in content["application/json"]:
+        return convert_schema(content["application/json"]["schema"])
+    for media_obj in content.values():
+        if isinstance(media_obj, dict) and "schema" in media_obj:
+            return convert_schema(media_obj["schema"])
+    return None
+
+
+def convert_response(resp: dict) -> dict:
+    if "$ref" in resp:
+        return {"$ref": rewrite_ref(resp["$ref"])}
+
+    out = {}
+    for k, v in resp.items():
+        if k == "content":
+            schema = pick_content_schema(v)
+            if schema is not None:
+                out["schema"] = schema
+            continue
+        if k == "headers" and isinstance(v, dict):
+            out["headers"] = {hk: convert_parameter(hv) for hk, hv in v.items()}
+            continue
+        out[k] = v
+
+    if "description" not in out:
+        out["description"] = ""
+
+    return out
+
+
+def collect_response_media_types(resp: dict, component_responses: dict) -> list:
+    if "$ref" in resp:
+        ref = resp["$ref"]
+        prefix = "#/components/responses/"
+        if ref.startswith(prefix):
+            target = component_responses.get(ref[len(prefix):], {})
+            return list(target.get("content", {}).keys())
+        return []
+    return list(resp.get("content", {}).keys())
+
+
+def convert_operation(op: dict, component_responses: dict) -> dict:
+    out = {}
+    params = [convert_parameter(p) for p in op.get("parameters", [])]
+    consumes = []
+    produces = []
+
+    if "requestBody" in op:
+        rb = op["requestBody"]
+        content = rb.get("content", {})
+        for ct in content:
+            if ct not in consumes:
+                consumes.append(ct)
+        body_schema = pick_content_schema(content)
+        body_param = {
+            "in": "body",
+            "name": rb.get("x-body-name", "body"),
+        }
+        if "description" in rb:
+            body_param["description"] = rb["description"]
+        if "required" in rb:
+            body_param["required"] = rb["required"]
+        if body_schema is not None:
+            body_param["schema"] = body_schema
+        params.append(body_param)
+
+    responses = {}
+    for code, resp in op.get("responses", {}).items():
+        for ct in collect_response_media_types(resp, component_responses):
+            if ct not in produces:
+                produces.append(ct)
+        responses[code] = convert_response(resp)
+
+    for k, v in op.items():
+        if k in ("parameters", "requestBody", "responses", "servers"):
+            continue
+        out[k] = v
+
+    if consumes:
+        out["consumes"] = consumes
+    if produces:
+        out["produces"] = produces
+    if params:
+        out["parameters"] = params
+    out["responses"] = responses
+
+    return out
+
+
+def convert_servers(servers: list):
+    schemes = []
+    host = "localhost"
+    base_path = "/"
+    for srv in servers or []:
+        url = srv.get("url", "")
+        parsed = urlparse(url)
+        if parsed.scheme and parsed.scheme not in schemes:
+            schemes.append(parsed.scheme)
+        if parsed.netloc:
+            host = parsed.netloc
+        if parsed.path:
+            base_path = parsed.path
+    if not schemes:
+        schemes = ["http", "https"]
+    return host, base_path, schemes
+
+
+def convert_security_schemes(schemes: dict) -> dict:
+    out = {}
+    for name, scheme in schemes.items():
+        s = dict(scheme)
+        if s.get("type") == "http":
+            if s.get("scheme") == "basic":
+                s = {"type": "basic"}
+            else:
+                s = {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": "Authorization",
+                }
+        out[name] = s
+    return out
+
+
+def convert_oas3_to_oas2(oas3: dict) -> dict:
+    components = oas3.get("components", {})
+    component_responses = components.get("responses", {})
+
+    host, base_path, schemes = convert_servers(oas3.get("servers", []))
+
+    oas2 = {
+        "swagger": "2.0",
+        "info": oas3.get("info", {}),
+        "host": host,
+        "basePath": base_path,
+        "schemes": schemes,
+        "consumes": ["application/json"],
+        "produces": ["application/json"],
+    }
+
+    paths = {}
+    for path_key, path_item in oas3.get("paths", {}).items():
+        out_item = {}
+        if "parameters" in path_item:
+            out_item["parameters"] = [convert_parameter(p) for p in path_item["parameters"]]
+        for method in HTTP_METHODS:
+            if method in path_item:
+                out_item[method] = convert_operation(path_item[method], component_responses)
+        paths[path_key] = out_item
+    oas2["paths"] = paths
+
+    if "schemas" in components:
+        oas2["definitions"] = {
+            name: convert_schema(schema)
+            for name, schema in components["schemas"].items()
+        }
+
+    if "parameters" in components:
+        oas2["parameters"] = {
+            name: convert_parameter(param)
+            for name, param in components["parameters"].items()
+        }
+
+    if component_responses:
+        oas2["responses"] = {
+            name: convert_response(resp)
+            for name, resp in component_responses.items()
+        }
+
+    if "securitySchemes" in components:
+        oas2["securityDefinitions"] = convert_security_schemes(components["securitySchemes"])
+
+    if "security" in oas3:
+        oas2["security"] = oas3["security"]
+
+    if "tags" in oas3:
+        oas2["tags"] = oas3["tags"]
+
+    return oas2
+
+
+def main():
+    oas3 = json.load(sys.stdin)
+    oas2 = convert_oas3_to_oas2(oas3)
+    json.dump(oas2, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -316,8 +316,8 @@ type AccountAssetHolding struct {
 
 // AccountDeltas Account, application, and asset resource changes in a state delta.
 type AccountDeltas struct {
-	// Accts Modified account balance records.
-	Accts *[]BalanceRecord `json:"Accts,omitempty"`
+	// Accounts Modified account balance records.
+	Accounts *[]BalanceRecord `json:"Accts,omitempty"`
 
 	// AppResources Modified application parameter and local state records.
 	AppResources *[]AppResourceRecord `json:"AppResources,omitempty"`
@@ -357,8 +357,8 @@ type AccountStateDelta struct {
 
 // AccountTotals Aggregate Algo balances across online, offline, and non-participating accounts.
 type AccountTotals struct {
-	// Notpart Aggregate Algo amount and reward units for an account status category.
-	Notpart *AlgoCount `json:"notpart,omitempty"`
+	// NotParticipating Aggregate Algo amount and reward units for an account status category.
+	NotParticipating *AlgoCount `json:"notpart,omitempty"`
 
 	// Offline Aggregate Algo amount and reward units for an account status category.
 	Offline *AlgoCount `json:"offline,omitempty"`
@@ -366,17 +366,17 @@ type AccountTotals struct {
 	// Online Aggregate Algo amount and reward units for an account status category.
 	Online *AlgoCount `json:"online,omitempty"`
 
-	// Rwdlvl Rewards level.
-	Rwdlvl *uint64 `json:"rwdlvl,omitempty"`
+	// RewardsLevel Rewards level.
+	RewardsLevel *uint64 `json:"rwdlvl,omitempty"`
 }
 
 // AlgoCount Aggregate Algo amount and reward units for an account status category.
 type AlgoCount struct {
-	// Mon Total microAlgos.
-	Mon *uint64 `json:"mon,omitempty"`
+	// Money Total microAlgos.
+	Money *uint64 `json:"mon,omitempty"`
 
-	// Rwd Total reward units.
-	Rwd *uint64 `json:"rwd,omitempty"`
+	// RewardUnits Total reward units.
+	RewardUnits *uint64 `json:"rwd,omitempty"`
 }
 
 // AppCallLogs The logged messages from an app call along with the app ID and outer transaction ID. Logs appear in the same order that they were emitted.
@@ -411,11 +411,11 @@ type AppParamsDelta struct {
 
 // AppResourceRecord Application resource delta for a specific account and application index.
 type AppResourceRecord struct {
-	// Addr Account address.
-	Addr *string `json:"Addr,omitempty"`
+	// Address Account address.
+	Address *string `json:"Addr,omitempty"`
 
-	// Aidx Application index.
-	Aidx *basics.AppIndex `json:"Aidx,omitempty"`
+	// AppID Application index.
+	AppID *basics.AppIndex `json:"Aidx,omitempty"`
 
 	// Params Change to an application's parameters.
 	Params *AppParamsDelta `json:"Params,omitempty"`
@@ -652,11 +652,11 @@ type AssetParamsDelta struct {
 
 // AssetResourceRecord Asset resource delta for a specific account and asset index.
 type AssetResourceRecord struct {
-	// Addr Account address.
-	Addr *string `json:"Addr,omitempty"`
+	// Address Account address.
+	Address *string `json:"Addr,omitempty"`
 
-	// Aidx Asset index.
-	Aidx *basics.AssetIndex `json:"Aidx,omitempty"`
+	// AssetID Asset index.
+	AssetID *basics.AssetIndex `json:"Aidx,omitempty"`
 
 	// Holding Change to an account's asset holding.
 	Holding *AssetHoldingDelta `json:"Holding,omitempty"`
@@ -687,8 +687,8 @@ type AvmValue struct {
 
 // BalanceRecord Account balance and participation state in a ledger state delta.
 type BalanceRecord struct {
-	// Addr Account address.
-	Addr *string `json:"Addr,omitempty"`
+	// Address Account address.
+	Address *string `json:"Addr,omitempty"`
 
 	// AuthAddr Authorizing address if rekeyed.
 	AuthAddr *string `json:"AuthAddr,omitempty"`
@@ -759,236 +759,236 @@ type BalanceRecord struct {
 
 // Block Block header data and optional payset of transactions.
 type Block struct {
-	// Bi Bonus incentive for proposing this block, in microAlgos.
-	Bi *uint64 `json:"bi,omitempty"`
+	// Bonus Bonus incentive for proposing this block, in microAlgos.
+	Bonus *uint64 `json:"bi,omitempty"`
 
-	// Ct Congestion tax fee required beyond MinFee for normal transactions in this block.
-	Ct *basics.Micros `json:"ct,omitempty"`
+	// CongestionTax Congestion tax fee required beyond MinFee for normal transactions in this block.
+	CongestionTax *basics.Micros `json:"ct,omitempty"`
 
-	// Earn Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
-	Earn *uint64 `json:"earn,omitempty"`
+	// RewardsLevel Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
+	RewardsLevel *uint64 `json:"earn,omitempty"`
 
-	// Fc Sum of all fees paid by transactions in this block, in microAlgos.
-	Fc *uint64 `json:"fc,omitempty"`
+	// FeesCollected Sum of all fees paid by transactions in this block, in microAlgos.
+	FeesCollected *uint64 `json:"fc,omitempty"`
 
-	// Fees Address of the FeeSink account.
-	Fees *string `json:"fees,omitempty"`
+	// FeeSink Address of the FeeSink account.
+	FeeSink *string `json:"fees,omitempty"`
 
-	// Frac Number of leftover microAlgos after distributing rewards in the next round.
-	Frac *uint64 `json:"frac,omitempty"`
+	// RewardsResidue Number of leftover microAlgos after distributing rewards in the next round.
+	RewardsResidue *uint64 `json:"frac,omitempty"`
 
-	// Gen Genesis ID to which this block belongs.
-	Gen *string `json:"gen,omitempty"`
+	// GenesisID Genesis ID to which this block belongs.
+	GenesisID *string `json:"gen,omitempty"`
 
-	// Gh Genesis hash to which this block belongs.
-	Gh *[]byte `json:"gh,omitempty"`
+	// GenesisHash Genesis hash to which this block belongs.
+	GenesisHash *[]byte `json:"gh,omitempty"`
 
-	// Ld Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
-	Ld *basics.Micros `json:"ld,omitempty"`
+	// Load Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
+	Load *basics.Micros `json:"ld,omitempty"`
 
-	// Nextbefore Last voting round for the next protocol proposal.
-	Nextbefore *basics.Round `json:"nextbefore,omitempty"`
+	// NextProtocolVoteBefore Last voting round for the next protocol proposal.
+	NextProtocolVoteBefore *basics.Round `json:"nextbefore,omitempty"`
 
-	// Nextproto Next consensus protocol version, if an upgrade is proposed.
-	Nextproto *string `json:"nextproto,omitempty"`
+	// NextProtocol Next consensus protocol version, if an upgrade is proposed.
+	NextProtocol *string `json:"nextproto,omitempty"`
 
-	// Nextswitch Round at which the next protocol version takes effect.
-	Nextswitch *basics.Round `json:"nextswitch,omitempty"`
+	// NextProtocolSwitchOn Round at which the next protocol version takes effect.
+	NextProtocolSwitchOn *basics.Round `json:"nextswitch,omitempty"`
 
-	// Nextyes Number of approvals for the next protocol proposal.
-	Nextyes *basics.Round `json:"nextyes,omitempty"`
+	// NextProtocolApprovals Number of approvals for the next protocol proposal.
+	NextProtocolApprovals *basics.Round `json:"nextyes,omitempty"`
 
-	// Partupdabs Online accounts converted to offline because they were absent from proposing.
-	Partupdabs *[]string `json:"partupdabs,omitempty"`
+	// AbsentParticipationAccounts Online accounts converted to offline because they were absent from proposing.
+	AbsentParticipationAccounts *[]string `json:"partupdabs,omitempty"`
 
-	// Partupdrmv Online accounts converted to offline because their participation keys expired.
-	Partupdrmv *[]string `json:"partupdrmv,omitempty"`
+	// ExpiredParticipationAccounts Online accounts converted to offline because their participation keys expired.
+	ExpiredParticipationAccounts *[]string `json:"partupdrmv,omitempty"`
 
-	// Pp Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
-	Pp *uint64 `json:"pp,omitempty"`
+	// ProposerPayout Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
+	ProposerPayout *uint64 `json:"pp,omitempty"`
 
-	// Prev Previous block hash.
-	Prev *string `json:"prev,omitempty"`
+	// PreviousBlockHash Previous block hash.
+	PreviousBlockHash *string `json:"prev,omitempty"`
 
-	// Prev512 Previous block hash using SHA-512.
-	Prev512 *[]byte `json:"prev512,omitempty"`
+	// PreviousBlockHash512 Previous block hash using SHA-512.
+	PreviousBlockHash512 *[]byte `json:"prev512,omitempty"`
 
-	// Proto Current consensus protocol version.
-	Proto *string `json:"proto,omitempty"`
+	// CurrentProtocol Current consensus protocol version.
+	CurrentProtocol *string `json:"proto,omitempty"`
 
-	// Prp Address of the block proposer.
-	Prp *string `json:"prp,omitempty"`
+	// Proposer Address of the block proposer.
+	Proposer *string `json:"prp,omitempty"`
 
-	// Rate Number of new microAlgos added to participation stake from rewards at the next round.
-	Rate *uint64 `json:"rate,omitempty"`
+	// RewardsRate Number of new microAlgos added to participation stake from rewards at the next round.
+	RewardsRate *uint64 `json:"rate,omitempty"`
 
-	// Rnd Round number.
-	Rnd *basics.Round `json:"rnd,omitempty"`
+	// Round Round number.
+	Round *basics.Round `json:"rnd,omitempty"`
 
-	// Rwcalr Round at which the rewards rate will be recalculated.
-	Rwcalr *basics.Round `json:"rwcalr,omitempty"`
+	// RewardsRecalculationRound Round at which the rewards rate will be recalculated.
+	RewardsRecalculationRound *basics.Round `json:"rwcalr,omitempty"`
 
-	// Rwd Address of the RewardsPool account.
-	Rwd *string `json:"rwd,omitempty"`
+	// RewardsPool Address of the RewardsPool account.
+	RewardsPool *string `json:"rwd,omitempty"`
 
 	// Seed Sortition seed.
 	Seed *[]byte `json:"seed,omitempty"`
 
-	// Spt State proof tracking data keyed by state proof type.
-	Spt *map[string]StateProofTrackingData `json:"spt,omitempty"`
+	// StateProofTracking State proof tracking data keyed by state proof type.
+	StateProofTracking *map[string]StateProofTrackingData `json:"spt,omitempty"`
 
-	// Tc Number of the next transaction that will be committed after this block.
-	Tc *uint64 `json:"tc,omitempty"`
+	// TxnCounter Number of the next transaction that will be committed after this block.
+	TxnCounter *uint64 `json:"tc,omitempty"`
 
-	// Ts Block creation timestamp in seconds since epoch.
-	Ts *int64 `json:"ts,omitempty"`
+	// Timestamp Block creation timestamp in seconds since epoch.
+	Timestamp *int64 `json:"ts,omitempty"`
 
-	// Txn Root of transaction Merkle tree using SHA-512/256.
-	Txn *[]byte `json:"txn,omitempty"`
+	// TransactionsRoot Root of transaction Merkle tree using SHA-512/256.
+	TransactionsRoot *[]byte `json:"txn,omitempty"`
 
-	// Txn256 Root of transaction vector commitment Merkle tree using SHA-256.
-	Txn256 *[]byte `json:"txn256,omitempty"`
+	// TransactionsRootSHA256 Root of transaction vector commitment Merkle tree using SHA-256.
+	TransactionsRootSHA256 *[]byte `json:"txn256,omitempty"`
 
-	// Txn512 Root of transaction vector commitment Merkle tree using SHA-512.
-	Txn512 *[]byte `json:"txn512,omitempty"`
+	// TransactionsRootSHA512 Root of transaction vector commitment Merkle tree using SHA-512.
+	TransactionsRootSHA512 *[]byte `json:"txn512,omitempty"`
 
-	// Txns Transactions included in this block. Omitted when header-only is true.
-	Txns *[]SignedTransactionInBlock `json:"txns,omitempty"`
+	// Transactions Transactions included in this block. Omitted when header-only is true.
+	Transactions *[]SignedTransactionInBlock `json:"txns,omitempty"`
 
-	// Upgradedelay Delay in rounds between upgrade acceptance and execution.
-	Upgradedelay *basics.Round `json:"upgradedelay,omitempty"`
+	// UpgradeDelay Delay in rounds between upgrade acceptance and execution.
+	UpgradeDelay *basics.Round `json:"upgradedelay,omitempty"`
 
-	// Upgradeprop Proposed consensus protocol upgrade version.
-	Upgradeprop *string `json:"upgradeprop,omitempty"`
+	// UpgradePropose Proposed consensus protocol upgrade version.
+	UpgradePropose *string `json:"upgradeprop,omitempty"`
 
-	// Upgradeyes Indicates a yes vote for the current protocol upgrade proposal.
-	Upgradeyes *bool `json:"upgradeyes,omitempty"`
+	// UpgradeApprove Indicates a yes vote for the current protocol upgrade proposal.
+	UpgradeApprove *bool `json:"upgradeyes,omitempty"`
 }
 
 // BlockCertificate Cryptographic certificate proving agreement was reached on a block. Only included when format is msgpack.
 type BlockCertificate struct {
-	// Eqv Equivocation votes, if any.
-	Eqv *[]EquivocationVoteAuthenticator `json:"eqv,omitempty"`
+	// EquivocationVotes Equivocation votes, if any.
+	EquivocationVotes *[]EquivocationVoteAuthenticator `json:"eqv,omitempty"`
 
-	// Per Agreement period.
-	Per *uint64 `json:"per,omitempty"`
+	// Period Agreement period.
+	Period *uint64 `json:"per,omitempty"`
 
-	// Prop Proposed block value in an agreement certificate.
-	Prop *ProposalValue `json:"prop,omitempty"`
+	// Proposal Proposed block value in an agreement certificate.
+	Proposal *ProposalValue `json:"prop,omitempty"`
 
-	// Rnd Round number.
-	Rnd *basics.Round `json:"rnd,omitempty"`
+	// Round Round number.
+	Round *basics.Round `json:"rnd,omitempty"`
 
 	// Step Agreement step.
 	Step *uint64 `json:"step,omitempty"`
 
-	// Vote Votes certifying the block.
-	Vote *[]VoteAuthenticator `json:"vote,omitempty"`
+	// Votes Votes certifying the block.
+	Votes *[]VoteAuthenticator `json:"vote,omitempty"`
 }
 
 // BlockHeader Block header metadata and state commitments.
 type BlockHeader struct {
-	// Bi Bonus incentive for proposing this block, in microAlgos.
-	Bi *uint64 `json:"bi,omitempty"`
+	// Bonus Bonus incentive for proposing this block, in microAlgos.
+	Bonus *uint64 `json:"bi,omitempty"`
 
-	// Ct Congestion tax fee required beyond MinFee for normal transactions in this block.
-	Ct *basics.Micros `json:"ct,omitempty"`
+	// CongestionTax Congestion tax fee required beyond MinFee for normal transactions in this block.
+	CongestionTax *basics.Micros `json:"ct,omitempty"`
 
-	// Earn Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
-	Earn *uint64 `json:"earn,omitempty"`
+	// RewardsLevel Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
+	RewardsLevel *uint64 `json:"earn,omitempty"`
 
-	// Fc Sum of all fees paid by transactions in this block, in microAlgos.
-	Fc *uint64 `json:"fc,omitempty"`
+	// FeesCollected Sum of all fees paid by transactions in this block, in microAlgos.
+	FeesCollected *uint64 `json:"fc,omitempty"`
 
-	// Fees Address of the FeeSink account.
-	Fees *string `json:"fees,omitempty"`
+	// FeeSink Address of the FeeSink account.
+	FeeSink *string `json:"fees,omitempty"`
 
-	// Frac Number of leftover microAlgos after distributing rewards in the next round.
-	Frac *uint64 `json:"frac,omitempty"`
+	// RewardsResidue Number of leftover microAlgos after distributing rewards in the next round.
+	RewardsResidue *uint64 `json:"frac,omitempty"`
 
-	// Gen Genesis ID to which this block belongs.
-	Gen *string `json:"gen,omitempty"`
+	// GenesisID Genesis ID to which this block belongs.
+	GenesisID *string `json:"gen,omitempty"`
 
-	// Gh Genesis hash to which this block belongs.
-	Gh *[]byte `json:"gh,omitempty"`
+	// GenesisHash Genesis hash to which this block belongs.
+	GenesisHash *[]byte `json:"gh,omitempty"`
 
-	// Ld Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
-	Ld *basics.Micros `json:"ld,omitempty"`
+	// Load Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).
+	Load *basics.Micros `json:"ld,omitempty"`
 
-	// Nextbefore Last voting round for the next protocol proposal.
-	Nextbefore *basics.Round `json:"nextbefore,omitempty"`
+	// NextProtocolVoteBefore Last voting round for the next protocol proposal.
+	NextProtocolVoteBefore *basics.Round `json:"nextbefore,omitempty"`
 
-	// Nextproto Next consensus protocol version, if an upgrade is proposed.
-	Nextproto *string `json:"nextproto,omitempty"`
+	// NextProtocol Next consensus protocol version, if an upgrade is proposed.
+	NextProtocol *string `json:"nextproto,omitempty"`
 
-	// Nextswitch Round at which the next protocol version takes effect.
-	Nextswitch *basics.Round `json:"nextswitch,omitempty"`
+	// NextProtocolSwitchOn Round at which the next protocol version takes effect.
+	NextProtocolSwitchOn *basics.Round `json:"nextswitch,omitempty"`
 
-	// Nextyes Number of approvals for the next protocol proposal.
-	Nextyes *basics.Round `json:"nextyes,omitempty"`
+	// NextProtocolApprovals Number of approvals for the next protocol proposal.
+	NextProtocolApprovals *basics.Round `json:"nextyes,omitempty"`
 
-	// Partupdabs Online accounts converted to offline because they were absent from proposing.
-	Partupdabs *[]string `json:"partupdabs,omitempty"`
+	// AbsentParticipationAccounts Online accounts converted to offline because they were absent from proposing.
+	AbsentParticipationAccounts *[]string `json:"partupdabs,omitempty"`
 
-	// Partupdrmv Online accounts converted to offline because their participation keys expired.
-	Partupdrmv *[]string `json:"partupdrmv,omitempty"`
+	// ExpiredParticipationAccounts Online accounts converted to offline because their participation keys expired.
+	ExpiredParticipationAccounts *[]string `json:"partupdrmv,omitempty"`
 
-	// Pp Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
-	Pp *uint64 `json:"pp,omitempty"`
+	// ProposerPayout Proposer payout moved from the FeeSink to the Proposer, in microAlgos.
+	ProposerPayout *uint64 `json:"pp,omitempty"`
 
-	// Prev Previous block hash.
-	Prev *string `json:"prev,omitempty"`
+	// PreviousBlockHash Previous block hash.
+	PreviousBlockHash *string `json:"prev,omitempty"`
 
-	// Prev512 Previous block hash using SHA-512.
-	Prev512 *[]byte `json:"prev512,omitempty"`
+	// PreviousBlockHash512 Previous block hash using SHA-512.
+	PreviousBlockHash512 *[]byte `json:"prev512,omitempty"`
 
-	// Proto Current consensus protocol version.
-	Proto *string `json:"proto,omitempty"`
+	// CurrentProtocol Current consensus protocol version.
+	CurrentProtocol *string `json:"proto,omitempty"`
 
-	// Prp Address of the block proposer.
-	Prp *string `json:"prp,omitempty"`
+	// Proposer Address of the block proposer.
+	Proposer *string `json:"prp,omitempty"`
 
-	// Rate Number of new microAlgos added to participation stake from rewards at the next round.
-	Rate *uint64 `json:"rate,omitempty"`
+	// RewardsRate Number of new microAlgos added to participation stake from rewards at the next round.
+	RewardsRate *uint64 `json:"rate,omitempty"`
 
-	// Rnd Round number.
-	Rnd *basics.Round `json:"rnd,omitempty"`
+	// Round Round number.
+	Round *basics.Round `json:"rnd,omitempty"`
 
-	// Rwcalr Round at which the rewards rate will be recalculated.
-	Rwcalr *basics.Round `json:"rwcalr,omitempty"`
+	// RewardsRecalculationRound Round at which the rewards rate will be recalculated.
+	RewardsRecalculationRound *basics.Round `json:"rwcalr,omitempty"`
 
-	// Rwd Address of the RewardsPool account.
-	Rwd *string `json:"rwd,omitempty"`
+	// RewardsPool Address of the RewardsPool account.
+	RewardsPool *string `json:"rwd,omitempty"`
 
 	// Seed Sortition seed.
 	Seed *[]byte `json:"seed,omitempty"`
 
-	// Spt State proof tracking data keyed by state proof type.
-	Spt *map[string]StateProofTrackingData `json:"spt,omitempty"`
+	// StateProofTracking State proof tracking data keyed by state proof type.
+	StateProofTracking *map[string]StateProofTrackingData `json:"spt,omitempty"`
 
-	// Tc Number of the next transaction that will be committed after this block.
-	Tc *uint64 `json:"tc,omitempty"`
+	// TxnCounter Number of the next transaction that will be committed after this block.
+	TxnCounter *uint64 `json:"tc,omitempty"`
 
-	// Ts Block creation timestamp in seconds since epoch.
-	Ts *int64 `json:"ts,omitempty"`
+	// Timestamp Block creation timestamp in seconds since epoch.
+	Timestamp *int64 `json:"ts,omitempty"`
 
-	// Txn Root of transaction Merkle tree using SHA-512/256.
-	Txn *[]byte `json:"txn,omitempty"`
+	// TransactionsRoot Root of transaction Merkle tree using SHA-512/256.
+	TransactionsRoot *[]byte `json:"txn,omitempty"`
 
-	// Txn256 Root of transaction vector commitment Merkle tree using SHA-256.
-	Txn256 *[]byte `json:"txn256,omitempty"`
+	// TransactionsRootSHA256 Root of transaction vector commitment Merkle tree using SHA-256.
+	TransactionsRootSHA256 *[]byte `json:"txn256,omitempty"`
 
-	// Txn512 Root of transaction vector commitment Merkle tree using SHA-512.
-	Txn512 *[]byte `json:"txn512,omitempty"`
+	// TransactionsRootSHA512 Root of transaction vector commitment Merkle tree using SHA-512.
+	TransactionsRootSHA512 *[]byte `json:"txn512,omitempty"`
 
-	// Upgradedelay Delay in rounds between upgrade acceptance and execution.
-	Upgradedelay *basics.Round `json:"upgradedelay,omitempty"`
+	// UpgradeDelay Delay in rounds between upgrade acceptance and execution.
+	UpgradeDelay *basics.Round `json:"upgradedelay,omitempty"`
 
-	// Upgradeprop Proposed consensus protocol upgrade version.
-	Upgradeprop *string `json:"upgradeprop,omitempty"`
+	// UpgradePropose Proposed consensus protocol upgrade version.
+	UpgradePropose *string `json:"upgradeprop,omitempty"`
 
-	// Upgradeyes Indicates a yes vote for the current protocol upgrade proposal.
-	Upgradeyes *bool `json:"upgradeyes,omitempty"`
+	// UpgradeApprove Indicates a yes vote for the current protocol upgrade proposal.
+	UpgradeApprove *bool `json:"upgradeyes,omitempty"`
 }
 
 // Box Box name and its content.
@@ -1014,11 +1014,11 @@ type BoxDescriptor struct {
 
 // BoxRef Reference to an application box in canonical wire encoding.
 type BoxRef struct {
-	// I Application index (or 1-based foreign app index in apbx).
-	I *uint64 `json:"i,omitempty"`
+	// Index Application index (or 1-based foreign app index in apbx).
+	Index *uint64 `json:"i,omitempty"`
 
-	// N Box name bytes.
-	N *[]byte `json:"n,omitempty"`
+	// Name Box name bytes.
+	Name *[]byte `json:"n,omitempty"`
 }
 
 // BoxReference References a box of an application.
@@ -1043,29 +1043,25 @@ type BuildVersion struct {
 // DebugSettingsProf algod mutex and blocking profiling state.
 type DebugSettingsProf struct {
 	// BlockRate The rate of blocking events. The profiler aims to sample an average of one blocking event per rate nanoseconds spent blocked. To turn off profiling entirely, pass rate 0.
-	//
-	// Example: 1000
 	BlockRate *uint64 `json:"block-rate,omitempty"`
 
 	// MutexRate The rate of mutex events. On average 1/rate events are reported. To turn off profiling entirely, pass rate 0
-	//
-	// Example: 1000
 	MutexRate *uint64 `json:"mutex-rate,omitempty"`
 }
 
 // EquivocationVoteAuthenticator Equivocation vote proof in an agreement certificate.
 type EquivocationVoteAuthenticator struct {
-	// Cred VRF sortition credential for an agreement vote.
-	Cred *UnauthenticatedCredential `json:"cred,omitempty"`
+	// Credential VRF sortition credential for an agreement vote.
+	Credential *UnauthenticatedCredential `json:"cred,omitempty"`
 
-	// Props Pair of conflicting proposal values.
-	Props *[]ProposalValue `json:"props,omitempty"`
+	// Proposals Pair of conflicting proposal values.
+	Proposals *[]ProposalValue `json:"props,omitempty"`
 
-	// Sig Pair of conflicting one-time signatures.
-	Sig *[]OneTimeSignature `json:"sig,omitempty"`
+	// Signatures Pair of conflicting one-time signatures.
+	Signatures *[]OneTimeSignature `json:"sig,omitempty"`
 
-	// Snd Voter account address.
-	Snd *string `json:"snd,omitempty"`
+	// Sender Voter account address.
+	Sender *string `json:"snd,omitempty"`
 }
 
 // ErrorResponse An error response with optional data field.
@@ -1097,91 +1093,91 @@ type EvalDeltaKeyValue struct {
 
 // Falcon1024Verifier Falcon-1024 verifying key.
 type Falcon1024Verifier struct {
-	// K Falcon-1024 public key bytes.
-	K *[]byte `json:"k,omitempty"`
+	// PublicKey Falcon-1024 public key bytes.
+	PublicKey *[]byte `json:"k,omitempty"`
 }
 
 // Genesis defines model for Genesis.
 type Genesis struct {
-	Alloc     []GenesisAllocation `json:"alloc"`
-	Comment   *string             `json:"comment,omitempty"`
-	Devmode   *bool               `json:"devmode,omitempty"`
-	Fees      string              `json:"fees"`
-	Id        string              `json:"id"`
-	Network   string              `json:"network"`
-	Proto     string              `json:"proto"`
-	Rwd       string              `json:"rwd"`
-	Timestamp int64               `json:"timestamp"`
+	Allocations []GenesisAllocation `json:"alloc"`
+	Comment     *string             `json:"comment,omitempty"`
+	Devmode     *bool               `json:"devmode,omitempty"`
+	FeeSink     string              `json:"fees"`
+	Id          string              `json:"id"`
+	Network     string              `json:"network"`
+	Protocol    string              `json:"proto"`
+	RewardsPool string              `json:"rwd"`
+	Timestamp   int64               `json:"timestamp"`
 }
 
 // GenesisAllocation defines model for GenesisAllocation.
 type GenesisAllocation struct {
-	Addr    string `json:"addr"`
+	Address string `json:"addr"`
 	Comment string `json:"comment"`
 	State   struct {
-		Algo    uint64  `json:"algo"`
-		Onl     uint64  `json:"onl"`
-		Sel     *string `json:"sel,omitempty"`
-		Stprf   *string `json:"stprf,omitempty"`
-		Vote    *string `json:"vote,omitempty"`
-		VoteFst *uint64 `json:"voteFst,omitempty"`
-		VoteKD  *uint64 `json:"voteKD,omitempty"`
-		VoteLst *uint64 `json:"voteLst,omitempty"`
+		MicroAlgos      uint64  `json:"algo"`
+		Status          uint64  `json:"onl"`
+		SelectionPK     *string `json:"sel,omitempty"`
+		StateProofPK    *string `json:"stprf,omitempty"`
+		VotePK          *string `json:"vote,omitempty"`
+		VoteFirstValid  *uint64 `json:"voteFst,omitempty"`
+		VoteKeyDilution *uint64 `json:"voteKD,omitempty"`
+		VoteLastValid   *uint64 `json:"voteLst,omitempty"`
 	} `json:"state"`
 }
 
 // HashFactory Hash function selector for Merkle proofs.
 type HashFactory struct {
-	// T Hash type identifier.
-	T *uint64 `json:"t,omitempty"`
+	// HashType Hash type identifier.
+	HashType *uint64 `json:"t,omitempty"`
 }
 
 // HeartbeatProof Cryptographic proof for a heartbeat transaction.
 type HeartbeatProof struct {
-	// P First-level ephemeral Ed25519 public key.
-	P *[]byte `json:"p,omitempty"`
+	// PK First-level ephemeral Ed25519 public key.
+	PK *[]byte `json:"p,omitempty"`
 
-	// P1s Signature authenticating the first-level public key.
-	P1s *[]byte `json:"p1s,omitempty"`
+	// PK1Sig Signature authenticating the first-level public key.
+	PK1Sig *[]byte `json:"p1s,omitempty"`
 
-	// P2 Second-level ephemeral Ed25519 public key.
-	P2 *[]byte `json:"p2,omitempty"`
+	// PK2 Second-level ephemeral Ed25519 public key.
+	PK2 *[]byte `json:"p2,omitempty"`
 
-	// P2s Signature authenticating the second-level public key.
-	P2s *[]byte `json:"p2s,omitempty"`
+	// PK2Sig Signature authenticating the second-level public key.
+	PK2Sig *[]byte `json:"p2s,omitempty"`
 
-	// S Ed25519 signature.
-	S *[]byte `json:"s,omitempty"`
+	// Sig Ed25519 signature.
+	Sig *[]byte `json:"s,omitempty"`
 }
 
 // HeartbeatTxnFields Fields for a heartbeat transaction.
 type HeartbeatTxnFields struct {
-	// A Participating account address this heartbeat is proving liveness for.
-	A *string `json:"a,omitempty"`
+	// Address Participating account address this heartbeat is proving liveness for.
+	Address *string `json:"a,omitempty"`
 
-	// C True if this heartbeat is eligible for the challenge discount.
-	C *bool `json:"c,omitempty"`
+	// ChallengeDiscount True if this heartbeat is eligible for the challenge discount.
+	ChallengeDiscount *bool `json:"c,omitempty"`
 
-	// Kd Vote key dilution of the account.
-	Kd *uint64 `json:"kd,omitempty"`
+	// KeyDilution Vote key dilution of the account.
+	KeyDilution *uint64 `json:"kd,omitempty"`
 
-	// Prf Cryptographic proof for a heartbeat transaction.
-	Prf *HeartbeatProof `json:"prf,omitempty"`
+	// Proof Cryptographic proof for a heartbeat transaction.
+	Proof *HeartbeatProof `json:"prf,omitempty"`
 
-	// Sd Block seed for the round.
-	Sd *[]byte `json:"sd,omitempty"`
+	// Seed Block seed for the round.
+	Seed *[]byte `json:"sd,omitempty"`
 
-	// Vid Vote participation public key of the account.
-	Vid *[]byte `json:"vid,omitempty"`
+	// VoteID Vote participation public key of the account.
+	VoteID *[]byte `json:"vid,omitempty"`
 }
 
 // HoldingRef Reference to an account's asset holding by access-list indices.
 type HoldingRef struct {
-	// D Index of the account in the access list.
-	D *uint64 `json:"d,omitempty"`
+	// Address Index of the account in the access list.
+	Address *uint64 `json:"d,omitempty"`
 
-	// S Index of the asset in the access list.
-	S *uint64 `json:"s,omitempty"`
+	// Asset Index of the asset in the access list.
+	Asset *uint64 `json:"s,omitempty"`
 }
 
 // IncludedTransactions Metadata for a transaction included in a block.
@@ -1204,17 +1200,17 @@ type KvValueDelta struct {
 
 // LedgerStateDelta Ledger StateDelta object describing the state changes for a round or transaction group.
 type LedgerStateDelta struct {
-	// Accts Account, application, and asset resource changes in a state delta.
-	Accts *AccountDeltas `json:"Accts,omitempty"`
+	// Accounts Account, application, and asset resource changes in a state delta.
+	Accounts *AccountDeltas `json:"Accts,omitempty"`
 
 	// Creatables Created or deleted assets and applications keyed by creatable index.
 	Creatables *map[string]ModifiedCreatable `json:"Creatables,omitempty"`
 
-	// Hdr Block header metadata and state commitments.
-	Hdr *BlockHeader `json:"Hdr,omitempty"`
+	// Header Block header metadata and state commitments.
+	Header *BlockHeader `json:"Hdr,omitempty"`
 
-	// KvMods Modified key/value pairs in the ledger KV store.
-	KvMods *map[string]KvValueDelta `json:"KvMods,omitempty"`
+	// KVMods Modified key/value pairs in the ledger KV store.
+	KVMods *map[string]KvValueDelta `json:"KvMods,omitempty"`
 
 	// PrevTimestamp Timestamp of the previous block in seconds since epoch.
 	PrevTimestamp *int64 `json:"PrevTimestamp,omitempty"`
@@ -1253,68 +1249,68 @@ type LightBlockHeaderProof struct {
 
 // LocalsRef Reference to an account's local state for an application by access-list indices.
 type LocalsRef struct {
-	// D Index of the account in the access list.
-	D *uint64 `json:"d,omitempty"`
+	// Address Index of the account in the access list.
+	Address *uint64 `json:"d,omitempty"`
 
-	// P Index of the application in the access list.
-	P *uint64 `json:"p,omitempty"`
+	// App Index of the application in the access list.
+	App *uint64 `json:"p,omitempty"`
 }
 
 // LogicSignature LogicSig program and optional delegation signature.
 type LogicSignature struct {
-	// Arg Arguments passed to the LogicSig program.
-	Arg *[][]byte `json:"arg,omitempty"`
+	// Args Arguments passed to the LogicSig program.
+	Args *[][]byte `json:"arg,omitempty"`
 
-	// L TEAL program bytecode.
-	L *[]byte `json:"l,omitempty"`
+	// Logic TEAL program bytecode.
+	Logic *[]byte `json:"l,omitempty"`
 
-	// Lmsig Multisig signature structure.
-	Lmsig *MultisigSignature `json:"lmsig,omitempty"`
+	// LogicMultisig Multisig signature structure.
+	LogicMultisig *MultisigSignature `json:"lmsig,omitempty"`
 
-	// Msig Multisig signature structure.
-	Msig *MultisigSignature `json:"msig,omitempty"`
+	// Multisig Multisig signature structure.
+	Multisig *MultisigSignature `json:"msig,omitempty"`
 
-	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
-	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+	// SaltedKeySig Salted-key (post-quantum or hashed-key) signature structure.
+	SaltedKeySig *SaltedKeySignature `json:"pqsig,omitempty"`
 
-	// Sig Ed25519 signature delegating authority to the program.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Ed25519 signature delegating authority to the program.
+	Signature *[]byte `json:"sig,omitempty"`
 }
 
 // MerkleArrayProof Merkle array proof structure.
 type MerkleArrayProof struct {
-	// Hsh Hash function selector for Merkle proofs.
-	Hsh *HashFactory `json:"hsh,omitempty"`
+	// HashFactory Hash function selector for Merkle proofs.
+	HashFactory *HashFactory `json:"hsh,omitempty"`
 
-	// Pth Hashes along the Merkle proof path.
-	Pth *[][]byte `json:"pth,omitempty"`
+	// Path Hashes along the Merkle proof path.
+	Path *[][]byte `json:"pth,omitempty"`
 
-	// Td Tree depth.
-	Td *uint64 `json:"td,omitempty"`
+	// TreeDepth Tree depth.
+	TreeDepth *uint64 `json:"td,omitempty"`
 }
 
 // MerkleSignature Merkle signature with verifying key and single-leaf proof.
 type MerkleSignature struct {
-	// Idx Index in the vector commitment.
-	Idx *uint64 `json:"idx,omitempty"`
+	// VectorCommitmentIndex Index in the vector commitment.
+	VectorCommitmentIndex *uint64 `json:"idx,omitempty"`
 
-	// Prf Merkle array proof structure.
-	Prf *MerkleArrayProof `json:"prf,omitempty"`
+	// Proof Merkle array proof structure.
+	Proof *MerkleArrayProof `json:"prf,omitempty"`
 
-	// Sig Falcon-1024 signature bytes.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Falcon-1024 signature bytes.
+	Signature *[]byte `json:"sig,omitempty"`
 
-	// Vkey Falcon-1024 verifying key.
-	Vkey *Falcon1024Verifier `json:"vkey,omitempty"`
+	// VerifyingKey Falcon-1024 verifying key.
+	VerifyingKey *Falcon1024Verifier `json:"vkey,omitempty"`
 }
 
 // MerkleSignatureVerifier Merkle signature verifier commitment and lifetime.
 type MerkleSignatureVerifier struct {
-	// Cmt Commitment root of the participant's Merkle signature tree.
-	Cmt *[]byte `json:"cmt,omitempty"`
+	// Commitment Commitment root of the participant's Merkle signature tree.
+	Commitment *[]byte `json:"cmt,omitempty"`
 
-	// Lf Key lifetime in rounds.
-	Lf *uint64 `json:"lf,omitempty"`
+	// KeyLifetime Key lifetime in rounds.
+	KeyLifetime *uint64 `json:"lf,omitempty"`
 }
 
 // ModifiedCreatable Creation or deletion record for an application or asset.
@@ -1334,23 +1330,23 @@ type ModifiedCreatable struct {
 
 // MultisigSignature Multisig signature structure.
 type MultisigSignature struct {
-	// Subsig Ordered list of multisig subsignatures.
-	Subsig []MultisigSubsig `json:"subsig"`
+	// Subsignatures Ordered list of multisig subsignatures.
+	Subsignatures []MultisigSubsig `json:"subsig"`
 
-	// Thr Multisig threshold.
-	Thr uint64 `json:"thr"`
+	// Threshold Multisig threshold.
+	Threshold uint64 `json:"thr"`
 
-	// V Multisig version.
-	V uint64 `json:"v"`
+	// Version Multisig version.
+	Version uint64 `json:"v"`
 }
 
 // MultisigSubsig A single public key and optional signature in a multisig.
 type MultisigSubsig struct {
-	// Pk Ed25519 public key.
-	Pk *[]byte `json:"pk,omitempty"`
+	// PublicKey Ed25519 public key.
+	PublicKey *[]byte `json:"pk,omitempty"`
 
-	// S Ed25519 signature.
-	S *[]byte `json:"s,omitempty"`
+	// Signature Ed25519 signature.
+	Signature *[]byte `json:"s,omitempty"`
 }
 
 // NodeConfig Merged algod node configuration (defaults plus local overrides).
@@ -1805,23 +1801,23 @@ type NodeConfig struct {
 
 // OneTimeSignature Two-level ephemeral one-time signature used in consensus votes.
 type OneTimeSignature struct {
-	// P First-level ephemeral Ed25519 public key.
-	P *[]byte `json:"p,omitempty"`
+	// PK First-level ephemeral Ed25519 public key.
+	PK *[]byte `json:"p,omitempty"`
 
-	// P1s Signature authenticating the first-level public key.
-	P1s *[]byte `json:"p1s,omitempty"`
+	// PK1Sig Signature authenticating the first-level public key.
+	PK1Sig *[]byte `json:"p1s,omitempty"`
 
-	// P2 Second-level ephemeral Ed25519 public key.
-	P2 *[]byte `json:"p2,omitempty"`
+	// PK2 Second-level ephemeral Ed25519 public key.
+	PK2 *[]byte `json:"p2,omitempty"`
 
-	// P2s Signature authenticating the second-level public key.
-	P2s *[]byte `json:"p2s,omitempty"`
+	// PK2Sig Signature authenticating the second-level public key.
+	PK2Sig *[]byte `json:"p2s,omitempty"`
 
-	// Ps Legacy single-level signature.
-	Ps *[]byte `json:"ps,omitempty"`
+	// PKSigOld Legacy single-level signature.
+	PKSigOld *[]byte `json:"ps,omitempty"`
 
-	// S Ed25519 signature over the vote.
-	S *[]byte `json:"s,omitempty"`
+	// Sig Ed25519 signature over the vote.
+	Sig *[]byte `json:"s,omitempty"`
 }
 
 // ParticipationKey Represents a participation key used by the node.
@@ -1916,203 +1912,203 @@ type PendingTransactionResponse struct {
 
 // ProposalValue Proposed block value in an agreement certificate.
 type ProposalValue struct {
-	// Dig Block header digest.
-	Dig *[]byte `json:"dig,omitempty"`
+	// BlockDigest Block header digest.
+	BlockDigest *[]byte `json:"dig,omitempty"`
 
-	// Encdig Block encoding digest.
-	Encdig *[]byte `json:"encdig,omitempty"`
+	// EncodingDigest Block encoding digest.
+	EncodingDigest *[]byte `json:"encdig,omitempty"`
 
-	// Oper Original period in which the value was proposed.
-	Oper *uint64 `json:"oper,omitempty"`
+	// OriginalPeriod Original period in which the value was proposed.
+	OriginalPeriod *uint64 `json:"oper,omitempty"`
 
-	// Oprop Address of the original proposer.
-	Oprop *string `json:"oprop,omitempty"`
+	// OriginalProposer Address of the original proposer.
+	OriginalProposer *string `json:"oprop,omitempty"`
 }
 
 // RawAppLocalState Application local state in canonical wire encoding.
 type RawAppLocalState struct {
-	// Hsch Application state schema in canonical wire encoding.
-	Hsch *RawStateSchema `json:"hsch,omitempty"`
+	// Schema Application state schema in canonical wire encoding.
+	Schema *RawStateSchema `json:"hsch,omitempty"`
 
-	// Tkv Local state key/value map.
-	Tkv *map[string]RawTealValue `json:"tkv,omitempty"`
+	// KeyValue Local state key/value map.
+	KeyValue *map[string]RawTealValue `json:"tkv,omitempty"`
 }
 
 // RawAppParams Application parameters in canonical wire encoding.
 type RawAppParams struct {
-	// Approv Approval program bytecode.
-	Approv *[]byte `json:"approv,omitempty"`
+	// ApprovalProgram Approval program bytecode.
+	ApprovalProgram *[]byte `json:"approv,omitempty"`
 
-	// Clearp Clear state program bytecode.
-	Clearp *[]byte `json:"clearp,omitempty"`
+	// ClearStateProgram Clear state program bytecode.
+	ClearStateProgram *[]byte `json:"clearp,omitempty"`
 
-	// Epp Extra program pages.
-	Epp *uint64 `json:"epp,omitempty"`
+	// ExtraProgramPages Extra program pages.
+	ExtraProgramPages *uint64 `json:"epp,omitempty"`
 
-	// Fba If true, apps created by the same creator may access this app's boxes.
-	Fba *bool `json:"fba,omitempty"`
+	// FamilyBoxAccess If true, apps created by the same creator may access this app's boxes.
+	FamilyBoxAccess *bool `json:"fba,omitempty"`
 
-	// Fbr If true, any app may read this app's boxes.
-	Fbr *bool `json:"fbr,omitempty"`
+	// ForeignBoxReads If true, any app may read this app's boxes.
+	ForeignBoxReads *bool `json:"fbr,omitempty"`
 
-	// Gs Global state key/value map.
-	Gs *map[string]RawTealValue `json:"gs,omitempty"`
+	// GlobalState Global state key/value map.
+	GlobalState *map[string]RawTealValue `json:"gs,omitempty"`
 
-	// Gsch Application state schema in canonical wire encoding.
-	Gsch *RawStateSchema `json:"gsch,omitempty"`
+	// GlobalStateSchema Application state schema in canonical wire encoding.
+	GlobalStateSchema *RawStateSchema `json:"gsch,omitempty"`
 
-	// Lsch Application state schema in canonical wire encoding.
-	Lsch *RawStateSchema `json:"lsch,omitempty"`
+	// LocalStateSchema Application state schema in canonical wire encoding.
+	LocalStateSchema *RawStateSchema `json:"lsch,omitempty"`
 
-	// Ss Size sponsor account address.
-	Ss *string `json:"ss,omitempty"`
+	// SizeSponsor Size sponsor account address.
+	SizeSponsor *string `json:"ss,omitempty"`
 
-	// V Application version.
-	V *uint64 `json:"v,omitempty"`
+	// Version Application version.
+	Version *uint64 `json:"v,omitempty"`
 }
 
 // RawAssetHolding Asset holding in canonical wire encoding.
 type RawAssetHolding struct {
-	// A Amount of asset units held.
-	A *uint64 `json:"a,omitempty"`
+	// Amount Amount of asset units held.
+	Amount *uint64 `json:"a,omitempty"`
 
-	// F Whether the holding is frozen.
-	F *bool `json:"f,omitempty"`
+	// Frozen Whether the holding is frozen.
+	Frozen *bool `json:"f,omitempty"`
 }
 
 // RawAssetParams Asset parameters in canonical wire encoding.
 type RawAssetParams struct {
-	// Am 32-byte metadata hash commitment.
-	Am *[]byte `json:"am,omitempty"`
+	// MetadataHash 32-byte metadata hash commitment.
+	MetadataHash *[]byte `json:"am,omitempty"`
 
-	// An Name of the asset.
-	An *string `json:"an,omitempty"`
+	// AssetName Name of the asset.
+	AssetName *string `json:"an,omitempty"`
 
-	// Au URL for additional asset information.
-	Au *string `json:"au,omitempty"`
+	// URL URL for additional asset information.
+	URL *string `json:"au,omitempty"`
 
-	// C Clawback account address.
-	C *string `json:"c,omitempty"`
+	// Clawback Clawback account address.
+	Clawback *string `json:"c,omitempty"`
 
-	// Dc Number of digits to use after the decimal point.
-	Dc *uint64 `json:"dc,omitempty"`
+	// Decimals Number of digits to use after the decimal point.
+	Decimals *uint64 `json:"dc,omitempty"`
 
-	// Df Whether holdings of this asset are frozen by default.
-	Df *bool `json:"df,omitempty"`
+	// DefaultFrozen Whether holdings of this asset are frozen by default.
+	DefaultFrozen *bool `json:"df,omitempty"`
 
-	// F Freeze account address.
-	F *string `json:"f,omitempty"`
+	// Freeze Freeze account address.
+	Freeze *string `json:"f,omitempty"`
 
-	// M Manager account address.
-	M *string `json:"m,omitempty"`
+	// Manager Manager account address.
+	Manager *string `json:"m,omitempty"`
 
-	// R Reserve account address.
-	R *string `json:"r,omitempty"`
+	// Reserve Reserve account address.
+	Reserve *string `json:"r,omitempty"`
 
-	// T Total number of base units of the asset.
-	T *uint64 `json:"t,omitempty"`
+	// Total Total number of base units of the asset.
+	Total *uint64 `json:"t,omitempty"`
 
-	// Un Unit name of the asset.
-	Un *string `json:"un,omitempty"`
+	// UnitName Unit name of the asset.
+	UnitName *string `json:"un,omitempty"`
 }
 
 // RawStateProof State proof cryptographic payload in canonical wire encoding.
 type RawStateProof struct {
-	// P Merkle array proof structure.
-	P *MerkleArrayProof `json:"P,omitempty"`
+	// PartProofs Merkle array proof structure.
+	PartProofs *MerkleArrayProof `json:"P,omitempty"`
 
-	// S Merkle array proof structure.
-	S *MerkleArrayProof `json:"S,omitempty"`
+	// SigProofs Merkle array proof structure.
+	SigProofs *MerkleArrayProof `json:"S,omitempty"`
 
-	// C Vector commitment root of signatures.
-	C *[]byte `json:"c,omitempty"`
+	// SigCommit Vector commitment root of signatures.
+	SigCommit *[]byte `json:"c,omitempty"`
 
-	// Pr List of positions revealed.
-	Pr *[]uint64 `json:"pr,omitempty"`
+	// PositionsToReveal List of positions revealed.
+	PositionsToReveal *[]uint64 `json:"pr,omitempty"`
 
-	// R Revealed signatures and participants keyed by position.
-	R *map[string]StateProofReveal `json:"r,omitempty"`
+	// Reveals Revealed signatures and participants keyed by position.
+	Reveals *map[string]StateProofReveal `json:"r,omitempty"`
 
-	// V Merkle signature salt version.
-	V *uint64 `json:"v,omitempty"`
+	// MerkleSignatureSaltVersion Merkle signature salt version.
+	MerkleSignatureSaltVersion *uint64 `json:"v,omitempty"`
 
-	// W Total signed weight.
-	W *uint64 `json:"w,omitempty"`
+	// SignedWeight Total signed weight.
+	SignedWeight *uint64 `json:"w,omitempty"`
 }
 
 // RawStateProofMessage Message attested to by a state proof in canonical wire encoding.
 type RawStateProofMessage struct {
-	// P Integer encoding of the natural log of proven weight.
-	P *uint64 `json:"P,omitempty"`
+	// LnProvenWeight Integer encoding of the natural log of proven weight.
+	LnProvenWeight *uint64 `json:"P,omitempty"`
 
-	// B Vector commitment root of light block headers.
-	B *[]byte `json:"b,omitempty"`
+	// BlockHeadersCommitment Vector commitment root of light block headers.
+	BlockHeadersCommitment *[]byte `json:"b,omitempty"`
 
-	// F First round attested to by this state proof.
-	F *basics.Round `json:"f,omitempty"`
+	// FirstAttestedRound First round attested to by this state proof.
+	FirstAttestedRound *basics.Round `json:"f,omitempty"`
 
-	// L Last round attested to by this state proof.
-	L *basics.Round `json:"l,omitempty"`
+	// LastAttestedRound Last round attested to by this state proof.
+	LastAttestedRound *basics.Round `json:"l,omitempty"`
 
-	// V Vector commitment root of top N voters for the next state proof.
-	V *[]byte `json:"v,omitempty"`
+	// VotersCommitment Vector commitment root of top N voters for the next state proof.
+	VotersCommitment *[]byte `json:"v,omitempty"`
 }
 
 // RawStateSchema Application state schema in canonical wire encoding.
 type RawStateSchema struct {
-	// Nbs Maximum number of byte-slice values.
-	Nbs *uint64 `json:"nbs,omitempty"`
+	// NumByteSlice Maximum number of byte-slice values.
+	NumByteSlice *uint64 `json:"nbs,omitempty"`
 
-	// Nui Maximum number of uint values.
-	Nui *uint64 `json:"nui,omitempty"`
+	// NumUint Maximum number of uint values.
+	NumUint *uint64 `json:"nui,omitempty"`
 }
 
 // RawTealValue TEAL key/value entry in canonical wire encoding.
 type RawTealValue struct {
-	// Tb Byte-slice value.
-	Tb *string `json:"tb,omitempty"`
+	// Bytes Byte-slice value.
+	Bytes *string `json:"tb,omitempty"`
 
-	// Tt Value type (1=bytes, 2=uint).
-	Tt *uint64 `json:"tt,omitempty"`
+	// Type Value type (1=bytes, 2=uint).
+	Type *uint64 `json:"tt,omitempty"`
 
-	// Ui Uint value.
-	Ui *uint64 `json:"ui,omitempty"`
+	// Uint Uint value.
+	Uint *uint64 `json:"ui,omitempty"`
 }
 
 // ResourceRef A resource reference in an application call access list.
 type ResourceRef struct {
-	// B Reference to an application box in canonical wire encoding.
-	B *BoxRef `json:"b,omitempty"`
+	// Box Reference to an application box in canonical wire encoding.
+	Box *BoxRef `json:"b,omitempty"`
 
-	// D Account address.
-	D *string `json:"d,omitempty"`
+	// Address Account address.
+	Address *string `json:"d,omitempty"`
 
-	// H Reference to an account's asset holding by access-list indices.
-	H *HoldingRef `json:"h,omitempty"`
+	// Holding Reference to an account's asset holding by access-list indices.
+	Holding *HoldingRef `json:"h,omitempty"`
 
-	// L Reference to an account's local state for an application by access-list indices.
-	L *LocalsRef `json:"l,omitempty"`
+	// Locals Reference to an account's local state for an application by access-list indices.
+	Locals *LocalsRef `json:"l,omitempty"`
 
-	// P Application index.
-	P *basics.AppIndex `json:"p,omitempty"`
+	// App Application index.
+	App *basics.AppIndex `json:"p,omitempty"`
 
-	// S Asset index.
-	S *basics.AssetIndex `json:"s,omitempty"`
+	// Asset Asset index.
+	Asset *basics.AssetIndex `json:"s,omitempty"`
 }
 
 // SaltedKeySignature Salted-key (post-quantum or hashed-key) signature structure.
 type SaltedKeySignature struct {
-	// Pk Public key bytes for the signature scheme.
-	Pk *[]byte `json:"pk,omitempty"`
+	// PublicKey Public key bytes for the signature scheme.
+	PublicKey *[]byte `json:"pk,omitempty"`
 
-	// Sch Signature scheme identifier.
-	Sch *[]byte `json:"sch,omitempty"`
+	// Scheme Signature scheme identifier.
+	Scheme *[]byte `json:"sch,omitempty"`
 
-	// Sig Signature bytes produced by the signature scheme.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Signature bytes produced by the signature scheme.
+	Signature *[]byte `json:"sig,omitempty"`
 
-	// Slt Address salt value.
-	Slt *uint64 `json:"slt,omitempty"`
+	// Salt Address salt value.
+	Salt *uint64 `json:"slt,omitempty"`
 }
 
 // ScratchChange A write operation into a scratch slot.
@@ -2126,128 +2122,128 @@ type ScratchChange struct {
 
 // SigSlotCommit Committed signature slot in a state proof.
 type SigSlotCommit struct {
-	// L Lowest weight coin index signed by this slot.
-	L *uint64 `json:"l,omitempty"`
+	// LowerSigWeight Lowest weight coin index signed by this slot.
+	LowerSigWeight *uint64 `json:"l,omitempty"`
 
-	// S Merkle signature with verifying key and single-leaf proof.
-	S *MerkleSignature `json:"s,omitempty"`
+	// Signature Merkle signature with verifying key and single-leaf proof.
+	Signature *MerkleSignature `json:"s,omitempty"`
 }
 
 // SignedTransaction A signed transaction.
 type SignedTransaction struct {
-	// Lsig LogicSig program and optional delegation signature.
-	Lsig *LogicSignature `json:"lsig,omitempty"`
+	// LogicSig LogicSig program and optional delegation signature.
+	LogicSig *LogicSignature `json:"lsig,omitempty"`
 
-	// Msig Multisig signature structure.
-	Msig *MultisigSignature `json:"msig,omitempty"`
+	// Multisig Multisig signature structure.
+	Multisig *MultisigSignature `json:"msig,omitempty"`
 
-	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
-	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+	// SaltedKeySig Salted-key (post-quantum or hashed-key) signature structure.
+	SaltedKeySig *SaltedKeySignature `json:"pqsig,omitempty"`
 
-	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
-	Sgnr *string `json:"sgnr,omitempty"`
+	// AuthAddr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	AuthAddr *string `json:"sgnr,omitempty"`
 
-	// Sig Ed25519 signature.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Ed25519 signature.
+	Signature *[]byte `json:"sig,omitempty"`
 
-	// Txn An Algorand transaction in canonical wire encoding.
-	Txn Transaction `json:"txn"`
+	// Transaction An Algorand transaction in canonical wire encoding.
+	Transaction Transaction `json:"txn"`
 }
 
 // SignedTransactionInBlock A signed transaction with apply data as encoded in a block.
 type SignedTransactionInBlock struct {
-	// Aca Asset closing amount sent to the asset-close-to account.
-	Aca *uint64 `json:"aca,omitempty"`
+	// AssetClosingAmount Asset closing amount sent to the asset-close-to account.
+	AssetClosingAmount *uint64 `json:"aca,omitempty"`
 
-	// Apid Application index created by this transaction.
-	Apid *basics.AppIndex `json:"apid,omitempty"`
+	// ApplicationIndex Application index created by this transaction.
+	ApplicationIndex *basics.AppIndex `json:"apid,omitempty"`
 
-	// Ca Closing amount in microAlgos sent to the close-remainder-to account.
-	Ca *uint64 `json:"ca,omitempty"`
+	// ClosingAmount Closing amount in microAlgos sent to the close-remainder-to account.
+	ClosingAmount *uint64 `json:"ca,omitempty"`
 
-	// Caid Asset index created by this transaction.
-	Caid *basics.AssetIndex `json:"caid,omitempty"`
+	// ConfigAsset Asset index created by this transaction.
+	ConfigAsset *basics.AssetIndex `json:"caid,omitempty"`
 
-	// Dt Application evaluation delta stored in transaction apply data.
-	Dt *TxnEvalDelta `json:"dt,omitempty"`
+	// EvalDelta Application evaluation delta stored in transaction apply data.
+	EvalDelta *TxnEvalDelta `json:"dt,omitempty"`
 
-	// Hgh True if the transaction specified a genesis hash matching the block's genesis hash.
-	Hgh *bool `json:"hgh,omitempty"`
+	// HasGenesisHash True if the transaction specified a genesis hash matching the block's genesis hash.
+	HasGenesisHash *bool `json:"hgh,omitempty"`
 
-	// Hgi True if the transaction specified a genesis ID matching the block's genesis ID.
-	Hgi *bool `json:"hgi,omitempty"`
+	// HasGenesisID True if the transaction specified a genesis ID matching the block's genesis ID.
+	HasGenesisID *bool `json:"hgi,omitempty"`
 
-	// Lsig LogicSig program and optional delegation signature.
-	Lsig *LogicSignature `json:"lsig,omitempty"`
+	// LogicSig LogicSig program and optional delegation signature.
+	LogicSig *LogicSignature `json:"lsig,omitempty"`
 
-	// Msig Multisig signature structure.
-	Msig *MultisigSignature `json:"msig,omitempty"`
+	// Multisig Multisig signature structure.
+	Multisig *MultisigSignature `json:"msig,omitempty"`
 
-	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
-	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+	// SaltedKeySig Salted-key (post-quantum or hashed-key) signature structure.
+	SaltedKeySig *SaltedKeySignature `json:"pqsig,omitempty"`
 
-	// Rc Rewards applied to the close-remainder-to account, in microAlgos.
-	Rc *uint64 `json:"rc,omitempty"`
+	// CloseRewards Rewards applied to the close-remainder-to account, in microAlgos.
+	CloseRewards *uint64 `json:"rc,omitempty"`
 
-	// Rr Rewards applied to the receiver account, in microAlgos.
-	Rr *uint64 `json:"rr,omitempty"`
+	// ReceiverRewards Rewards applied to the receiver account, in microAlgos.
+	ReceiverRewards *uint64 `json:"rr,omitempty"`
 
-	// Rs Rewards applied to the sender account, in microAlgos.
-	Rs *uint64 `json:"rs,omitempty"`
+	// SenderRewards Rewards applied to the sender account, in microAlgos.
+	SenderRewards *uint64 `json:"rs,omitempty"`
 
-	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
-	Sgnr *string `json:"sgnr,omitempty"`
+	// AuthAddr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	AuthAddr *string `json:"sgnr,omitempty"`
 
-	// Sig Ed25519 signature.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Ed25519 signature.
+	Signature *[]byte `json:"sig,omitempty"`
 
-	// Txn An Algorand transaction in canonical wire encoding.
-	Txn Transaction `json:"txn"`
+	// Transaction An Algorand transaction in canonical wire encoding.
+	Transaction Transaction `json:"txn"`
 }
 
 // SignedTransactionWithApplyData A signed transaction with associated apply data (used for inner transactions).
 type SignedTransactionWithApplyData struct {
-	// Aca Asset closing amount sent to the asset-close-to account.
-	Aca *uint64 `json:"aca,omitempty"`
+	// AssetClosingAmount Asset closing amount sent to the asset-close-to account.
+	AssetClosingAmount *uint64 `json:"aca,omitempty"`
 
-	// Apid Application index created by this transaction.
-	Apid *basics.AppIndex `json:"apid,omitempty"`
+	// ApplicationIndex Application index created by this transaction.
+	ApplicationIndex *basics.AppIndex `json:"apid,omitempty"`
 
-	// Ca Closing amount in microAlgos sent to the close-remainder-to account.
-	Ca *uint64 `json:"ca,omitempty"`
+	// ClosingAmount Closing amount in microAlgos sent to the close-remainder-to account.
+	ClosingAmount *uint64 `json:"ca,omitempty"`
 
-	// Caid Asset index created by this transaction.
-	Caid *basics.AssetIndex `json:"caid,omitempty"`
+	// ConfigAsset Asset index created by this transaction.
+	ConfigAsset *basics.AssetIndex `json:"caid,omitempty"`
 
-	// Dt Application evaluation delta stored in transaction apply data.
-	Dt *TxnEvalDelta `json:"dt,omitempty"`
+	// EvalDelta Application evaluation delta stored in transaction apply data.
+	EvalDelta *TxnEvalDelta `json:"dt,omitempty"`
 
-	// Lsig LogicSig program and optional delegation signature.
-	Lsig *LogicSignature `json:"lsig,omitempty"`
+	// LogicSig LogicSig program and optional delegation signature.
+	LogicSig *LogicSignature `json:"lsig,omitempty"`
 
-	// Msig Multisig signature structure.
-	Msig *MultisigSignature `json:"msig,omitempty"`
+	// Multisig Multisig signature structure.
+	Multisig *MultisigSignature `json:"msig,omitempty"`
 
-	// Pqsig Salted-key (post-quantum or hashed-key) signature structure.
-	Pqsig *SaltedKeySignature `json:"pqsig,omitempty"`
+	// SaltedKeySig Salted-key (post-quantum or hashed-key) signature structure.
+	SaltedKeySig *SaltedKeySignature `json:"pqsig,omitempty"`
 
-	// Rc Rewards applied to the close-remainder-to account, in microAlgos.
-	Rc *uint64 `json:"rc,omitempty"`
+	// CloseRewards Rewards applied to the close-remainder-to account, in microAlgos.
+	CloseRewards *uint64 `json:"rc,omitempty"`
 
-	// Rr Rewards applied to the receiver account, in microAlgos.
-	Rr *uint64 `json:"rr,omitempty"`
+	// ReceiverRewards Rewards applied to the receiver account, in microAlgos.
+	ReceiverRewards *uint64 `json:"rr,omitempty"`
 
-	// Rs Rewards applied to the sender account, in microAlgos.
-	Rs *uint64 `json:"rs,omitempty"`
+	// SenderRewards Rewards applied to the sender account, in microAlgos.
+	SenderRewards *uint64 `json:"rs,omitempty"`
 
-	// Sgnr Authorizing address used to verify the transaction signature when the account is rekeyed.
-	Sgnr *string `json:"sgnr,omitempty"`
+	// AuthAddr Authorizing address used to verify the transaction signature when the account is rekeyed.
+	AuthAddr *string `json:"sgnr,omitempty"`
 
-	// Sig Ed25519 signature.
-	Sig *[]byte `json:"sig,omitempty"`
+	// Signature Ed25519 signature.
+	Signature *[]byte `json:"sig,omitempty"`
 
-	// Txn An Algorand transaction in canonical wire encoding.
-	Txn Transaction `json:"txn"`
+	// Transaction An Algorand transaction in canonical wire encoding.
+	Transaction Transaction `json:"txn"`
 }
 
 // SimulateInitialStates Initial states of resources that were accessed during simulation.
@@ -2504,32 +2500,32 @@ type StateProofMessage struct {
 
 // StateProofParticipant Participant entry in a state proof.
 type StateProofParticipant struct {
-	// P Merkle signature verifier commitment and lifetime.
-	P MerkleSignatureVerifier `json:"p"`
+	// Verifier Merkle signature verifier commitment and lifetime.
+	Verifier MerkleSignatureVerifier `json:"p"`
 
-	// W Participant weight.
-	W *uint64 `json:"w,omitempty"`
+	// Weight Participant weight.
+	Weight *uint64 `json:"w,omitempty"`
 }
 
 // StateProofReveal Revealed signature slot and participant entry in a state proof.
 type StateProofReveal struct {
-	// P Participant entry in a state proof.
-	P StateProofParticipant `json:"p"`
+	// Participant Participant entry in a state proof.
+	Participant StateProofParticipant `json:"p"`
 
-	// S Committed signature slot in a state proof.
-	S *SigSlotCommit `json:"s,omitempty"`
+	// SigSlot Committed signature slot in a state proof.
+	SigSlot *SigSlotCommit `json:"s,omitempty"`
 }
 
 // StateProofTrackingData State proof tracking status stored in a block header.
 type StateProofTrackingData struct {
-	// N Next round for which a state proof transaction will be accepted.
-	N *basics.Round `json:"n,omitempty"`
+	// NextRound Next round for which a state proof transaction will be accepted.
+	NextRound *basics.Round `json:"n,omitempty"`
 
-	// T Total online weight in microAlgos for state proof voters.
-	T *uint64 `json:"t,omitempty"`
+	// OnlineTotalWeight Total online weight in microAlgos for state proof voters.
+	OnlineTotalWeight *uint64 `json:"t,omitempty"`
 
-	// V State proof voters commitment root.
-	V *[]byte `json:"v,omitempty"`
+	// VotersCommitment State proof voters commitment root.
+	VotersCommitment *[]byte `json:"v,omitempty"`
 }
 
 // TealKeyValue Represents a key-value pair in an application store.
@@ -2557,152 +2553,152 @@ type TealValue struct {
 
 // Transaction An Algorand transaction in canonical wire encoding.
 type Transaction struct {
-	// Aamt Asset amount transferred.
-	Aamt *uint64 `json:"aamt,omitempty"`
+	// AssetAmount Asset amount transferred.
+	AssetAmount *uint64 `json:"aamt,omitempty"`
 
-	// Aclose Asset close-to account address.
-	Aclose *string `json:"aclose,omitempty"`
+	// AssetCloseTo Asset close-to account address.
+	AssetCloseTo *string `json:"aclose,omitempty"`
 
-	// Afrz New freeze status for the asset holding.
-	Afrz *bool `json:"afrz,omitempty"`
+	// AssetFrozen New freeze status for the asset holding.
+	AssetFrozen *bool `json:"afrz,omitempty"`
 
-	// Al Unified resource access list for the application call.
-	Al *[]ResourceRef `json:"al,omitempty"`
+	// Access Unified resource access list for the application call.
+	Access *[]ResourceRef `json:"al,omitempty"`
 
-	// Amt Payment amount in microAlgos.
-	Amt *uint64 `json:"amt,omitempty"`
+	// Amount Payment amount in microAlgos.
+	Amount *uint64 `json:"amt,omitempty"`
 
-	// Apaa Application call arguments.
-	Apaa *[][]byte `json:"apaa,omitempty"`
+	// ApplicationArgs Application call arguments.
+	ApplicationArgs *[][]byte `json:"apaa,omitempty"`
 
-	// Apan OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).
-	Apan *uint64 `json:"apan,omitempty"`
+	// OnCompletion OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).
+	OnCompletion *uint64 `json:"apan,omitempty"`
 
-	// Apap Approval program bytecode.
-	Apap *[]byte `json:"apap,omitempty"`
+	// ApprovalProgram Approval program bytecode.
+	ApprovalProgram *[]byte `json:"apap,omitempty"`
 
-	// Apar Asset parameters in canonical wire encoding.
-	Apar *RawAssetParams `json:"apar,omitempty"`
+	// AssetParams Asset parameters in canonical wire encoding.
+	AssetParams *RawAssetParams `json:"apar,omitempty"`
 
-	// Apas Foreign assets available to the application.
-	Apas *[]basics.AssetIndex `json:"apas,omitempty"`
+	// ForeignAssets Foreign assets available to the application.
+	ForeignAssets *[]basics.AssetIndex `json:"apas,omitempty"`
 
-	// Apat Foreign accounts available to the application.
-	Apat *[]string `json:"apat,omitempty"`
+	// Accounts Foreign accounts available to the application.
+	Accounts *[]string `json:"apat,omitempty"`
 
-	// Apbx Box references available to the application.
-	Apbx *[]BoxRef `json:"apbx,omitempty"`
+	// Boxes Box references available to the application.
+	Boxes *[]BoxRef `json:"apbx,omitempty"`
 
-	// Apep Number of additional program pages requested.
-	Apep *uint64 `json:"apep,omitempty"`
+	// ExtraProgramPages Number of additional program pages requested.
+	ExtraProgramPages *uint64 `json:"apep,omitempty"`
 
-	// Apfa Foreign applications available to the application.
-	Apfa *[]basics.AppIndex `json:"apfa,omitempty"`
+	// ForeignApps Foreign applications available to the application.
+	ForeignApps *[]basics.AppIndex `json:"apfa,omitempty"`
 
-	// Apgs Application state schema in canonical wire encoding.
-	Apgs *RawStateSchema `json:"apgs,omitempty"`
+	// GlobalStateSchema Application state schema in canonical wire encoding.
+	GlobalStateSchema *RawStateSchema `json:"apgs,omitempty"`
 
-	// Apid Application index being called (0 for creation).
-	Apid *basics.AppIndex `json:"apid,omitempty"`
+	// ApplicationID Application index being called (0 for creation).
+	ApplicationID *basics.AppIndex `json:"apid,omitempty"`
 
-	// Apls Application state schema in canonical wire encoding.
-	Apls *RawStateSchema `json:"apls,omitempty"`
+	// LocalStateSchema Application state schema in canonical wire encoding.
+	LocalStateSchema *RawStateSchema `json:"apls,omitempty"`
 
-	// Aprv Reject application call if current app version is greater than or equal to this value.
-	Aprv *uint64 `json:"aprv,omitempty"`
+	// RejectVersion Reject application call if current app version is greater than or equal to this value.
+	RejectVersion *uint64 `json:"aprv,omitempty"`
 
-	// Apsu Clear state program bytecode.
-	Apsu *[]byte `json:"apsu,omitempty"`
+	// ClearStateProgram Clear state program bytecode.
+	ClearStateProgram *[]byte `json:"apsu,omitempty"`
 
-	// Arcv Asset receiver account address.
-	Arcv *string `json:"arcv,omitempty"`
+	// AssetReceiver Asset receiver account address.
+	AssetReceiver *string `json:"arcv,omitempty"`
 
-	// Asnd Asset sender account address for clawback transfers.
-	Asnd *string `json:"asnd,omitempty"`
+	// AssetSender Asset sender account address for clawback transfers.
+	AssetSender *string `json:"asnd,omitempty"`
 
-	// Caid Asset index being configured or destroyed.
-	Caid *basics.AssetIndex `json:"caid,omitempty"`
+	// ConfigAsset Asset index being configured or destroyed.
+	ConfigAsset *basics.AssetIndex `json:"caid,omitempty"`
 
-	// Close Close-remainder-to account address.
-	Close *string `json:"close,omitempty"`
+	// CloseRemainderTo Close-remainder-to account address.
+	CloseRemainderTo *string `json:"close,omitempty"`
 
-	// Fadd Address whose asset holding is frozen or unfrozen.
-	Fadd *string `json:"fadd,omitempty"`
+	// FreezeAccount Address whose asset holding is frozen or unfrozen.
+	FreezeAccount *string `json:"fadd,omitempty"`
 
-	// Faid Asset index being frozen or unfrozen.
-	Faid *basics.AssetIndex `json:"faid,omitempty"`
+	// FreezeAsset Asset index being frozen or unfrozen.
+	FreezeAsset *basics.AssetIndex `json:"faid,omitempty"`
 
 	// Fee Transaction fee in microAlgos.
 	Fee *uint64 `json:"fee,omitempty"`
 
-	// Fv First valid round.
-	Fv *basics.Round `json:"fv,omitempty"`
+	// FirstValid First valid round.
+	FirstValid *basics.Round `json:"fv,omitempty"`
 
-	// Gen Genesis ID.
-	Gen *string `json:"gen,omitempty"`
+	// GenesisID Genesis ID.
+	GenesisID *string `json:"gen,omitempty"`
 
-	// Gh Genesis hash.
-	Gh *[]byte `json:"gh,omitempty"`
+	// GenesisHash Genesis hash.
+	GenesisHash *[]byte `json:"gh,omitempty"`
 
-	// Grp Atomic transaction group ID.
-	Grp *[]byte `json:"grp,omitempty"`
+	// Group Atomic transaction group ID.
+	Group *[]byte `json:"grp,omitempty"`
 
-	// Hb Fields for a heartbeat transaction.
-	Hb *HeartbeatTxnFields `json:"hb,omitempty"`
+	// Heartbeat Fields for a heartbeat transaction.
+	Heartbeat *HeartbeatTxnFields `json:"hb,omitempty"`
 
-	// Lv Last valid round.
-	Lv *basics.Round `json:"lv,omitempty"`
+	// LastValid Last valid round.
+	LastValid *basics.Round `json:"lv,omitempty"`
 
-	// Lx 32-byte transaction lease.
-	Lx *[]byte `json:"lx,omitempty"`
+	// Lease 32-byte transaction lease.
+	Lease *[]byte `json:"lx,omitempty"`
 
-	// Nonpart If true, permanently marks the account as non-participating.
-	Nonpart *bool `json:"nonpart,omitempty"`
+	// Nonparticipation If true, permanently marks the account as non-participating.
+	Nonparticipation *bool `json:"nonpart,omitempty"`
 
 	// Note Free-form note bytes.
 	Note *[]byte `json:"note,omitempty"`
 
-	// Rcv Receiver account address.
-	Rcv *string `json:"rcv,omitempty"`
+	// Receiver Receiver account address.
+	Receiver *string `json:"rcv,omitempty"`
 
-	// Rekey Address to rekey the sender account to.
-	Rekey *string `json:"rekey,omitempty"`
+	// RekeyTo Address to rekey the sender account to.
+	RekeyTo *string `json:"rekey,omitempty"`
 
-	// Selkey VRF selection public key.
-	Selkey *[]byte `json:"selkey,omitempty"`
+	// SelectionPK VRF selection public key.
+	SelectionPK *[]byte `json:"selkey,omitempty"`
 
-	// Snd Sender account address.
-	Snd string `json:"snd"`
+	// Sender Sender account address.
+	Sender string `json:"snd"`
 
-	// Sp State proof cryptographic payload in canonical wire encoding.
-	Sp *RawStateProof `json:"sp,omitempty"`
+	// StateProof State proof cryptographic payload in canonical wire encoding.
+	StateProof *RawStateProof `json:"sp,omitempty"`
 
-	// Spmsg Message attested to by a state proof in canonical wire encoding.
-	Spmsg *RawStateProofMessage `json:"spmsg,omitempty"`
+	// StateProofMessage Message attested to by a state proof in canonical wire encoding.
+	StateProofMessage *RawStateProofMessage `json:"spmsg,omitempty"`
 
-	// Sprfkey State proof public key.
-	Sprfkey *[]byte `json:"sprfkey,omitempty"`
+	// StateProofPK State proof public key.
+	StateProofPK *[]byte `json:"sprfkey,omitempty"`
 
-	// Sptype Type of state proof.
-	Sptype *uint64 `json:"sptype,omitempty"`
+	// StateProofType Type of state proof.
+	StateProofType *uint64 `json:"sptype,omitempty"`
 
 	// Type Transaction type.
 	Type TransactionType `json:"type"`
 
-	// Votefst First round the participation key is valid.
-	Votefst *basics.Round `json:"votefst,omitempty"`
+	// VoteFirst First round the participation key is valid.
+	VoteFirst *basics.Round `json:"votefst,omitempty"`
 
-	// Votekd Key dilution for two-level participation keys.
-	Votekd *uint64 `json:"votekd,omitempty"`
+	// VoteKeyDilution Key dilution for two-level participation keys.
+	VoteKeyDilution *uint64 `json:"votekd,omitempty"`
 
-	// Votekey Root participation public key.
-	Votekey *[]byte `json:"votekey,omitempty"`
+	// VotePK Root participation public key.
+	VotePK *[]byte `json:"votekey,omitempty"`
 
-	// Votelst Last round the participation key is valid.
-	Votelst *basics.Round `json:"votelst,omitempty"`
+	// VoteLast Last round the participation key is valid.
+	VoteLast *basics.Round `json:"votelst,omitempty"`
 
-	// Xaid Asset index being transferred.
-	Xaid *basics.AssetIndex `json:"xaid,omitempty"`
+	// XferAsset Asset index being transferred.
+	XferAsset *basics.AssetIndex `json:"xaid,omitempty"`
 }
 
 // TransactionType Transaction type.
@@ -2735,38 +2731,38 @@ type TransactionProofHashtype string
 
 // TxnEvalDelta Application evaluation delta stored in transaction apply data.
 type TxnEvalDelta struct {
-	// Gd Global state deltas keyed by state key.
-	Gd *map[string]ValueDelta `json:"gd,omitempty"`
+	// GlobalDelta Global state deltas keyed by state key.
+	GlobalDelta *map[string]ValueDelta `json:"gd,omitempty"`
 
-	// Itx Inner transactions generated during application execution.
-	Itx *[]SignedTransactionWithApplyData `json:"itx,omitempty"`
+	// InnerTxns Inner transactions generated during application execution.
+	InnerTxns *[]SignedTransactionWithApplyData `json:"itx,omitempty"`
 
-	// Ld Local state deltas keyed by account offset.
-	Ld *map[string]map[string]ValueDelta `json:"ld,omitempty"`
+	// LocalDeltas Local state deltas keyed by account offset.
+	LocalDeltas *map[string]map[string]ValueDelta `json:"ld,omitempty"`
 
-	// Lg Log messages emitted during application execution.
-	Lg *[]string `json:"lg,omitempty"`
+	// Logs Log messages emitted during application execution.
+	Logs *[]string `json:"lg,omitempty"`
 
-	// Sa Shared accounts referenced by inner transactions.
-	Sa *[]string `json:"sa,omitempty"`
+	// SharedAccounts Shared accounts referenced by inner transactions.
+	SharedAccounts *[]string `json:"sa,omitempty"`
 }
 
 // UnauthenticatedCredential VRF sortition credential for an agreement vote.
 type UnauthenticatedCredential struct {
-	// Pf VRF proof bytes.
-	Pf *[]byte `json:"pf,omitempty"`
+	// Proof VRF proof bytes.
+	Proof *[]byte `json:"pf,omitempty"`
 }
 
 // ValueDelta A single key/value state change in canonical wire encoding.
 type ValueDelta struct {
-	// At Delta action (1=SetBytes, 2=SetUint, 3=Delete).
-	At *uint64 `json:"at,omitempty"`
+	// Action Delta action (1=SetBytes, 2=SetUint, 3=Delete).
+	Action *uint64 `json:"at,omitempty"`
 
-	// Bs Byte-slice value.
-	Bs *string `json:"bs,omitempty"`
+	// Bytes Byte-slice value.
+	Bytes *string `json:"bs,omitempty"`
 
-	// Ui Uint value.
-	Ui *uint64 `json:"ui,omitempty"`
+	// Uint Uint value.
+	Uint *uint64 `json:"ui,omitempty"`
 }
 
 // Version algod version information.
@@ -2779,14 +2775,14 @@ type Version struct {
 
 // VoteAuthenticator Authenticated vote in an agreement certificate.
 type VoteAuthenticator struct {
-	// Cred VRF sortition credential for an agreement vote.
-	Cred *UnauthenticatedCredential `json:"cred,omitempty"`
+	// Credential VRF sortition credential for an agreement vote.
+	Credential *UnauthenticatedCredential `json:"cred,omitempty"`
 
-	// Sig Two-level ephemeral one-time signature used in consensus votes.
-	Sig *OneTimeSignature `json:"sig,omitempty"`
+	// Signature Two-level ephemeral one-time signature used in consensus votes.
+	Signature *OneTimeSignature `json:"sig,omitempty"`
 
-	// Snd Voter account address.
-	Snd *string `json:"snd,omitempty"`
+	// Sender Voter account address.
+	Sender *string `json:"snd,omitempty"`
 }
 
 // Address defines model for address.

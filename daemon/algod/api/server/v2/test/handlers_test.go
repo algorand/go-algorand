@@ -2983,9 +2983,9 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(roundResponse.Deltas))
 	require.Equal(t, []string{txn1.ID().String()}, roundResponse.Deltas[0].Ids)
-	require.NotNil(t, roundResponse.Deltas[0].Delta.Hdr)
-	require.NotNil(t, roundResponse.Deltas[0].Delta.Hdr.Rnd)
-	require.Equal(t, delta1.Hdr.Round, *roundResponse.Deltas[0].Delta.Hdr.Rnd)
+	require.NotNil(t, roundResponse.Deltas[0].Delta.Header)
+	require.NotNil(t, roundResponse.Deltas[0].Delta.Header.Round)
+	require.Equal(t, delta1.Hdr.Round, *roundResponse.Deltas[0].Delta.Header.Round)
 
 	// Test invalid round parameter
 	c, rec = newReq(t)
@@ -3010,9 +3010,9 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	var groupResponse model.LedgerStateDeltaForTransactionGroupResponse
 	err = json.Unmarshal(rec.Body.Bytes(), &groupResponse)
 	require.NoError(t, err)
-	require.NotNil(t, groupResponse.Hdr)
-	require.NotNil(t, groupResponse.Hdr.Rnd)
-	require.Equal(t, delta2.Hdr.Round, *groupResponse.Hdr.Rnd)
+	require.NotNil(t, groupResponse.Header)
+	require.NotNil(t, groupResponse.Header.Round)
+	require.Equal(t, delta2.Hdr.Round, *groupResponse.Header.Round)
 
 	// Use Group ID
 	c, rec = newReq(t)
@@ -3024,10 +3024,10 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	require.NoError(t, err)
 	err = json.Unmarshal(rec.Body.Bytes(), &groupResponse)
 	require.NoError(t, err)
-	require.NotNil(t, groupResponse.KvMods)
-	require.NotNil(t, groupResponse.Hdr)
-	require.NotNil(t, groupResponse.Hdr.Rnd)
-	require.Equal(t, delta2.Hdr.Round, *groupResponse.Hdr.Rnd)
+	require.NotNil(t, groupResponse.KVMods)
+	require.NotNil(t, groupResponse.Header)
+	require.NotNil(t, groupResponse.Header.Round)
+	require.Equal(t, delta2.Hdr.Round, *groupResponse.Header.Round)
 
 	// Test invalid ID
 	c, rec = newReq(t)

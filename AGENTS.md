@@ -40,8 +40,8 @@ make generate                                  # Regenerate for stringer et al.
 make expectlint                                # Run expect linter
 touch data/transactions/logic/fields_string.go # Ensure rebuild of teal specs
 make -C data/transactions/logic                # Update TEAL Specs
-touch daemon/algod/api/algod.oas2.json         # Ensure rebuild of API spec
-make -C daemon/algod/api generate              # Regenerate REST server
+touch daemon/algod/api/algod.oas3.yml          # Ensure rebuild of API spec
+make -C daemon/algod/api generate              # Regenerate OAS2 spec and REST server
 make msgp                                      # Regenerate msgp files
 ```
 

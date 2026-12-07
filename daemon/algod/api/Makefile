@@ -1,7 +1,5 @@
-# Allow overriding swagger-converter API, e.g. for use with local container
-SWAGGER_CONVERTER_API ?= https://converter.swagger.io
-
 GEN := \
+ algod.oas2.json \
  server/v2/generated/nonparticipating/public/routes.go \
  server/v2/generated/nonparticipating/private/routes.go \
  server/v2/generated/participating/public/routes.go \
@@ -29,13 +27,12 @@ OAPI := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1
 %/types.go: %/types.yml algod.oas3.yml
 	$(OAPI) -config $^
 
-# We use Makefile as a dependency here so everything gets rebuilt when you mess with how things are built.
-algod.oas3.yml:	algod.oas2.json Makefile
-	jq < $< > /dev/null  # fail with a nice explantion if json is malformed
+# Generate the legacy OpenAPI 2.0 spec locally from the OpenAPI 3.1 source of truth.
+# Makefile is included as a dependency so everything rebuilds when build rules change.
+algod.oas2.json:	algod.oas3.yml oas3to2.py Makefile
+	jq < $< > /dev/null  # fail with a nice explanation if json is malformed
 	! grep '"type": "number"' $<  # Don't use the number type. Use integer (and format uint64 usually)
-	curl -s -X POST "$(SWAGGER_CONVERTER_API)/api/convert" -H "accept: application/json" -H "Content-Type: application/json" -d @./$< -o .3tmp.json
-	python3 jsoncanon.py < .3tmp.json > $@
-	rm -f .3tmp.json
+	python3 oas3to2.py < $< > $@
 
 clean:
-	rm -rf $(GEN) algod.oas3.yml
+	rm -rf $(GEN)

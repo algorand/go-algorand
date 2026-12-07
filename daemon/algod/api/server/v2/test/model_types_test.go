@@ -347,12 +347,12 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		raw := encodeJSONStrict(t, stxn)
 		var m model.SignedTransaction
 		decodeStrictJSON(t, raw, &m)
-		require.Equal(t, model.TransactionTypePay, m.Txn.Type)
-		require.Equal(t, addr.String(), m.Txn.Snd)
-		require.NotNil(t, m.Txn.Amt)
-		require.Equal(t, uint64(500), *m.Txn.Amt)
-		require.NotNil(t, m.Txn.Hb)
-		require.Equal(t, true, *m.Txn.Hb.C)
+		require.Equal(t, model.TransactionTypePay, m.Transaction.Type)
+		require.Equal(t, addr.String(), m.Transaction.Sender)
+		require.NotNil(t, m.Transaction.Amount)
+		require.Equal(t, uint64(500), *m.Transaction.Amount)
+		require.NotNil(t, m.Transaction.Heartbeat)
+		require.Equal(t, true, *m.Transaction.Heartbeat.ChallengeDiscount)
 	})
 
 	blk := bookkeeping.Block{
@@ -402,19 +402,19 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		raw := encodeJSONStrict(t, blk)
 		var m model.Block
 		decodeStrictJSON(t, raw, &m)
-		require.NotNil(t, m.Rnd)
-		require.Equal(t, basics.Round(42), *m.Rnd)
-		require.NotNil(t, m.Txns)
-		require.Len(t, *m.Txns, 1)
-		require.Equal(t, addr.String(), (*m.Txns)[0].Txn.Snd)
+		require.NotNil(t, m.Round)
+		require.Equal(t, basics.Round(42), *m.Round)
+		require.NotNil(t, m.Transactions)
+		require.Len(t, *m.Transactions, 1)
+		require.Equal(t, addr.String(), (*m.Transactions)[0].Transaction.Sender)
 	})
 
 	t.Run("BlockHeader", func(t *testing.T) {
 		raw := encodeJSONStrict(t, blk.BlockHeader)
 		var m model.BlockHeader
 		decodeStrictJSON(t, raw, &m)
-		require.NotNil(t, m.Rnd)
-		require.Equal(t, basics.Round(42), *m.Rnd)
+		require.NotNil(t, m.Round)
+		require.Equal(t, basics.Round(42), *m.Round)
 	})
 
 	t.Run("BlockCertificate", func(t *testing.T) {
@@ -423,8 +423,8 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		raw := encodeJSONStrict(t, cert)
 		var m model.BlockCertificate
 		decodeStrictJSON(t, raw, &m)
-		require.NotNil(t, m.Rnd)
-		require.Equal(t, basics.Round(42), *m.Rnd)
+		require.NotNil(t, m.Round)
+		require.Equal(t, basics.Round(42), *m.Round)
 	})
 
 	t.Run("LedgerStateDelta", func(t *testing.T) {
@@ -474,12 +474,12 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		raw := encodeJSONStrict(t, sd)
 		var m model.LedgerStateDelta
 		decodeStrictJSON(t, raw, &m)
-		require.NotNil(t, m.Hdr)
-		require.Equal(t, basics.Round(42), *m.Hdr.Rnd)
-		require.NotNil(t, m.Accts)
-		require.NotNil(t, m.Accts.Accts)
-		require.Len(t, *m.Accts.Accts, 1)
-		require.Equal(t, uint64(42), *(*m.Accts.Accts)[0].MicroAlgos)
+		require.NotNil(t, m.Header)
+		require.Equal(t, basics.Round(42), *m.Header.Round)
+		require.NotNil(t, m.Accounts)
+		require.NotNil(t, m.Accounts.Accounts)
+		require.Len(t, *m.Accounts.Accounts, 1)
+		require.Equal(t, uint64(42), *(*m.Accounts.Accounts)[0].MicroAlgos)
 	})
 
 	t.Run("SourceMap", func(t *testing.T) {

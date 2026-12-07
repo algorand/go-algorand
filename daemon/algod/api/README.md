@@ -3,12 +3,12 @@
 # V2 Endpoint
 With the V2 REST API we started using a design driven process.
 
-The API is defined using [OpenAPI v2](https://swagger.io/specification/v2/) in **algod.oas2.json**.
+The API is defined using [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0) in **algod.oas3.yml** (formatted as canonical JSON, which is valid YAML 1.2).
 
 ## Updating the V2 REST API
 
-1. Document your changes by editing **algod.oas2.json**
-2. Regenerate the endpoints by running **make generate**.
+1. Document your changes by editing **algod.oas3.yml**
+2. Regenerate **algod.oas2.json** and the Go endpoints/models by running **make generate**.
 3. Update the implementation in **server/v2/handlers.go**. It is sometimes useful to consult **generated/\*/\*/routes.go** to make sure the handler properly implements **ServerInterface**.
 
 ### Adding a new V2 API
@@ -16,7 +16,7 @@ When adding a new endpoint to the V2 APIs, you will need to add `tags` to the pa
 APIs into groups--the motivation of which is to more easily be able to conditionally enable and/or disable groups of
 endpoints based on the use case for the node.
 
-Each API in `algod.oas2.json`, except for some pre-existing `common` APIs, should have two tags.
+Each API in `algod.oas3.yml`, except for some pre-existing `common` APIs, should have two tags.
 1. Either `public` or `private`. This controls the type of authentication used by the API--the `public` APIs use the
 `algod.token` token, while the `private` APIs use the admin token, found in `algod.admin.token` within the algod data
 directory.
@@ -51,9 +51,4 @@ back.
 
 ## Why do we have algod.oas2.json and algod.oas3.yml?
 
-We chose to maintain V2 and V3 versions of the spec because OpenAPI v3 doesn't seem to be widely supported. Some tools worked better with V3 and others with V2, so having both available has been useful. To reduce developer burden, the v2 specfile is automatically converted v3 using [converter.swagger.io](http://converter.swagger.io/).
-
-If you want to run the converter locally, you can build the [swagger-converter](https://github.com/swagger-api/swagger-converter) project or run its [docker image](https://hub.docker.com/r/swaggerapi/swagger-converter) and specify the `SWAGGER_CONVERTER_API` environment variable when using this Makefile, for example by running:
-```
-SWAGGER_CONVERTER_API=http://localhost:8080 make
-```
+**algod.oas3.yml** (OpenAPI 3.1) is the source of truth. We keep **algod.oas2.json** (OpenAPI 2.0) for backwards compatibility with legacy clients, SDK generators, and `GET /swagger.json`. **algod.oas2.json** is generated locally from **algod.oas3.yml** by `oas3to2.py` when running `make generate` (OAS 3.1-only constructs such as `$ref` siblings are stripped in the generated 2.0 spec).

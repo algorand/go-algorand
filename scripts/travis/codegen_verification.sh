@@ -45,7 +45,7 @@ touch data/transactions/logic/fields_string.go # ensure rebuild
 make -C data/transactions/logic
 
 echo "Regenerate REST server"
-touch daemon/algod/api/algod.oas2.json
+touch daemon/algod/api/algod.oas3.yml
 make -C daemon/algod/api generate
 
 echo "Regenerate msgp files"
