@@ -317,7 +317,7 @@ func (v2 *Handlers) GenerateParticipationKeys(ctx echo.Context, address basics.A
 	}()
 
 	// Empty object. In the future we may want to add a field for the participation ID.
-	return ctx.String(http.StatusOK, "{}")
+	return ctx.JSON(http.StatusOK, struct{}{})
 }
 
 // AddParticipationKey Add a participation key to the node

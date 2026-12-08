@@ -3149,6 +3149,8 @@ func TestGeneratePartkeys(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, echo.MIMEApplicationJSON, rec.Header().Get(echo.HeaderContentType))
+		assert.JSONEq(t, "{}", rec.Body.String())
 
 		// Wait for keygen to complete
 		err = handler.KeygenLimiter.Acquire(context.Background(), 1)
