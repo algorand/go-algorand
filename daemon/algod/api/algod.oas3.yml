@@ -4484,7 +4484,8 @@
             "x-go-type": "uint64"
           },
           "txn": {
-            "$ref": "#/components/schemas/SignedTransaction"
+            "$ref": "#/components/schemas/SignedTransaction",
+            "description": "The raw signed transaction."
           }
         },
         "required": [
@@ -5223,7 +5224,8 @@
           "txns": {
             "description": "An atomic transaction group.",
             "items": {
-              "$ref": "#/components/schemas/SignedTransaction"
+              "$ref": "#/components/schemas/SignedTransaction",
+              "description": "SignedTxn object. Must be canonically encoded."
             },
             "type": "array"
           }

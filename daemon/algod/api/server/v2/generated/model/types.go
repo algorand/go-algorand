@@ -1886,7 +1886,7 @@ type PendingTransactionResponse struct {
 	// SenderRewards Rewards in microalgos applied to the sender account.
 	SenderRewards *uint64 `json:"sender-rewards,omitempty"`
 
-	// Txn A signed transaction.
+	// Txn The raw signed transaction.
 	Txn SignedTransaction `json:"txn"`
 }
 
