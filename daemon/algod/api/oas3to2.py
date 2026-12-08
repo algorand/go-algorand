@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch")
 
-# Top-level and components keys that have an OAS 2.0 equivalent. Anything else would be
+# Top-level, components, and operation keys that have an OAS 2.0 equivalent. Anything else would be
 # silently lost, so the converter rejects it instead.
 TOP_LEVEL_KEYS = {
     "openapi",
@@ -20,6 +20,18 @@ TOP_LEVEL_KEYS = {
     "externalDocs",
 }
 COMPONENT_KEYS = {"schemas", "parameters", "responses", "securitySchemes"}
+OPERATION_KEYS = {
+    "tags",
+    "summary",
+    "description",
+    "externalDocs",
+    "operationId",
+    "parameters",
+    "requestBody",
+    "responses",
+    "deprecated",
+    "security",
+}
 
 REF_PREFIX_MAP = (
     ("#/components/schemas/", "#/definitions/"),
@@ -43,6 +55,7 @@ UNSUPPORTED_OAS3_SCHEMA_KEYS = {
     "oneOf",
     "anyOf",
     "not",
+    "discriminator",
     "prefixItems",
     "contains",
     "minContains",
@@ -191,6 +204,8 @@ def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
         return {"$ref": rewrite_ref(param["$ref"])}
 
     out = {}
+    if param.get("in") == "cookie":
+        raise ValueError(f"parameter {param.get('name')!r} is a cookie parameter, which OAS 2.0 cannot represent")
     if "content" in param:
         # OAS 2.0 has no representation for a parameter expressed with a media type object.
         raise ValueError(f"parameter {param.get('name')!r} uses 'content', which OAS 2.0 cannot represent")
@@ -289,6 +304,10 @@ def collect_response_media_types(resp: dict, component_responses: dict) -> list:
 
 
 def convert_operation(op: dict, component_responses: dict, component_schemas: dict = None) -> dict:
+    unsupported = {k for k in op if k not in OPERATION_KEYS and not k.startswith("x-")}
+    if unsupported:
+        raise ValueError(f"operation keys {sorted(unsupported)} cannot be represented in OAS 2.0")
+
     out = {}
     params = [convert_parameter(p, component_schemas) for p in op.get("parameters", [])]
     consumes = []
@@ -323,7 +342,7 @@ def convert_operation(op: dict, component_responses: dict, component_schemas: di
         responses[code] = convert_response(resp, component_schemas)
 
     for k, v in op.items():
-        if k in ("parameters", "requestBody", "responses", "servers"):
+        if k in ("parameters", "requestBody", "responses"):
             continue
         out[k] = v
 
@@ -339,20 +358,25 @@ def convert_operation(op: dict, component_responses: dict, component_schemas: di
 
 
 def convert_servers(servers: list):
+    # OAS 2.0 has a single host and basePath, so servers may differ only in scheme.
     schemes = []
-    host = "localhost"
-    base_path = "/"
+    hosts = set()
+    base_paths = set()
     for srv in servers or []:
         url = srv.get("url", "")
         parsed = urlparse(url)
         if parsed.scheme and parsed.scheme not in schemes:
             schemes.append(parsed.scheme)
         if parsed.netloc:
-            host = parsed.netloc
+            hosts.add(parsed.netloc)
         if parsed.path:
-            base_path = parsed.path
+            base_paths.add(parsed.path)
+    if len(hosts) > 1 or len(base_paths) > 1:
+        raise ValueError(f"OAS 3.1 servers {[srv.get('url') for srv in servers]!r} differ in host or path, which OAS 2.0 cannot represent")
     if not schemes:
         schemes = ["http", "https"]
+    host = hosts.pop() if hosts else "localhost"
+    base_path = base_paths.pop() if base_paths else "/"
     return host, base_path, schemes
 
 
@@ -360,15 +384,27 @@ def convert_security_schemes(schemes: dict) -> dict:
     out = {}
     for name, scheme in schemes.items():
         s = dict(scheme)
-        if s.get("type") == "http":
-            if s.get("scheme") == "basic":
+        scheme_type = s.get("type")
+        if scheme_type == "apiKey":
+            if s.get("in") not in ("query", "header"):
+                raise ValueError(f"security scheme {name!r} uses apiKey in {s.get('in')!r}, which OAS 2.0 cannot represent")
+        elif scheme_type == "http":
+            http_scheme = str(s.get("scheme", "")).lower()
+            if http_scheme == "basic":
                 s = {"type": "basic"}
-            else:
+            elif http_scheme == "bearer":
                 s = {
                     "type": "apiKey",
                     "in": "header",
                     "name": "Authorization",
                 }
+            else:
+                raise ValueError(f"security scheme {name!r} uses HTTP scheme {scheme.get('scheme')!r}, which OAS 2.0 cannot represent")
+            if "description" in scheme:
+                s["description"] = scheme["description"]
+        else:
+            # oauth2 has a different shape in OAS 2.0, and openIdConnect and mutualTLS have no equivalent.
+            raise ValueError(f"security scheme {name!r} of type {scheme_type!r} is not supported by oas3to2")
         out[name] = s
     return out
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrite an OpenAPI spec, given as JSON or YAML flow content, as canonical JSON in place.
+"""Rewrite a JSON-formatted OpenAPI spec as canonical JSON in place.
 
 algod.oas3.yml is the source of truth and is kept in canonical JSON form (2-space indent,
 sorted keys, raw UTF-8, trailing newline) so that edits diff cleanly. TestOpenAPISpecValidity

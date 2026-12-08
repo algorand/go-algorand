@@ -158,6 +158,7 @@ class SchemaTest(unittest.TestCase):
             ("patternProperties", {}),
             ("if", {}),
             ("unevaluatedProperties", False),
+            ("discriminator", {"propertyName": "kind"}),
         ):
             with self.subTest(keyword=keyword):
                 with self.assertRaises(ValueError):
@@ -221,6 +222,10 @@ class ParameterTest(unittest.TestCase):
     def test_header_array_has_no_collection_format(self):
         param = convert_parameter({"in": "header", "schema": {"items": {"type": "string"}, "type": "array"}})
         self.assertNotIn("collectionFormat", param)
+
+    def test_rejects_cookie_parameter(self):
+        with self.assertRaises(ValueError):
+            convert_parameter({"name": "c", "in": "cookie", "schema": {"type": "string"}})
 
     def test_rejects_content_parameter(self):
         with self.assertRaises(ValueError):
@@ -296,6 +301,16 @@ class OperationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     convert_oas3_to_oas2({"paths": {"/x": {key: value}}})
 
+    def test_rejects_unsupported_operation_keys(self):
+        for key, value in (("callbacks", {}), ("servers", [{"url": "http://other.test/"}]), ("bogus", 1)):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2({"paths": {"/x": {"get": {key: value, "responses": {"200": {"description": "ok"}}}}}})
+
+    def test_preserves_operation_vendor_extensions(self):
+        oas2 = convert_oas3_to_oas2({"paths": {"/x": {"get": {"x-custom": 1, "responses": {"200": {"description": "ok"}}}}}})
+        self.assertEqual(oas2["paths"]["/x"]["get"]["x-custom"], 1)
+
     def test_rejects_media_types_with_different_schemas(self):
         oas3 = {"paths": {"/x": {"get": {"responses": {"200": {
             "description": "ok",
@@ -331,6 +346,33 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(oas2["securityDefinitions"]["basic_auth"], {"type": "basic"})
         self.assertEqual(oas2["securityDefinitions"]["bearer_auth"], {"type": "apiKey", "in": "header", "name": "Authorization"})
         self.assertEqual(oas2["security"], [{"api_key": []}])
+
+    def test_keeps_http_security_scheme_description(self):
+        oas2 = convert_oas3_to_oas2({"components": {"securitySchemes": {
+            "basic_auth": {"type": "http", "scheme": "basic", "description": "d"},
+        }}})
+        self.assertEqual(oas2["securityDefinitions"]["basic_auth"], {"type": "basic", "description": "d"})
+
+    def test_rejects_unsupported_security_schemes(self):
+        for scheme in (
+            {"type": "apiKey", "in": "cookie", "name": "c"},
+            {"type": "http", "scheme": "digest"},
+            {"type": "oauth2", "flows": {}},
+            {"type": "openIdConnect", "openIdConnectUrl": "https://example.test/"},
+            {"type": "mutualTLS"},
+        ):
+            with self.subTest(scheme=scheme):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2({"components": {"securitySchemes": {"s": scheme}}})
+
+    def test_rejects_servers_with_different_hosts_or_paths(self):
+        for servers in (
+            [{"url": "http://a.test/"}, {"url": "http://b.test/"}],
+            [{"url": "http://a.test/v1"}, {"url": "http://a.test/v2"}],
+        ):
+            with self.subTest(servers=servers):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2({"servers": servers})
 
     def test_defaults_servers_to_http_and_https(self):
         oas2 = convert_oas3_to_oas2({})
