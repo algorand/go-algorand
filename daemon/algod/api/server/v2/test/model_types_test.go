@@ -685,11 +685,12 @@ func TestOpenAPISpecValidity(t *testing.T) {
 	oas3Paths := nestedMap(t, oas3, "paths")
 	oas2Paths := nestedMap(t, oas2, "paths")
 	require.Equal(t, mapKeys(oas3Paths), mapKeys(oas2Paths), "OAS3 and OAS2 paths differ")
-	require.Equal(t,
-		mapKeys(nestedMap(t, oas3, "components", "schemas")),
-		mapKeys(nestedMap(t, oas2, "definitions")),
-		"OAS3 schemas and OAS2 definitions differ",
-	)
+	// oas3to2.py inlines references to schemas carrying x-algorand-format and drops the
+	// definitions that are then unreferenced, so OAS2 definitions are a subset of OAS3 schemas.
+	oas3Schemas := nestedMap(t, oas3, "components", "schemas")
+	for name := range nestedMap(t, oas2, "definitions") {
+		require.Contains(t, oas3Schemas, name, "OAS2 definition %s is not an OAS3 schema", name)
+	}
 	require.Equal(t,
 		mapKeys(nestedMap(t, oas3, "components", "parameters")),
 		mapKeys(nestedMap(t, oas2, "parameters")),
@@ -797,7 +798,13 @@ func TestOpenAPISpecValidity(t *testing.T) {
 					_, hasFmt := node["format"].(string)
 					require.True(t, hasFmt, "integer at %s must specify format (e.g. uint64 or int64)", path)
 				}
-				if typ == "object" {
+				_, hasHint := node["x-algorand-format"]
+				if isOAS2 && hasHint {
+					// oas3to2.py emits schemas carrying x-algorand-format as opaque values
+					// that SDK generators map to hand-written types.
+					_, hasProps := node["properties"]
+					require.False(t, hasProps, "OAS2 schema with x-algorand-format at %s must be opaque", path)
+				} else if typ == "object" {
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]
@@ -855,6 +862,9 @@ func TestOpenAPISpecValidity(t *testing.T) {
 		}
 		refs := make(map[string]bool)
 		walkSpec(t, oas2, oas2, "oas2", true, refs)
+		for name := range nestedMap(t, oas2, "definitions") {
+			require.True(t, refs["#/definitions/"+name], "definitions.%s is unreferenced", name)
+		}
 	})
 }
 

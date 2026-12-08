@@ -430,5 +430,99 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(convert_oas3_to_oas2({"x-custom": 1})["x-custom"], 1)
 
 
+def hinted_doc():
+    # Txn carries a hint and is the only way to reach Sig. Wrapper reaches Txn from a response.
+    return {
+        "components": {
+            "schemas": {
+                "Txn": {
+                    "description": "A transaction.",
+                    "type": "object",
+                    "x-algorand-format": "SignedTransaction",
+                    "properties": {"sig": {"$ref": "#/components/schemas/Sig"}},
+                },
+                "Sig": {"type": "object", "properties": {"s": {"type": "string"}}},
+                "Wrapper": {
+                    "type": "object",
+                    "properties": {
+                        "txn": {"$ref": "#/components/schemas/Txn", "description": "The txn.", "x-go-name": "T"},
+                        "txns": {"type": "array", "items": {"$ref": "#/components/schemas/Txn"}},
+                        "maybe": {"anyOf": [{"$ref": "#/components/schemas/Txn"}, {"type": "null"}], "description": "m"},
+                    },
+                },
+                "Unused": {"type": "object", "properties": {}},
+            },
+            "responses": {"r": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Wrapper"}}}}},
+        },
+        "paths": {"/x": {"get": {"responses": {"200": {"$ref": "#/components/responses/r"}}}}},
+    }
+
+
+class OpaqueHintTest(unittest.TestCase):
+    def test_inlines_hinted_refs(self):
+        props = convert_oas3_to_oas2(hinted_doc())["definitions"]["Wrapper"]["properties"]
+        self.assertEqual(props["txn"], {"type": "object", "x-algorand-format": "SignedTransaction", "description": "The txn."})
+        self.assertEqual(props["txns"]["items"], {"type": "object", "x-algorand-format": "SignedTransaction"})
+        self.assertEqual(
+            props["maybe"],
+            {"type": "object", "x-algorand-format": "SignedTransaction", "x-nullable": True, "description": "m"},
+        )
+
+    def test_drops_definitions_only_reachable_through_hinted_refs(self):
+        definitions = convert_oas3_to_oas2(hinted_doc())["definitions"]
+        self.assertNotIn("Txn", definitions)
+        self.assertNotIn("Sig", definitions)
+        self.assertIn("Wrapper", definitions)
+        # A definition the input already left unreferenced is not affected.
+        self.assertIn("Unused", definitions)
+
+    def test_named_opaque_schema_stays_a_definition(self):
+        oas2 = convert_oas3_to_oas2(hinted_doc(), named_opaque_schemas={"Txn"})
+        props = oas2["definitions"]["Wrapper"]["properties"]
+        self.assertEqual(props["txn"], {"$ref": "#/definitions/Txn"})
+        self.assertEqual(props["maybe"], {"$ref": "#/definitions/Txn", "x-nullable": True})
+        self.assertEqual(
+            oas2["definitions"]["Txn"],
+            {"type": "object", "x-algorand-format": "SignedTransaction", "description": "A transaction."},
+        )
+        self.assertNotIn("Sig", oas2["definitions"])
+
+    def test_rejects_named_opaque_schema_without_hint(self):
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(hinted_doc(), named_opaque_schemas={"Sig"})
+
+    def test_opaque_overrides(self):
+        oas2 = convert_oas3_to_oas2(hinted_doc(), opaque_overrides={
+            "/definitions/Wrapper/properties/txns/items": {"type": "string", "format": "json"},
+        })
+        self.assertEqual(
+            oas2["definitions"]["Wrapper"]["properties"]["txns"]["items"],
+            {"type": "string", "format": "json", "x-algorand-format": "SignedTransaction"},
+        )
+
+    def test_rejects_override_of_non_opaque_or_missing_target(self):
+        for pointer in ("/definitions/Wrapper", "/definitions/Missing"):
+            with self.subTest(pointer=pointer):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2(hinted_doc(), opaque_overrides={pointer: {"description": "d"}})
+
+    def test_rejects_hinted_schema_without_type(self):
+        doc = hinted_doc()
+        del doc["components"]["schemas"]["Txn"]["type"]
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(doc)
+
+    def test_rejects_semantic_siblings_on_hinted_ref(self):
+        doc = hinted_doc()
+        doc["components"]["schemas"]["Wrapper"]["properties"]["txn"]["readOnly"] = True
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(doc)
+
+    def test_does_not_modify_input(self):
+        doc = hinted_doc()
+        convert_oas3_to_oas2(doc, named_opaque_schemas={"Txn"})
+        self.assertEqual(doc, hinted_doc())
+
+
 if __name__ == "__main__":
     unittest.main()

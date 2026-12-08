@@ -92,6 +92,25 @@ DROPPABLE_REF_SIBLINGS = {
 }
 
 
+SCHEMA_REF_PREFIX = "#/components/schemas/"
+
+# Hinted schemas that algod.oas2.json keeps as named opaque definitions, because the legacy 2.0
+# spec referenced them by name. References to every other hinted schema are inlined.
+ALGOD_NAMED_OPAQUE_SCHEMAS = frozenset({"LedgerStateDelta"})
+
+# Keys merged into opaque hinted schemas of algod.oas2.json, by JSON pointer, where the legacy 2.0
+# spec described them differently from the OAS 3.1 source.
+ALGOD_OPAQUE_OVERRIDES = {
+    "/definitions/LedgerStateDelta": {"description": "Ledger StateDelta object"},
+    # Simulate requests took each signed transaction as a JSON-encoded string.
+    "/definitions/SimulateRequestTransactionGroup/properties/txns/items": {"type": "string", "format": "json"},
+    "/responses/BlockResponse/schema/properties/block": {"description": "Block header data."},
+    "/responses/BlockResponse/schema/properties/cert": {
+        "description": "Optional certificate object. This is only included when the format is set to message pack.",
+    },
+}
+
+
 def check_ref_siblings(obj: dict) -> None:
     for k in obj:
         if k == "$ref" or k in DROPPABLE_REF_SIBLINGS or k.startswith("x-"):
@@ -203,6 +222,97 @@ def convert_schema(schema):
             out[exclusive_key] = True
 
     return out
+
+
+def opaque_schemas(component_schemas: dict) -> dict:
+    """Return the opaque OAS 3.1 form of each component schema that carries x-algorand-format.
+
+    SDK generators map x-algorand-format to a hand-written type, so OAS 2.0 consumers only need the
+    hint and the JSON type, not the schema's properties.
+    """
+    out = {}
+    for name, schema in component_schemas.items():
+        if "x-algorand-format" not in schema:
+            continue
+        if "type" not in schema:
+            raise ValueError(f"schema {name!r} has x-algorand-format but no type")
+        out[name] = {"type": schema["type"], "x-algorand-format": schema["x-algorand-format"]}
+    return out
+
+
+def opaque_ref_target(ref: str, opaque: dict):
+    if ref.startswith(SCHEMA_REF_PREFIX):
+        return opaque.get(ref[len(SCHEMA_REF_PREFIX):])
+    return None
+
+
+def inline_opaque_refs(node, opaque: dict):
+    """Replace each schema $ref to a name in `opaque` with that opaque schema.
+
+    A description next to the $ref, or next to the anyOf of a nullable reference, is kept on the
+    inlined schema. Nullable references become a nullable type, which convert_schema emits as
+    x-nullable.
+    """
+    if isinstance(node, list):
+        return [inline_opaque_refs(v, opaque) for v in node]
+    if not isinstance(node, dict):
+        return node
+
+    ref = nullable_ref(node)
+    target = opaque_ref_target(ref, opaque) if ref is not None else None
+    if target is not None:
+        siblings = {k: v for k, v in node.items() if k != "anyOf"}
+        check_ref_siblings(siblings)
+        out = dict(target, type=[target["type"], "null"])
+    else:
+        target = opaque_ref_target(node.get("$ref", ""), opaque)
+        if target is None:
+            return {k: inline_opaque_refs(v, opaque) for k, v in node.items()}
+        siblings = node
+        check_ref_siblings(siblings)
+        out = dict(target)
+    if "description" in siblings:
+        out["description"] = siblings["description"]
+    return out
+
+
+def collect_refs(node, refs: set) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            refs.add(ref)
+        for v in node.values():
+            collect_refs(v, refs)
+    elif isinstance(node, list):
+        for v in node:
+            collect_refs(v, refs)
+
+
+def reachable_schemas(roots, schemas: dict, prefix: str) -> set:
+    """Return the names in `schemas` reachable through $refs with `prefix` from `roots`."""
+    refs = set()
+    collect_refs(roots, refs)
+    pending = [r[len(prefix):] for r in refs if r.startswith(prefix)]
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in schemas:
+            continue
+        seen.add(name)
+        refs = set()
+        collect_refs(schemas[name], refs)
+        pending.extend(r[len(prefix):] for r in refs if r.startswith(prefix))
+    return seen
+
+
+def resolve_pointer(doc, pointer: str):
+    node = doc
+    for token in pointer.split("/")[1:]:
+        token = token.replace("~1", "/").replace("~0", "~")
+        if not isinstance(node, dict) or token not in node:
+            return None
+        node = node[token]
+    return node
 
 
 def find_ref(schema):
@@ -433,7 +543,16 @@ def convert_security_schemes(schemes: dict) -> dict:
     return out
 
 
-def convert_oas3_to_oas2(oas3: dict) -> dict:
+def convert_oas3_to_oas2(oas3: dict, named_opaque_schemas=frozenset(), opaque_overrides=None) -> dict:
+    """Convert an OAS 3.1 document to OAS 2.0.
+
+    References to a component schema that carries x-algorand-format are inlined as an opaque
+    schema holding only its type, hint, and the reference's description. Schemas named in
+    named_opaque_schemas instead stay definitions, reduced to that opaque form plus their own
+    description. Definitions that are no longer reachable as a result are dropped.
+    opaque_overrides maps a JSON pointer in the OAS 2.0 output to keys merged into the opaque
+    schema found there.
+    """
     unsupported = {k for k in oas3 if k not in TOP_LEVEL_KEYS and not k.startswith("x-")}
     if unsupported:
         raise ValueError(f"OAS 3.1 top-level keys {sorted(unsupported)} cannot be represented in OAS 2.0")
@@ -442,6 +561,26 @@ def convert_oas3_to_oas2(oas3: dict) -> dict:
     unsupported = set(components) - COMPONENT_KEYS
     if unsupported:
         raise ValueError(f"OAS 3.1 components keys {sorted(unsupported)} cannot be represented in OAS 2.0")
+
+    original_schemas = components.get("schemas", {})
+    unreachable_before = set(original_schemas) - reachable_schemas(
+        [{k: v for k, v in oas3.items() if k != "components"}, {k: v for k, v in components.items() if k != "schemas"}],
+        original_schemas,
+        SCHEMA_REF_PREFIX,
+    )
+    opaque = opaque_schemas(original_schemas)
+    for name in named_opaque_schemas:
+        if name not in opaque:
+            raise ValueError(f"named opaque schema {name!r} is not a component schema with x-algorand-format")
+    inlined = {name: schema for name, schema in opaque.items() if name not in named_opaque_schemas}
+    oas3 = inline_opaque_refs(oas3, inlined)
+    components = oas3.get("components", {})
+    if "schemas" in components:
+        for name in named_opaque_schemas:
+            schema = dict(opaque[name])
+            if "description" in original_schemas[name]:
+                schema["description"] = original_schemas[name]["description"]
+            components["schemas"][name] = schema
     component_schemas = components.get("schemas", {})
     component_responses = components.get("responses", {})
 
@@ -502,12 +641,26 @@ def convert_oas3_to_oas2(oas3: dict) -> dict:
     if "tags" in oas3:
         oas2["tags"] = oas3["tags"]
 
+    if "definitions" in oas2:
+        definitions = oas2["definitions"]
+        reachable = reachable_schemas(
+            {k: v for k, v in oas2.items() if k != "definitions"}, definitions, "#/definitions/",
+        )
+        for name in set(definitions) - reachable - unreachable_before:
+            del definitions[name]
+
+    for pointer, keys in (opaque_overrides or {}).items():
+        target = resolve_pointer(oas2, pointer)
+        if not isinstance(target, dict) or "x-algorand-format" not in target:
+            raise ValueError(f"opaque override target {pointer!r} is not an opaque schema with x-algorand-format")
+        target.update(keys)
+
     return oas2
 
 
 def main():
     oas3 = json.load(sys.stdin)
-    oas2 = convert_oas3_to_oas2(oas3)
+    oas2 = convert_oas3_to_oas2(oas3, ALGOD_NAMED_OPAQUE_SCHEMAS, ALGOD_OPAQUE_OVERRIDES)
     json.dump(oas2, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
 
