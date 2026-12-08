@@ -18,6 +18,7 @@ package client
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,6 +42,12 @@ func TestLogicSourceMapFromModelRoundTrip(t *testing.T) {
 		Sources:    []string{"<body>"},
 		Names:      []string{"name"},
 		Mappings:   "AAAA",
+	}
+	// A field left at its zero value would round-trip even if logicSourceMapFromModel
+	// never copied it, so require that want sets every field.
+	wantValue := reflect.ValueOf(want)
+	for i := 0; i < wantValue.NumField(); i++ {
+		require.False(t, wantValue.Field(i).IsZero(), "set logic.SourceMap.%s in want", wantValue.Type().Field(i).Name)
 	}
 	raw, err := json.Marshal(want)
 	require.NoError(t, err)

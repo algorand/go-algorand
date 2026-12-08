@@ -778,9 +778,9 @@ func (client RestClient) Compile(program []byte, useSourceMap bool) (compiledPro
 }
 
 // logicSourceMapFromModel converts the generated API model to the type returned by
-// the compile endpoint. It covers every field of logic.SourceMap; a field added to
-// that type must be added here too (the API model compatibility test catches the
-// model side, and TestLogicSourceMapFromModelRoundTrip catches this copy).
+// Compile. It covers every field of logic.SourceMap; a field added to that type must
+// be added here too (TestProtocolModelTypeCompatibility catches the model side, and
+// TestLogicSourceMapFromModelRoundTrip catches this copy).
 func logicSourceMapFromModel(sourcemap *model.SourceMap) *logic.SourceMap {
 	out := &logic.SourceMap{
 		Version:  sourcemap.Version,
