@@ -109,6 +109,8 @@ type mockHost struct {
 	id          peer.ID
 	cm          *mockConnMgr
 	newStreamFn func(context.Context, peer.ID, ...protocol.ID) (network.Stream, error)
+	// idFn replaces ID when it is set, so that a test can hold a caller there.
+	idFn func() peer.ID
 	// conns are the host's connections. While it is nil the host has one outgoing connection
 	// to every peer, which is all that most tests need.
 	conns []network.Conn
@@ -133,7 +135,12 @@ func (n mockNetwork) ConnsToPeer(p peer.ID) []network.Conn {
 	return conns
 }
 
-func (h *mockHost) ID() peer.ID                          { return h.id }
+func (h *mockHost) ID() peer.ID {
+	if h.idFn != nil {
+		return h.idFn()
+	}
+	return h.id
+}
 func (h *mockHost) ConnManager() connmgrcore.ConnManager { return h.cm }
 func (h *mockHost) NewStream(ctx context.Context, p peer.ID, pids ...protocol.ID) (network.Stream, error) {
 	return h.newStreamFn(ctx, p, pids...)
@@ -269,7 +276,16 @@ func newTestStreamManagerWithHandler(localID peer.ID, allowIncoming bool, handle
 	logger := logging.NewLogger()
 	logger.SetLevel(logging.Debug)
 	sm := makeStreamManager(context.Background(), logger, h, handlers, allowIncoming)
+	sm.openStream = openStreamOnHost(h)
 	return sm, h
+}
+
+// openStreamOnHost returns an openStream for stream managers that run on mock connections,
+// which carry no streams: it opens the gossip stream through the host.
+func openStreamOnHost(h host.Host) func(context.Context, network.Conn, []protocol.ID) (network.Stream, error) {
+	return func(ctx context.Context, conn network.Conn, protos []protocol.ID) (network.Stream, error) {
+		return h.NewStream(ctx, conn.RemotePeer(), protos...)
+	}
 }
 
 // assertStreamMapEmpty checks that sm.streams has no entry for remotePeer.
