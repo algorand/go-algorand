@@ -652,6 +652,8 @@ func mapKeys(m map[string]any) []string {
 	return keys
 }
 
+var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch"}
+
 // TestOpenAPISpecValidity enforces typing and structural invariants on both
 // algod.oas3.yml (OpenAPI 3.1 source of truth) and generated algod.oas2.json.
 func TestOpenAPISpecValidity(t *testing.T) {
@@ -662,6 +664,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 	oas2 := loadSpecJSON(t, "algod.oas2.json")
 
 	// algod.oas3.yml must be formatted as canonical JSON (2-space indent, sorted keys, trailing newline).
+	// canonicalize.py writes this format; keep the two implementations in sync.
 	var canonicalBuf bytes.Buffer
 	enc := json.NewEncoder(&canonicalBuf)
 	enc.SetEscapeHTML(false)
@@ -710,7 +713,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 			item, ok := rawItem.(map[string]any)
 			require.True(t, ok)
 			for method, rawOp := range item {
-				if method == "parameters" {
+				if !slices.Contains(httpMethods, method) {
 					continue
 				}
 				op, ok := rawOp.(map[string]any)
@@ -773,6 +776,11 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				if typ == "array" {
 					_, hasItems := node["items"]
 					require.True(t, hasItems, "array at %s must declare items", path)
+				}
+			}
+			if goType, ok := node["x-go-type"].(string); ok && goType == "int" {
+				if format, hasFormat := node["format"].(string); hasFormat {
+					require.Equal(t, "int64", format, "x-go-type int at %s must use format int64", path)
 				}
 			}
 			for k, child := range node {

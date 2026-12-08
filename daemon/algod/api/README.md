@@ -11,7 +11,7 @@ The API is defined using [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0) in 
 2. Regenerate **algod.oas2.json** and the Go endpoints/models by running **make generate**.
 3. Update the implementation in **server/v2/handlers.go**. It is sometimes useful to consult **generated/\*/\*/routes.go** to make sure the handler properly implements **ServerInterface**.
 
-The OAS 3.1 to 2.0 conversion is done by `oas3to2.py`, which cannot represent OAS 3.1-only constructs such as real type unions, `oneOf`/`anyOf`, or semantic `$ref` siblings; it fails the build rather than silently dropping them.
+The OAS 3.1 to 2.0 conversion is done by `oas3to2.py`, which cannot represent OAS 3.1-only constructs such as real type unions, `oneOf`/`anyOf`, tuple and conditional schema keywords, unnamed `#/components/` sections, or semantic `$ref` siblings. It fails the build for constructs whose loss would change validation instead of silently dropping them. Annotation and codegen-hint keywords (`deprecated`, `examples`, `writeOnly`, ...) are dropped.
 
 ### Adding a new V2 API
 When adding a new endpoint to the V2 APIs, you will need to add `tags` to the path. The tags are a way of separating our
@@ -53,4 +53,4 @@ back.
 
 ## Why do we have algod.oas2.json and algod.oas3.yml?
 
-**algod.oas3.yml** (OpenAPI 3.1) is the source of truth. We keep **algod.oas2.json** (OpenAPI 2.0) for backwards compatibility with legacy clients, SDK generators, and `GET /swagger.json`. **algod.oas2.json** is generated locally from **algod.oas3.yml** by `oas3to2.py` when running `make generate`. Documentation-only `$ref` siblings are dropped in the generated 2.0 spec; any other 3.1-only construct that 2.0 cannot express fails the conversion instead of being silently lost.
+**algod.oas3.yml** (OpenAPI 3.1) is the source of truth. We keep **algod.oas2.json** (OpenAPI 2.0) for backwards compatibility with legacy clients, SDK generators, and `GET /swagger.json`. **algod.oas2.json** is generated locally from **algod.oas3.yml** by `oas3to2.py` when running `make generate`. OAS 2.0 forbids sibling keys next to `$ref`, so `$ref` siblings are dropped in the generated 2.0 spec; this includes `x-go-name` codegen hints. Constructs whose loss would change validation (unions, combinators, tuple/conditional keywords, unsupported `#/components/` references) fail the conversion instead of being silently lost.

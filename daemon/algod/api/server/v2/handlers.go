@@ -1404,9 +1404,9 @@ func (v2 *Handlers) AccountApplicationsInformation(ctx echo.Context, address bas
 		appGreaterThan = agt
 	}
 
-	// Determine includeParams first, as it affects limit validation. "params" is the only
-	// value defined by the include parameter enum.
-	includeParams := params.Include != nil && slices.Contains(*params.Include, "params")
+	// Determine includeParams first, as it affects limit validation.
+	includeParams := params.Include != nil &&
+		slices.Contains(*params.Include, string(model.AccountApplicationsInformationParamsIncludeParams))
 
 	// Choose appropriate max limit based on whether params are included
 	// When params are excluded, responses are ~100x smaller, so we can return more results

@@ -51,6 +51,18 @@ class RefTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             convert_parameter({"$ref": "#/components/parameters/p", "required": True})
 
+    def test_rejects_unmapped_component_refs(self):
+        for ref in (
+            "#/components/headers/h",
+            "#/components/requestBodies/b",
+            "#/components/examples/e",
+            "#/components/links/l",
+            "#/components/callbacks/c",
+        ):
+            with self.subTest(ref=ref):
+                with self.assertRaises(ValueError):
+                    convert_schema({"$ref": ref})
+
 
 class SchemaTest(unittest.TestCase):
     def test_strips_nullable_type_list(self):
@@ -85,11 +97,38 @@ class SchemaTest(unittest.TestCase):
             {"minimum": 1, "exclusiveMinimum": True},
         )
 
+    def test_numeric_exclusive_bounds_win_regardless_of_key_order(self):
+        expected = {"minimum": 5, "exclusiveMinimum": True}
+        self.assertEqual(convert_schema({"exclusiveMinimum": 5, "minimum": 0}), expected)
+        self.assertEqual(convert_schema({"minimum": 0, "exclusiveMinimum": 5}), expected)
+
+    def test_rejects_tuple_and_conditional_keywords(self):
+        for keyword, value in (
+            ("prefixItems", []),
+            ("contains", {"type": "string"}),
+            ("patternProperties", {}),
+            ("if", {}),
+            ("unevaluatedProperties", False),
+        ):
+            with self.subTest(keyword=keyword):
+                with self.assertRaises(ValueError):
+                    convert_schema({keyword: value})
+
     def test_drops_oas3_only_keywords(self):
         self.assertEqual(
-            convert_schema({"type": "string", "nullable": True, "examples": ["a"], "contentEncoding": "base64"}),
+            convert_schema({"type": "string", "examples": ["a"], "deprecated": True, "writeOnly": True}),
             {"type": "string"},
         )
+
+    def test_rejects_unrepresentable_validation_keywords(self):
+        for keyword, value in (
+            ("nullable", True),
+            ("contentEncoding", "base64"),
+            ("contentMediaType", "application/json"),
+        ):
+            with self.subTest(keyword=keyword):
+                with self.assertRaises(ValueError):
+                    convert_schema({"type": "string", keyword: value})
 
     def test_rejects_combinators(self):
         for keyword in ("oneOf", "anyOf", "not"):
@@ -134,6 +173,10 @@ class ParameterTest(unittest.TestCase):
     def test_header_array_has_no_collection_format(self):
         param = convert_parameter({"in": "header", "schema": {"items": {"type": "string"}, "type": "array"}})
         self.assertNotIn("collectionFormat", param)
+
+    def test_rejects_content_parameter(self):
+        with self.assertRaises(ValueError):
+            convert_parameter({"name": "p", "in": "query", "content": {"application/json": {"schema": {"type": "string"}}}})
 
 
 class OperationTest(unittest.TestCase):
@@ -192,6 +235,18 @@ class OperationTest(unittest.TestCase):
     def test_response_without_description_gets_empty_one(self):
         oas2 = convert_oas3_to_oas2({"paths": {"/x": {"get": {"responses": {"204": {}}}}}})
         self.assertEqual(oas2["paths"]["/x"]["get"]["responses"]["204"], {"description": ""})
+
+    def test_accepts_path_level_summary_and_description(self):
+        oas2 = convert_oas3_to_oas2({
+            "paths": {"/x": {"summary": "s", "description": "d", "get": {"responses": {"200": {"description": "ok"}}}}},
+        })
+        self.assertIn("get", oas2["paths"]["/x"])
+
+    def test_rejects_unsupported_path_item_keys(self):
+        for key, value in (("trace", {}), ("servers", []), ("$ref", "#/components/pathItems/p")):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2({"paths": {"/x": {key: value}}})
 
 
 class DocumentTest(unittest.TestCase):

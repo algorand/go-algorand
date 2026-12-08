@@ -1057,6 +1057,12 @@ func TestPendingTransactionLogsEncoding(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	response := model.PendingTransactionResponse{
+		Txn: model.SignedTransaction{
+			Transaction: model.Transaction{
+				Sender: "SENDER",
+				Type:   model.TransactionTypePay,
+			},
+		},
 		Logs: &[][]byte{
 			{},
 			[]byte(string("a")),
@@ -1078,8 +1084,8 @@ func TestPendingTransactionLogsEncoding(t *testing.T) {
   "pool-error": "",
   "txn": {
     "txn": {
-      "snd": "",
-      "type": ""
+      "snd": "SENDER",
+      "type": "pay"
     }
   }
 }`
@@ -2288,11 +2294,20 @@ func tealCompileTest(t *testing.T, bytesToUse []byte, expectedCode int,
 			require.Equal(t, expectedSourcemap.Sources, response.Sourcemap.Sources)
 			require.Equal(t, expectedSourcemap.Names, response.Sourcemap.Names)
 			require.Equal(t, expectedSourcemap.Mappings, response.Sourcemap.Mappings)
+			require.Equal(t, expectedSourcemap.File, optionalString(response.Sourcemap.File))
+			require.Equal(t, expectedSourcemap.SourceRoot, optionalString(response.Sourcemap.SourceRoot))
 		} else {
 			require.Nil(t, response.Sourcemap)
 		}
 	}
 	return
+}
+
+func optionalString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func TestTealCompile(t *testing.T) {

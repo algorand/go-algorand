@@ -13,21 +13,43 @@ REF_PREFIX_MAP = (
     ("#/components/responses/", "#/responses/"),
 )
 
-# Schema keywords introduced in OpenAPI 3.x / JSON Schema 2020-12 that are not valid in OAS 2.0.
+# Schema keywords introduced in OpenAPI 3.x / JSON Schema 2020-12 that OAS 2.0 cannot
+# express but that only carry annotations or codegen hints, so dropping them is safe.
 OAS3_ONLY_SCHEMA_KEYS = {
-    "nullable",
-    "contentEncoding",
-    "contentMediaType",
-    "prefixItems",
     "examples",
     "deprecated",
     "writeOnly",
 }
 
+# Schema keywords whose semantics OAS 2.0 cannot express. Dropping them would silently
+# change validation, so fail instead.
 UNSUPPORTED_OAS3_SCHEMA_KEYS = {
+    "nullable",
+    "contentEncoding",
+    "contentMediaType",
     "oneOf",
     "anyOf",
     "not",
+    "prefixItems",
+    "contains",
+    "minContains",
+    "maxContains",
+    "if",
+    "then",
+    "else",
+    "patternProperties",
+    "propertyNames",
+    "dependentSchemas",
+    "dependentRequired",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+    "$defs",
+    "$id",
+    "$schema",
+    "$anchor",
+    "$dynamicRef",
+    "$dynamicAnchor",
+    "$vocabulary",
 }
 
 # $ref siblings that only affect documentation or OAS 3.1 code generation, so dropping them
@@ -54,7 +76,13 @@ def rewrite_ref(ref: str) -> str:
     for old_prefix, new_prefix in REF_PREFIX_MAP:
         if ref.startswith(old_prefix):
             return new_prefix + ref[len(old_prefix):]
+    if ref.startswith("#/components/"):
+        raise ValueError(f"OAS 3.1 $ref {ref!r} has no OAS 2.0 equivalent")
     return ref
+
+
+def is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def convert_schema(schema):
@@ -78,13 +106,9 @@ def convert_schema(schema):
                 raise ValueError(f"OAS 3.1 type list {v!r} cannot be represented in OAS 2.0")
             out["type"] = non_null[0]
             continue
-        if k == "exclusiveMinimum" and isinstance(v, (int, float)) and not isinstance(v, bool):
-            out["minimum"] = v
-            out["exclusiveMinimum"] = True
-            continue
-        if k == "exclusiveMaximum" and isinstance(v, (int, float)) and not isinstance(v, bool):
-            out["maximum"] = v
-            out["exclusiveMaximum"] = True
+        if k in ("exclusiveMinimum", "exclusiveMaximum") and is_number(v):
+            # OAS 3.1 uses a numeric exclusive bound, OAS 2.0 a boolean flag. Handled below
+            # so the result does not depend on key order when minimum/maximum are also set.
             continue
         if k == "const":
             out["enum"] = [v]
@@ -102,6 +126,13 @@ def convert_schema(schema):
             out["allOf"] = [convert_schema(item) for item in v]
             continue
         out[k] = v
+
+    for exclusive_key, bound_key in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
+        v = schema.get(exclusive_key)
+        if is_number(v):
+            # The exclusive bound supersedes any non-exclusive minimum/maximum in the same schema.
+            out[bound_key] = v
+            out[exclusive_key] = True
 
     return out
 
@@ -129,6 +160,9 @@ def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
         return {"$ref": rewrite_ref(param["$ref"])}
 
     out = {}
+    if "content" in param:
+        # OAS 2.0 has no representation for a parameter expressed with a media type object.
+        raise ValueError(f"parameter {param.get('name')!r} uses 'content', which OAS 2.0 cannot represent")
     schema = param.get("schema")
     style = param.get("style")
     explode = param.get("explode")
@@ -318,6 +352,10 @@ def convert_oas3_to_oas2(oas3: dict) -> dict:
     paths = {}
     for path_key, path_item in oas3.get("paths", {}).items():
         out_item = {}
+        for k in path_item:
+            if k in HTTP_METHODS or k in ("parameters", "summary", "description"):
+                continue
+            raise ValueError(f"path item {path_key!r} key {k!r} cannot be represented in OAS 2.0")
         if "parameters" in path_item:
             out_item["parameters"] = [convert_parameter(p, component_schemas) for p in path_item["parameters"]]
         for method in HTTP_METHODS:

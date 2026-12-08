@@ -4909,7 +4909,7 @@
           },
           "slot": {
             "description": "The scratch slot written.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           }
@@ -5190,7 +5190,7 @@
           },
           "extra-opcode-budget": {
             "description": "Applies extra opcode budget during simulation for each transaction group.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -5260,20 +5260,20 @@
         "properties": {
           "app-budget-added": {
             "description": "Total budget added during execution of app calls in the transaction group.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
           "app-budget-consumed": {
             "description": "Total budget consumed during execution of app calls in the transaction group.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
           "failed-at": {
             "description": "If present, indicates which transaction in this group caused the failure. This array represents the path to the failing transaction. Indexes are zero based, the first element indicates the top-level transaction, and successive elements indicate deeper inner transactions.",
             "items": {
-              "format": "uint64",
+              "format": "int64",
               "type": "integer",
               "x-go-type": "int"
             },
@@ -5316,7 +5316,7 @@
         "properties": {
           "app-budget-consumed": {
             "description": "Budget used during execution of an app call transaction. This value includes budged used by inner app calls spawned by this transaction.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -5336,7 +5336,7 @@
           },
           "logic-sig-budget-consumed": {
             "description": "Budget used during execution of a logic sig transaction.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -5406,7 +5406,7 @@
           },
           "extra-box-refs": {
             "description": "The number of extra box references used to increase the IO budget. This is in addition to the references defined in the input transaction group and any referenced to unnamed boxes.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           }
@@ -5426,7 +5426,7 @@
           },
           "extra-opcode-budget": {
             "description": "The extra opcode budget added to each transaction group during simulation",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -5436,13 +5436,13 @@
           },
           "max-log-calls": {
             "description": "The maximum log calls one can make during simulation",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
           "max-log-size": {
             "description": "The maximum byte number to log during simulation",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           }
@@ -5454,7 +5454,7 @@
         "properties": {
           "pc": {
             "description": "The program counter of the current opcode being evaluated.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -5468,7 +5468,7 @@
           "spawned-inners": {
             "description": "The indexes of the traces for inner transactions spawned by this opcode, if any.",
             "items": {
-              "format": "uint64",
+              "format": "int64",
               "type": "integer",
               "x-go-type": "int"
             },
@@ -5483,7 +5483,7 @@
           },
           "stack-pop-count": {
             "description": "The number of deleted stack values by this opcode.",
-            "format": "uint64",
+            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -8567,7 +8567,7 @@
             "name": "timeout",
             "schema": {
               "default": 0,
-              "format": "uint64",
+              "format": "int64",
               "type": "integer",
               "x-go-type": "int"
             },
@@ -9081,7 +9081,7 @@
             "name": "timeout",
             "schema": {
               "default": 0,
-              "format": "uint64",
+              "format": "int64",
               "type": "integer",
               "x-go-type": "int"
             },
