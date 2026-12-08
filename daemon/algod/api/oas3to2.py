@@ -7,6 +7,20 @@ from urllib.parse import urlparse
 
 HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch")
 
+# Top-level and components keys that have an OAS 2.0 equivalent. Anything else would be
+# silently lost, so the converter rejects it instead.
+TOP_LEVEL_KEYS = {
+    "openapi",
+    "info",
+    "servers",
+    "paths",
+    "components",
+    "security",
+    "tags",
+    "externalDocs",
+}
+COMPONENT_KEYS = {"schemas", "parameters", "responses", "securitySchemes"}
+
 REF_PREFIX_MAP = (
     ("#/components/schemas/", "#/definitions/"),
     ("#/components/parameters/", "#/parameters/"),
@@ -24,7 +38,6 @@ OAS3_ONLY_SCHEMA_KEYS = {
 # Schema keywords whose semantics OAS 2.0 cannot express. Dropping them would silently
 # change validation, so fail instead.
 UNSUPPORTED_OAS3_SCHEMA_KEYS = {
-    "nullable",
     "contentEncoding",
     "contentMediaType",
     "oneOf",
@@ -53,14 +66,15 @@ UNSUPPORTED_OAS3_SCHEMA_KEYS = {
 }
 
 # $ref siblings that only affect documentation or OAS 3.1 code generation, so dropping them
-# when collapsing a $ref to OAS 2.0 loses nothing semantic.
+# when collapsing a $ref to OAS 2.0 loses nothing semantic. readOnly is not listed because
+# OAS 2.0 supports it: dropping it would change generated clients, and OAS 2.0 forbids
+# sibling keys next to $ref, so such a schema must fail the conversion instead.
 DROPPABLE_REF_SIBLINGS = {
     "description",
     "title",
     "deprecated",
     "example",
     "examples",
-    "readOnly",
     "writeOnly",
 }
 
@@ -100,11 +114,18 @@ def convert_schema(schema):
             raise ValueError(f"OAS 3.1 schema keyword {k!r} cannot be represented in OAS 2.0")
         if k in OAS3_ONLY_SCHEMA_KEYS:
             continue
+        if k == "nullable":
+            # OAS 2.0 has no nullable keyword, but x-nullable is widely understood.
+            if v:
+                out["x-nullable"] = True
+            continue
         if k == "type" and isinstance(v, list):
             non_null = [t for t in v if t != "null"]
             if len(non_null) != 1:
                 raise ValueError(f"OAS 3.1 type list {v!r} cannot be represented in OAS 2.0")
             out["type"] = non_null[0]
+            if len(non_null) != len(v):
+                out["x-nullable"] = True
             continue
         if k in ("exclusiveMinimum", "exclusiveMaximum") and is_number(v):
             # OAS 3.1 uses a numeric exclusive bound, OAS 2.0 a boolean flag. Handled below
@@ -127,11 +148,21 @@ def convert_schema(schema):
             continue
         out[k] = v
 
-    for exclusive_key, bound_key in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
-        v = schema.get(exclusive_key)
-        if is_number(v):
-            # The exclusive bound supersedes any non-exclusive minimum/maximum in the same schema.
-            out[bound_key] = v
+    # JSON Schema applies the non-exclusive and exclusive bounds together, so the exclusive
+    # bound is only effective when the non-exclusive bound is not strictly stronger.
+    for exclusive_key, bound_key, bound_is_stronger in (
+        ("exclusiveMinimum", "minimum", lambda bound, exclusive: bound > exclusive),
+        ("exclusiveMaximum", "maximum", lambda bound, exclusive: bound < exclusive),
+    ):
+        exclusive = schema.get(exclusive_key)
+        if not is_number(exclusive):
+            continue
+        bound = schema.get(bound_key)
+        if is_number(bound) and bound_is_stronger(bound, exclusive):
+            # The non-exclusive bound already implies the exclusive one.
+            out[bound_key] = bound
+        else:
+            out[bound_key] = exclusive
             out[exclusive_key] = True
 
     return out
@@ -174,6 +205,7 @@ def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
 
     if isinstance(schema, dict):
         if "$ref" in schema:
+            check_ref_siblings(schema)
             ref = schema["$ref"]
             prefix = "#/components/schemas/"
             if not (ref.startswith(prefix) and component_schemas and ref[len(prefix):] in component_schemas):
@@ -205,12 +237,19 @@ def convert_parameter(param: dict, component_schemas: dict = None) -> dict:
 def pick_content_schema(content: dict):
     if not content:
         return None
-    if "application/json" in content and "schema" in content["application/json"]:
-        return convert_schema(content["application/json"]["schema"])
-    for media_obj in content.values():
-        if isinstance(media_obj, dict) and "schema" in media_obj:
-            return convert_schema(media_obj["schema"])
-    return None
+    schemas = [
+        convert_schema(media_obj["schema"])
+        for media_obj in content.values()
+        if isinstance(media_obj, dict) and "schema" in media_obj
+    ]
+    if not schemas:
+        return None
+    # OAS 2.0 has a single schema per request/response, so media types with different
+    # schemas cannot both be represented.
+    for schema in schemas[1:]:
+        if schema != schemas[0]:
+            raise ValueError("OAS 3.1 media types with different schemas cannot be represented in OAS 2.0")
+    return schemas[0]
 
 
 def convert_response(resp: dict, component_schemas: dict = None) -> dict:
@@ -220,6 +259,8 @@ def convert_response(resp: dict, component_schemas: dict = None) -> dict:
 
     out = {}
     for k, v in resp.items():
+        if k == "links":
+            raise ValueError("OAS 3.1 response 'links' cannot be represented in OAS 2.0")
         if k == "content":
             schema = pick_content_schema(v)
             if schema is not None:
@@ -333,7 +374,14 @@ def convert_security_schemes(schemes: dict) -> dict:
 
 
 def convert_oas3_to_oas2(oas3: dict) -> dict:
+    unsupported = {k for k in oas3 if k not in TOP_LEVEL_KEYS and not k.startswith("x-")}
+    if unsupported:
+        raise ValueError(f"OAS 3.1 top-level keys {sorted(unsupported)} cannot be represented in OAS 2.0")
+
     components = oas3.get("components", {})
+    unsupported = set(components) - COMPONENT_KEYS
+    if unsupported:
+        raise ValueError(f"OAS 3.1 components keys {sorted(unsupported)} cannot be represented in OAS 2.0")
     component_schemas = components.get("schemas", {})
     component_responses = components.get("responses", {})
 
@@ -348,6 +396,9 @@ def convert_oas3_to_oas2(oas3: dict) -> dict:
         "consumes": ["application/json"],
         "produces": ["application/json"],
     }
+    for k, v in oas3.items():
+        if k.startswith("x-") or k == "externalDocs":
+            oas2[k] = v
 
     paths = {}
     for path_key, path_item in oas3.get("paths", {}).items():

@@ -47,9 +47,27 @@ class RefTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     convert_schema({"$ref": "#/components/schemas/Thing", **sibling})
 
+    def test_rejects_read_only_ref_sibling(self):
+        with self.assertRaises(ValueError):
+            convert_schema({"$ref": "#/components/schemas/Thing", "readOnly": True})
+
+    def test_preserves_read_only_on_plain_schema(self):
+        self.assertEqual(
+            convert_schema({"type": "string", "readOnly": True}),
+            {"type": "string", "readOnly": True},
+        )
+
     def test_rejects_semantic_siblings_on_parameters_and_responses(self):
         with self.assertRaises(ValueError):
             convert_parameter({"$ref": "#/components/parameters/p", "required": True})
+
+    def test_rejects_semantic_siblings_on_parameter_schema(self):
+        schemas = {"Limit": {"format": "uint64", "type": "integer"}}
+        with self.assertRaises(ValueError):
+            convert_parameter(
+                {"name": "limit", "in": "query", "schema": {"$ref": "#/components/schemas/Limit", "maximum": 10}},
+                schemas,
+            )
 
     def test_rejects_unmapped_component_refs(self):
         for ref in (
@@ -65,9 +83,22 @@ class RefTest(unittest.TestCase):
 
 
 class SchemaTest(unittest.TestCase):
-    def test_strips_nullable_type_list(self):
-        self.assertEqual(convert_schema({"type": ["string", "null"]}), {"type": "string"})
-        self.assertEqual(convert_schema({"type": ["object", "null"], "properties": {}}), {"type": "object", "properties": {}})
+    def test_nullable_type_list_sets_x_nullable(self):
+        self.assertEqual(
+            convert_schema({"type": ["string", "null"]}),
+            {"type": "string", "x-nullable": True},
+        )
+        self.assertEqual(
+            convert_schema({"type": ["object", "null"], "properties": {}}),
+            {"type": "object", "properties": {}, "x-nullable": True},
+        )
+
+    def test_nullable_keyword_sets_x_nullable(self):
+        self.assertEqual(
+            convert_schema({"type": "string", "nullable": True}),
+            {"type": "string", "x-nullable": True},
+        )
+        self.assertEqual(convert_schema({"type": "string", "nullable": False}), {"type": "string"})
 
     def test_rejects_real_type_unions(self):
         for types in (["string", "integer"], ["string", "integer", "null"], ["null"]):
@@ -97,7 +128,25 @@ class SchemaTest(unittest.TestCase):
             {"minimum": 1, "exclusiveMinimum": True},
         )
 
-    def test_numeric_exclusive_bounds_win_regardless_of_key_order(self):
+    def test_numeric_exclusive_bounds_keep_stronger_inclusive_bound(self):
+        self.assertEqual(
+            convert_schema({"exclusiveMinimum": 5, "minimum": 10}),
+            {"minimum": 10},
+        )
+        self.assertEqual(
+            convert_schema({"minimum": 10, "exclusiveMinimum": 5}),
+            {"minimum": 10},
+        )
+        self.assertEqual(
+            convert_schema({"maximum": 5, "exclusiveMaximum": 20}),
+            {"maximum": 5},
+        )
+        self.assertEqual(
+            convert_schema({"exclusiveMaximum": 20, "maximum": 5}),
+            {"maximum": 5},
+        )
+
+    def test_numeric_exclusive_bounds_are_order_independent(self):
         expected = {"minimum": 5, "exclusiveMinimum": True}
         self.assertEqual(convert_schema({"exclusiveMinimum": 5, "minimum": 0}), expected)
         self.assertEqual(convert_schema({"minimum": 0, "exclusiveMinimum": 5}), expected)
@@ -122,7 +171,6 @@ class SchemaTest(unittest.TestCase):
 
     def test_rejects_unrepresentable_validation_keywords(self):
         for keyword, value in (
-            ("nullable", True),
             ("contentEncoding", "base64"),
             ("contentMediaType", "application/json"),
         ):
@@ -248,6 +296,22 @@ class OperationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     convert_oas3_to_oas2({"paths": {"/x": {key: value}}})
 
+    def test_rejects_media_types_with_different_schemas(self):
+        oas3 = {"paths": {"/x": {"get": {"responses": {"200": {
+            "description": "ok",
+            "content": {
+                "application/json": {"schema": {"type": "string"}},
+                "application/msgpack": {"schema": {"type": "integer"}},
+            },
+        }}}}}}
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(oas3)
+
+    def test_rejects_response_links(self):
+        oas3 = {"paths": {"/x": {"get": {"responses": {"200": {"description": "ok", "links": {}}}}}}}
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(oas3)
+
 
 class DocumentTest(unittest.TestCase):
     def test_servers_and_security_schemes(self):
@@ -272,6 +336,15 @@ class DocumentTest(unittest.TestCase):
         oas2 = convert_oas3_to_oas2({})
         self.assertEqual(oas2["schemes"], ["http", "https"])
         self.assertEqual(oas2["host"], "localhost")
+
+    def test_rejects_unsupported_top_level_and_component_sections(self):
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2({"webhooks": {}})
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2({"components": {"headers": {}}})
+
+    def test_preserves_top_level_vendor_extensions(self):
+        self.assertEqual(convert_oas3_to_oas2({"x-custom": 1})["x-custom"], 1)
 
 
 if __name__ == "__main__":
