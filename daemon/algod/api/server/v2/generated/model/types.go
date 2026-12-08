@@ -170,7 +170,9 @@ type Account struct {
 	// AppsTotalExtraPages \[teap\] the sum of all extra application program pages for this account.
 	AppsTotalExtraPages *uint64 `json:"apps-total-extra-pages,omitempty"`
 
-	// AppsTotalSchema Specifies maximums on the number of each type that may be stored.
+	// AppsTotalSchema \[tsch\] stores the sum of all of the local schemas and global schemas in this account.
+	//
+	// Note: the raw account uses `StateSchema` for this type.
 	AppsTotalSchema *ApplicationStateSchema `json:"apps-total-schema,omitempty"`
 
 	// Assets \[asset\] assets held by this account.
@@ -261,7 +263,9 @@ type AccountSigType string
 
 // AccountApplicationResource AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.
 type AccountApplicationResource struct {
-	// AppLocalState Stores local state associated with an application.
+	// AppLocalState \[appl\] the application local data stored in this account.
+	//
+	// The raw account uses `AppLocalState` for this type.
 	AppLocalState *ApplicationLocalState `json:"app-local-state,omitempty"`
 
 	// CreatedAtRound Round when the account opted into or created the application.
@@ -273,24 +277,23 @@ type AccountApplicationResource struct {
 	// Id The application ID.
 	Id basics.AppIndex `json:"id"`
 
-	// Params Stores the global information associated with an application.
+	// Params \[appp\] parameters of the application created by this account including app global data.
+	//
+	// The raw account uses `AppParams` for this type.
+	// Only present if the account is the creator and `include=params` is specified.
 	Params *ApplicationParams `json:"params,omitempty"`
 }
 
 // AccountAssetHolding AccountAssetHolding describes the account's asset holding and asset parameters (if either exist) for a specific asset ID.
 type AccountAssetHolding struct {
-	// AssetHolding Describes an asset held by an account.
+	// AssetHolding \[asset\] Details about the asset held by this account.
 	//
-	// Definition:
-	// data/basics/userBalance.go : AssetHolding
+	// The raw account uses `AssetHolding` for this type.
 	AssetHolding AssetHolding `json:"asset-holding"`
 
-	// AssetParams AssetParams specifies the parameters for an asset.
+	// AssetParams \[apar\] parameters of the asset held by this account.
 	//
-	// \[apar\] when part of an AssetConfig transaction.
-	//
-	// Definition:
-	// data/transactions/asset.go : AssetParams
+	// The raw account uses `AssetParams` for this type.
 	AssetParams *AssetParams `json:"asset-params,omitempty"`
 }
 
@@ -409,7 +412,7 @@ type Application struct {
 	// Id \[appidx\] application index.
 	Id basics.AppIndex `json:"id"`
 
-	// Params Stores the global information associated with an application.
+	// Params \[appparams\] application parameters.
 	Params *ApplicationParams `json:"params,omitempty"`
 }
 
@@ -451,10 +454,10 @@ type ApplicationLocalState struct {
 	// Id The application which this local state is for.
 	Id basics.AppIndex `json:"id"`
 
-	// KeyValue Represents a key-value store for use in an application.
+	// KeyValue \[tkv\] storage.
 	KeyValue *TealKeyValueStore `json:"key-value,omitempty"`
 
-	// Schema Specifies maximums on the number of each type that may be stored.
+	// Schema \[hsch\] schema.
 	Schema ApplicationStateSchema `json:"schema"`
 }
 
@@ -478,13 +481,13 @@ type ApplicationParams struct {
 	// ForeignBoxReads \[fbr\] if true, any app may read this app's boxes
 	ForeignBoxReads *bool `json:"foreign-box-reads,omitempty"`
 
-	// GlobalState Represents a key-value store for use in an application.
+	// GlobalState \[gs\] global state
 	GlobalState *TealKeyValueStore `json:"global-state,omitempty"`
 
-	// GlobalStateSchema Specifies maximums on the number of each type that may be stored.
+	// GlobalStateSchema \[gsch\] global schema
 	GlobalStateSchema *ApplicationStateSchema `json:"global-state-schema,omitempty"`
 
-	// LocalStateSchema Specifies maximums on the number of each type that may be stored.
+	// LocalStateSchema \[lsch\] local schema
 	LocalStateSchema *ApplicationStateSchema `json:"local-state-schema,omitempty"`
 
 	// SizeSponsor \[ss\] the account responsible for extra pages and global state MBR
@@ -1814,7 +1817,7 @@ type ParticipationKey struct {
 	// Id The key's ParticipationID.
 	Id string `json:"id"`
 
-	// Key AccountParticipation describes the parameters used by this account in consensus protocol.
+	// Key Key information stored on the account.
 	Key AccountParticipation `json:"key"`
 
 	// LastBlockProposal Round when this key was last used to propose a block.
@@ -1865,7 +1868,7 @@ type PendingTransactionResponse struct {
 	// ConfirmedRound The round where this transaction was confirmed, if present.
 	ConfirmedRound *basics.Round `json:"confirmed-round,omitempty"`
 
-	// GlobalStateDelta Application state delta.
+	// GlobalStateDelta Global state key/value changes for the application being executed by this transaction.
 	GlobalStateDelta *StateDelta `json:"global-state-delta,omitempty"`
 
 	// InnerTxns Inner transactions produced by application execution.
@@ -2797,10 +2800,14 @@ type Round = basics.Round
 
 // AccountApplicationResponse defines model for AccountApplicationResponse.
 type AccountApplicationResponse struct {
-	// AppLocalState Stores local state associated with an application.
+	// AppLocalState \[appl\] the application local data stored in this account.
+	//
+	// The raw account uses `AppLocalState` for this type.
 	AppLocalState *ApplicationLocalState `json:"app-local-state,omitempty"`
 
-	// CreatedApp Stores the global information associated with an application.
+	// CreatedApp \[appp\] parameters of the application created by this account including app global data.
+	//
+	// The raw account uses `AppParams` for this type.
 	CreatedApp *ApplicationParams `json:"created-app,omitempty"`
 
 	// Round The round for which this information is relevant.
@@ -2820,18 +2827,14 @@ type AccountApplicationsInformationResponse struct {
 
 // AccountAssetResponse defines model for AccountAssetResponse.
 type AccountAssetResponse struct {
-	// AssetHolding Describes an asset held by an account.
+	// AssetHolding \[asset\] Details about the asset held by this account.
 	//
-	// Definition:
-	// data/basics/userBalance.go : AssetHolding
+	// The raw account uses `AssetHolding` for this type.
 	AssetHolding *AssetHolding `json:"asset-holding,omitempty"`
 
-	// CreatedAsset AssetParams specifies the parameters for an asset.
+	// CreatedAsset \[apar\] parameters of the asset created by this account.
 	//
-	// \[apar\] when part of an AssetConfig transaction.
-	//
-	// Definition:
-	// data/transactions/asset.go : AssetParams
+	// The raw account uses `AssetParams` for this type.
 	CreatedAsset *AssetParams `json:"created-asset,omitempty"`
 
 	// Round The round for which this information is relevant.

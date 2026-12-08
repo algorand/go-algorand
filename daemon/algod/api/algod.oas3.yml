@@ -131,10 +131,12 @@
             "schema": {
               "properties": {
                 "app-local-state": {
-                  "$ref": "#/components/schemas/ApplicationLocalState"
+                  "$ref": "#/components/schemas/ApplicationLocalState",
+                  "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
                 },
                 "created-app": {
-                  "$ref": "#/components/schemas/ApplicationParams"
+                  "$ref": "#/components/schemas/ApplicationParams",
+                  "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type."
                 },
                 "round": {
                   "description": "The round for which this information is relevant.",
@@ -153,10 +155,12 @@
             "schema": {
               "properties": {
                 "app-local-state": {
-                  "$ref": "#/components/schemas/ApplicationLocalState"
+                  "$ref": "#/components/schemas/ApplicationLocalState",
+                  "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
                 },
                 "created-app": {
-                  "$ref": "#/components/schemas/ApplicationParams"
+                  "$ref": "#/components/schemas/ApplicationParams",
+                  "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type."
                 },
                 "round": {
                   "description": "The round for which this information is relevant.",
@@ -211,10 +215,12 @@
             "schema": {
               "properties": {
                 "asset-holding": {
-                  "$ref": "#/components/schemas/AssetHolding"
+                  "$ref": "#/components/schemas/AssetHolding",
+                  "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
                 },
                 "created-asset": {
-                  "$ref": "#/components/schemas/AssetParams"
+                  "$ref": "#/components/schemas/AssetParams",
+                  "description": "\\[apar\\] parameters of the asset created by this account.\n\nThe raw account uses `AssetParams` for this type."
                 },
                 "round": {
                   "description": "The round for which this information is relevant.",
@@ -233,10 +239,12 @@
             "schema": {
               "properties": {
                 "asset-holding": {
-                  "$ref": "#/components/schemas/AssetHolding"
+                  "$ref": "#/components/schemas/AssetHolding",
+                  "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
                 },
                 "created-asset": {
-                  "$ref": "#/components/schemas/AssetParams"
+                  "$ref": "#/components/schemas/AssetParams",
+                  "description": "\\[apar\\] parameters of the asset created by this account.\n\nThe raw account uses `AssetParams` for this type."
                 },
                 "round": {
                   "description": "The round for which this information is relevant.",
@@ -1218,7 +1226,8 @@
             "type": "integer"
           },
           "apps-total-schema": {
-            "$ref": "#/components/schemas/ApplicationStateSchema"
+            "$ref": "#/components/schemas/ApplicationStateSchema",
+            "description": "\\[tsch\\] stores the sum of all of the local schemas and global schemas in this account.\n\nNote: the raw account uses `StateSchema` for this type."
           },
           "assets": {
             "description": "\\[asset\\] assets held by this account.\n\nNote the raw object uses `map[int] -> AssetHolding` for this type.",
@@ -1362,7 +1371,8 @@
         "description": "AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.",
         "properties": {
           "app-local-state": {
-            "$ref": "#/components/schemas/ApplicationLocalState"
+            "$ref": "#/components/schemas/ApplicationLocalState",
+            "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
           },
           "created-at-round": {
             "description": "Round when the account opted into or created the application.",
@@ -1381,7 +1391,8 @@
             "x-go-type": "basics.AppIndex"
           },
           "params": {
-            "$ref": "#/components/schemas/ApplicationParams"
+            "$ref": "#/components/schemas/ApplicationParams",
+            "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type.\nOnly present if the account is the creator and `include=params` is specified."
           }
         },
         "required": [
@@ -1393,10 +1404,12 @@
         "description": "AccountAssetHolding describes the account's asset holding and asset parameters (if either exist) for a specific asset ID.",
         "properties": {
           "asset-holding": {
-            "$ref": "#/components/schemas/AssetHolding"
+            "$ref": "#/components/schemas/AssetHolding",
+            "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
           },
           "asset-params": {
-            "$ref": "#/components/schemas/AssetParams"
+            "$ref": "#/components/schemas/AssetParams",
+            "description": "\\[apar\\] parameters of the asset held by this account.\n\nThe raw account uses `AssetParams` for this type."
           }
         },
         "required": [
@@ -1637,7 +1650,8 @@
             "x-go-type": "basics.AppIndex"
           },
           "params": {
-            "$ref": "#/components/schemas/ApplicationParams"
+            "$ref": "#/components/schemas/ApplicationParams",
+            "description": "\\[appparams\\] application parameters."
           }
         },
         "required": [
@@ -1727,10 +1741,12 @@
             "x-go-type": "basics.AppIndex"
           },
           "key-value": {
-            "$ref": "#/components/schemas/TealKeyValueStore"
+            "$ref": "#/components/schemas/TealKeyValueStore",
+            "description": "\\[tkv\\] storage."
           },
           "schema": {
-            "$ref": "#/components/schemas/ApplicationStateSchema"
+            "$ref": "#/components/schemas/ApplicationStateSchema",
+            "description": "\\[hsch\\] schema."
           }
         },
         "required": [
@@ -1775,13 +1791,16 @@
             "type": "boolean"
           },
           "global-state": {
-            "$ref": "#/components/schemas/TealKeyValueStore"
+            "$ref": "#/components/schemas/TealKeyValueStore",
+            "description": "\\[gs\\] global state"
           },
           "global-state-schema": {
-            "$ref": "#/components/schemas/ApplicationStateSchema"
+            "$ref": "#/components/schemas/ApplicationStateSchema",
+            "description": "\\[gsch\\] global schema"
           },
           "local-state-schema": {
-            "$ref": "#/components/schemas/ApplicationStateSchema"
+            "$ref": "#/components/schemas/ApplicationStateSchema",
+            "description": "\\[lsch\\] local schema"
           },
           "size-sponsor": {
             "description": "\\[ss\\] the account responsible for extra pages and global state MBR",
@@ -4344,7 +4363,8 @@
             "type": "string"
           },
           "key": {
-            "$ref": "#/components/schemas/AccountParticipation"
+            "$ref": "#/components/schemas/AccountParticipation",
+            "description": "Key information stored on the account."
           },
           "last-block-proposal": {
             "description": "Round when this key was last used to propose a block.",
@@ -4442,7 +4462,8 @@
             "x-go-type": "basics.Round"
           },
           "global-state-delta": {
-            "$ref": "#/components/schemas/StateDelta"
+            "$ref": "#/components/schemas/StateDelta",
+            "description": "Global state key/value changes for the application being executed by this transaction."
           },
           "inner-txns": {
             "description": "Inner transactions produced by application execution.",
@@ -9243,7 +9264,8 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/NodeStatusResponse"
+            "$ref": "#/components/responses/NodeStatusResponse",
+            "description": "The round after the given round, or the current round if a timeout occurs."
           },
           "400": {
             "content": {
@@ -9326,7 +9348,8 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/CompileResponse"
+            "$ref": "#/components/responses/CompileResponse",
+            "description": "Successful compilation"
           },
           "400": {
             "content": {
@@ -9394,7 +9417,8 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/DisassembleResponse"
+            "$ref": "#/components/responses/DisassembleResponse",
+            "description": "Successful disassembly"
           },
           "400": {
             "content": {
