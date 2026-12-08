@@ -752,10 +752,15 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
 				refs[ref] = true
 				if isOAS2 {
-					// x-nullable is the only sibling oas3to2.py emits, for an OAS3 nullable reference.
+					// oas3to2.py emits only x-nullable, for an OAS3 nullable reference, and the
+					// description written next to the reference.
 					for k, sibling := range node {
 						if k == "x-nullable" {
 							require.Equal(t, true, sibling, "OAS2 x-nullable at %s must be true", path)
+							continue
+						}
+						if k == "description" {
+							require.IsType(t, "", sibling, "OAS2 $ref description at %s must be a string", path)
 							continue
 						}
 						require.Equal(t, "$ref", k, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
@@ -794,7 +799,9 @@ func TestOpenAPISpecValidity(t *testing.T) {
 			}
 			for _, typ := range schemaTypes(node["type"]) {
 				require.NotEqual(t, "number", typ, "disallowed 'number' type at %s; use 'integer' with format", path)
-				if typ == "integer" {
+				// OAS2 integers follow the legacy OAS2 spec, which left format off most of them
+				// (see drop_go_typed_integer_formats in oas3to2.py).
+				if typ == "integer" && !isOAS2 {
 					_, hasFmt := node["format"].(string)
 					require.True(t, hasFmt, "integer at %s must specify format (e.g. uint64 or int64)", path)
 				}
@@ -804,7 +811,9 @@ func TestOpenAPISpecValidity(t *testing.T) {
 					// that SDK generators map to hand-written types.
 					_, hasProps := node["properties"]
 					require.False(t, hasProps, "OAS2 schema with x-algorand-format at %s must be opaque", path)
-				} else if typ == "object" {
+				} else if typ == "object" && !isOAS2 {
+					// Checking OAS3 covers the OAS2 objects converted from it. The only OAS2 objects
+					// that declare neither are the untyped values oas3to2.py emits for ALGOD_UNTYPED_SCHEMAS.
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]

@@ -79,7 +79,8 @@ UNSUPPORTED_OAS3_SCHEMA_KEYS = {
 }
 
 # $ref siblings that only affect documentation or OAS 3.1 code generation, so dropping them
-# when collapsing a $ref to OAS 2.0 loses nothing semantic. readOnly is not listed because
+# when collapsing a $ref to OAS 2.0 loses nothing semantic. A description next to a schema or
+# response $ref is kept all the same (see ref_with_description). readOnly is not listed because
 # OAS 2.0 supports it: dropping it would change generated clients, and OAS 2.0 forbids
 # sibling keys next to $ref, so such a schema must fail the conversion instead.
 DROPPABLE_REF_SIBLINGS = {
@@ -98,9 +99,13 @@ SCHEMA_REF_PREFIX = "#/components/schemas/"
 # spec referenced them by name. References to every other hinted schema are inlined.
 ALGOD_NAMED_OPAQUE_SCHEMAS = frozenset({"LedgerStateDelta"})
 
-# Keys merged into opaque hinted schemas of algod.oas2.json, by JSON pointer, where the legacy 2.0
-# spec described them differently from the OAS 3.1 source.
-ALGOD_OPAQUE_OVERRIDES = {
+# Schemas without x-algorand-format whose references algod.oas2.json inlines as an opaque schema
+# holding only the JSON type, because the legacy 2.0 spec described them as untyped objects.
+ALGOD_UNTYPED_SCHEMAS = frozenset({"SourceMap"})
+
+# Keys merged into algod.oas2.json, by JSON pointer, where the legacy 2.0 spec differs from the OAS 3.1
+# source in a way that changes generated SDK code. A None value removes the key.
+ALGOD_LEGACY_OVERRIDES = {
     "/definitions/LedgerStateDelta": {"description": "Ledger StateDelta object"},
     # Simulate requests took each signed transaction as a JSON-encoded string.
     "/definitions/SimulateRequestTransactionGroup/properties/txns/items": {"type": "string", "format": "json"},
@@ -108,6 +113,24 @@ ALGOD_OPAQUE_OVERRIDES = {
     "/responses/BlockResponse/schema/properties/cert": {
         "description": "Optional certificate object. This is only included when the format is set to message pack.",
     },
+    "/responses/CompileResponse/schema/properties/sourcemap": {"description": "JSON of the source map"},
+    # The legacy spec had no enum here, and SDK generators turn a string enum into an enum type.
+    "/definitions/Account/properties/status": {"enum": None},
+    # SDK generators skip definitions and responses tagged private.
+    "/definitions/DebugSettingsProf": {"tags": ["private"]},
+    "/definitions/NodeConfig": {"tags": ["private"]},
+    "/responses/CatchpointAbortResponse": {"tags": ["private"]},
+    "/responses/CatchpointStartResponse": {"tags": ["private"]},
+    # Integer parameters, by position, that kept their format next to x-go-type (see
+    # drop_go_typed_integer_formats).
+    "/paths/~1v2~1applications~1{application-id}~1boxes/get/parameters/6": {"format": "uint64"},
+    "/paths/~1v2~1participation~1generate~1{address}/post/parameters/2": {"format": "uint64"},
+    "/paths/~1v2~1participation~1generate~1{address}/post/parameters/3": {"format": "uint64"},
+    # Integers without x-go-type that the legacy spec left without a format.
+    "/definitions/GenesisAllocation/properties/state/properties/onl": {"format": None},
+    "/definitions/LightBlockHeaderProof/properties/treedepth": {"format": None},
+    "/definitions/PendingTransactionResponse/properties/close-rewards": {"format": None},
+    "/responses/PendingTransactionsResponse/schema/properties/total-transactions": {"format": None},
 }
 
 
@@ -116,6 +139,18 @@ def check_ref_siblings(obj: dict) -> None:
         if k == "$ref" or k in DROPPABLE_REF_SIBLINGS or k.startswith("x-"):
             continue
         raise ValueError(f"OAS 3.1 $ref sibling {k!r} cannot be represented in OAS 2.0")
+
+
+def ref_with_description(ref: str, siblings: dict) -> dict:
+    """Return an OAS 2.0 $ref, keeping the description written next to it.
+
+    OAS 2.0 ignores $ref siblings, but SDK generators read this description for the field or
+    response it documents, and the legacy 2.0 spec relied on that.
+    """
+    out = {"$ref": rewrite_ref(ref)}
+    if "description" in siblings:
+        out["description"] = siblings["description"]
+    return out
 
 
 def rewrite_ref(ref: str) -> str:
@@ -157,12 +192,11 @@ def convert_schema(schema):
         if "$ref" in siblings:
             raise ValueError("OAS 3.1 schema with both $ref and anyOf cannot be represented in OAS 2.0")
         check_ref_siblings(siblings)
-        return {"$ref": rewrite_ref(ref), "x-nullable": True}
+        return dict(ref_with_description(ref, siblings), **{"x-nullable": True})
 
-    # OAS 2.0 forbids sibling keys next to $ref.
     if "$ref" in schema:
         check_ref_siblings(schema)
-        return {"$ref": rewrite_ref(schema["$ref"])}
+        return ref_with_description(schema["$ref"], schema)
 
     out = {}
     for k, v in schema.items():
@@ -224,13 +258,21 @@ def convert_schema(schema):
     return out
 
 
-def opaque_schemas(component_schemas: dict) -> dict:
+def opaque_schemas(component_schemas: dict, untyped_schemas=frozenset()) -> dict:
     """Return the opaque OAS 3.1 form of each component schema that carries x-algorand-format.
 
     SDK generators map x-algorand-format to a hand-written type, so OAS 2.0 consumers only need the
-    hint and the JSON type, not the schema's properties.
+    hint and the JSON type, not the schema's properties. Schemas named in untyped_schemas are
+    reduced to their JSON type alone, which SDK generators map to an untyped value.
     """
     out = {}
+    for name in untyped_schemas:
+        schema = component_schemas.get(name)
+        if schema is None or "x-algorand-format" in schema:
+            raise ValueError(f"untyped schema {name!r} is not a component schema without x-algorand-format")
+        if "type" not in schema:
+            raise ValueError(f"untyped schema {name!r} has no type")
+        out[name] = {"type": schema["type"]}
     for name, schema in component_schemas.items():
         if "x-algorand-format" not in schema:
             continue
@@ -309,10 +351,50 @@ def resolve_pointer(doc, pointer: str):
     node = doc
     for token in pointer.split("/")[1:]:
         token = token.replace("~1", "/").replace("~0", "~")
-        if not isinstance(node, dict) or token not in node:
+        if isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+        elif isinstance(node, dict) and token in node:
+            node = node[token]
+        else:
             return None
-        node = node[token]
     return node
+
+
+def drop_go_typed_integer_formats(node) -> None:
+    """Remove format from each integer schema or parameter that has x-go-type.
+
+    The legacy algod 2.0 spec left format off integers whose Go type x-go-type sets, and SDK
+    generators map format uint64 to a wider type than a plain integer (BigInteger in Java).
+    """
+    if isinstance(node, dict):
+        if node.get("type") == "integer" and "x-go-type" in node:
+            node.pop("format", None)
+        for v in node.values():
+            drop_go_typed_integer_formats(v)
+    elif isinstance(node, list):
+        for v in node:
+            drop_go_typed_integer_formats(v)
+
+
+def apply_overrides(doc, overrides: dict) -> None:
+    """Merge the keys of each entry of overrides into the object at its JSON pointer in doc.
+
+    A None value removes the key. Every override must change its target, so that one the source
+    spec has caught up with fails instead of silently staying in place.
+    """
+    for pointer, keys in overrides.items():
+        target = resolve_pointer(doc, pointer)
+        if not isinstance(target, dict):
+            raise ValueError(f"override target {pointer!r} is not an object")
+        if all((k not in target) if v is None else target.get(k) == v for k, v in keys.items()):
+            raise ValueError(f"override of {pointer!r} does not change it")
+        for k, v in keys.items():
+            if v is None:
+                if k not in target:
+                    raise ValueError(f"override of {pointer!r} removes missing key {k!r}")
+                del target[k]
+            else:
+                target[k] = v
 
 
 def find_ref(schema):
@@ -404,7 +486,7 @@ def pick_content_schema(content: dict):
 def convert_response(resp: dict, component_schemas: dict = None) -> dict:
     if "$ref" in resp:
         check_ref_siblings(resp)
-        return {"$ref": rewrite_ref(resp["$ref"])}
+        return ref_with_description(resp["$ref"], resp)
 
     out = {}
     for k, v in resp.items():
@@ -543,15 +625,22 @@ def convert_security_schemes(schemes: dict) -> dict:
     return out
 
 
-def convert_oas3_to_oas2(oas3: dict, named_opaque_schemas=frozenset(), opaque_overrides=None) -> dict:
+def convert_oas3_to_oas2(
+    oas3: dict,
+    named_opaque_schemas=frozenset(),
+    overrides=None,
+    untyped_schemas=frozenset(),
+    go_typed_integer_formats=True,
+) -> dict:
     """Convert an OAS 3.1 document to OAS 2.0.
 
     References to a component schema that carries x-algorand-format are inlined as an opaque
     schema holding only its type, hint, and the reference's description. Schemas named in
     named_opaque_schemas instead stay definitions, reduced to that opaque form plus their own
-    description. Definitions that are no longer reachable as a result are dropped.
-    opaque_overrides maps a JSON pointer in the OAS 2.0 output to keys merged into the opaque
-    schema found there.
+    description. References to schemas named in untyped_schemas are inlined as their type alone.
+    Definitions that are no longer reachable as a result are dropped.
+    go_typed_integer_formats=False removes format from integers that have x-go-type.
+    overrides is applied last, as described by apply_overrides.
     """
     unsupported = {k for k in oas3 if k not in TOP_LEVEL_KEYS and not k.startswith("x-")}
     if unsupported:
@@ -568,9 +657,9 @@ def convert_oas3_to_oas2(oas3: dict, named_opaque_schemas=frozenset(), opaque_ov
         original_schemas,
         SCHEMA_REF_PREFIX,
     )
-    opaque = opaque_schemas(original_schemas)
+    opaque = opaque_schemas(original_schemas, untyped_schemas)
     for name in named_opaque_schemas:
-        if name not in opaque:
+        if name not in opaque or name in untyped_schemas:
             raise ValueError(f"named opaque schema {name!r} is not a component schema with x-algorand-format")
     inlined = {name: schema for name, schema in opaque.items() if name not in named_opaque_schemas}
     oas3 = inline_opaque_refs(oas3, inlined)
@@ -649,18 +738,23 @@ def convert_oas3_to_oas2(oas3: dict, named_opaque_schemas=frozenset(), opaque_ov
         for name in set(definitions) - reachable - unreachable_before:
             del definitions[name]
 
-    for pointer, keys in (opaque_overrides or {}).items():
-        target = resolve_pointer(oas2, pointer)
-        if not isinstance(target, dict) or "x-algorand-format" not in target:
-            raise ValueError(f"opaque override target {pointer!r} is not an opaque schema with x-algorand-format")
-        target.update(keys)
+    if not go_typed_integer_formats:
+        drop_go_typed_integer_formats(oas2)
+
+    apply_overrides(oas2, overrides or {})
 
     return oas2
 
 
 def main():
     oas3 = json.load(sys.stdin)
-    oas2 = convert_oas3_to_oas2(oas3, ALGOD_NAMED_OPAQUE_SCHEMAS, ALGOD_OPAQUE_OVERRIDES)
+    oas2 = convert_oas3_to_oas2(
+        oas3,
+        named_opaque_schemas=ALGOD_NAMED_OPAQUE_SCHEMAS,
+        overrides=ALGOD_LEGACY_OVERRIDES,
+        untyped_schemas=ALGOD_UNTYPED_SCHEMAS,
+        go_typed_integer_formats=False,
+    )
     json.dump(oas2, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
 

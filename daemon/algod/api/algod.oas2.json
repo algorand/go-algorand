@@ -34,7 +34,8 @@
           "type": "integer"
         },
         "apps-total-schema": {
-          "$ref": "#/definitions/ApplicationStateSchema"
+          "$ref": "#/definitions/ApplicationStateSchema",
+          "description": "\\[tsch\\] stores the sum of all of the local schemas and global schemas in this account.\n\nNote: the raw account uses `StateSchema` for this type."
         },
         "assets": {
           "description": "\\[asset\\] assets held by this account.\n\nNote the raw object uses `map[int] -> AssetHolding` for this type.",
@@ -68,13 +69,11 @@
         },
         "last-heartbeat": {
           "description": "The round in which this account last went online, or explicitly renewed their online status.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
         "last-proposed": {
           "description": "The round in which this account last proposed the block.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -103,7 +102,6 @@
         },
         "round": {
           "description": "The round for which this information is relevant.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -119,11 +117,6 @@
         },
         "status": {
           "description": "\\[onl\\] delegation status of the account's MicroAlgos\n* Offline - indicates that the associated account is delegated.\n*  Online  - indicates that the associated account used as part of the delegation pool.\n*   Not Participating - indicates that the associated account is neither a delegator nor a delegate.",
-          "enum": [
-            "Offline",
-            "Online",
-            "Not Participating"
-          ],
           "type": "string",
           "x-go-type": "string"
         },
@@ -178,11 +171,11 @@
       "description": "AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.",
       "properties": {
         "app-local-state": {
-          "$ref": "#/definitions/ApplicationLocalState"
+          "$ref": "#/definitions/ApplicationLocalState",
+          "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
         },
         "created-at-round": {
           "description": "Round when the account opted into or created the application.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -192,12 +185,12 @@
         },
         "id": {
           "description": "The application ID.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
         "params": {
-          "$ref": "#/definitions/ApplicationParams"
+          "$ref": "#/definitions/ApplicationParams",
+          "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type.\nOnly present if the account is the creator and `include=params` is specified."
         }
       },
       "required": [
@@ -209,10 +202,12 @@
       "description": "AccountAssetHolding describes the account's asset holding and asset parameters (if either exist) for a specific asset ID.",
       "properties": {
         "asset-holding": {
-          "$ref": "#/definitions/AssetHolding"
+          "$ref": "#/definitions/AssetHolding",
+          "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
         },
         "asset-params": {
-          "$ref": "#/definitions/AssetParams"
+          "$ref": "#/definitions/AssetParams",
+          "description": "\\[apar\\] parameters of the asset held by this account.\n\nThe raw account uses `AssetParams` for this type."
         }
       },
       "required": [
@@ -237,19 +232,16 @@
         },
         "vote-first-valid": {
           "description": "\\[voteFst\\] First round for which this participation is valid.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
         "vote-key-dilution": {
           "description": "\\[voteKD\\] Number of subkeys in each batch of participation keys.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
         "vote-last-valid": {
           "description": "\\[voteLst\\] Last round for which this participation is valid.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -290,7 +282,6 @@
       "properties": {
         "application-index": {
           "description": "The application from which the logs were generated",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
@@ -320,12 +311,12 @@
       "properties": {
         "id": {
           "description": "\\[appidx\\] application index.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
         "params": {
-          "$ref": "#/definitions/ApplicationParams"
+          "$ref": "#/definitions/ApplicationParams",
+          "description": "\\[appparams\\] application parameters."
         }
       },
       "required": [
@@ -351,7 +342,6 @@
         },
         "id": {
           "description": "Application index.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.AppIndex"
@@ -393,7 +383,6 @@
         },
         "app": {
           "description": "Application ID of the local state application.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.AppIndex"
@@ -410,15 +399,16 @@
       "properties": {
         "id": {
           "description": "The application which this local state is for.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
         "key-value": {
-          "$ref": "#/definitions/TealKeyValueStore"
+          "$ref": "#/definitions/TealKeyValueStore",
+          "description": "\\[tkv\\] storage."
         },
         "schema": {
-          "$ref": "#/definitions/ApplicationStateSchema"
+          "$ref": "#/definitions/ApplicationStateSchema",
+          "description": "\\[hsch\\] schema."
         }
       },
       "required": [
@@ -463,13 +453,16 @@
           "type": "boolean"
         },
         "global-state": {
-          "$ref": "#/definitions/TealKeyValueStore"
+          "$ref": "#/definitions/TealKeyValueStore",
+          "description": "\\[gs\\] global state"
         },
         "global-state-schema": {
-          "$ref": "#/definitions/ApplicationStateSchema"
+          "$ref": "#/definitions/ApplicationStateSchema",
+          "description": "\\[gsch\\] global schema"
         },
         "local-state-schema": {
-          "$ref": "#/definitions/ApplicationStateSchema"
+          "$ref": "#/definitions/ApplicationStateSchema",
+          "description": "\\[lsch\\] local schema"
         },
         "size-sponsor": {
           "description": "\\[ss\\] the account responsible for extra pages and global state MBR",
@@ -478,7 +471,6 @@
         },
         "version": {
           "description": "\\[v\\] the number of updates to the application programs",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         }
@@ -548,7 +540,6 @@
       "properties": {
         "index": {
           "description": "unique asset identifier",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AssetIndex"
         },
@@ -572,7 +563,6 @@
         },
         "asset-id": {
           "description": "Asset ID of the holding.",
-          "format": "uint64",
           "type": "integer",
           "x-go-name": "AssetID",
           "x-go-type": "basics.AssetIndex"
@@ -599,7 +589,6 @@
         },
         "asset": {
           "description": "Asset ID of the holding.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.AssetIndex"
@@ -724,7 +713,6 @@
         },
         "type": {
           "description": "value type. Value `1` refers to **bytes**, value `2` refers to **uint64**",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -751,7 +739,6 @@
         },
         "round": {
           "description": "The round for which this information is relevant",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -795,7 +782,6 @@
       "properties": {
         "app": {
           "description": "Application ID which this box belongs to",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
@@ -818,7 +804,6 @@
           "type": "string"
         },
         "build_number": {
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -829,12 +814,10 @@
           "type": "string"
         },
         "major": {
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
         "minor": {
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         }
@@ -866,6 +849,9 @@
           "type": "integer"
         }
       },
+      "tags": [
+        "private"
+      ],
       "title": "algod mutex and blocking profiling state.",
       "type": "object"
     },
@@ -993,7 +979,6 @@
               "x-go-name": "MicroAlgos"
             },
             "onl": {
-              "format": "uint64",
               "type": "integer",
               "x-go-name": "Status"
             },
@@ -1075,7 +1060,6 @@
       "properties": {
         "index": {
           "description": "The index of the light block header in the vector commitment tree",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -1087,7 +1071,6 @@
         },
         "treedepth": {
           "description": "Represents the depth of the tree that is being proven, i.e. the number of edges from a leaf to the root.",
-          "format": "uint64",
           "type": "integer"
         }
       },
@@ -1774,6 +1757,9 @@
           "type": "integer"
         }
       },
+      "tags": [
+        "private"
+      ],
       "type": "object"
     },
     "ParticipationKey": {
@@ -1786,14 +1772,12 @@
         },
         "effective-first-valid": {
           "description": "When registered, this is the first round it may be used.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.Round"
         },
         "effective-last-valid": {
           "description": "When registered, this is the last round it may be used.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.Round"
@@ -1803,23 +1787,21 @@
           "type": "string"
         },
         "key": {
-          "$ref": "#/definitions/AccountParticipation"
+          "$ref": "#/definitions/AccountParticipation",
+          "description": "Key information stored on the account."
         },
         "last-block-proposal": {
           "description": "Round when this key was last used to propose a block.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
         "last-state-proof": {
           "description": "Round when this key was last used to generate a state proof.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
         "last-vote": {
           "description": "Round when this key was last used to vote.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         }
@@ -1867,41 +1849,36 @@
       "properties": {
         "application-index": {
           "description": "The application index if the transaction was found and it created an application.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AppIndex"
         },
         "asset-closing-amount": {
           "description": "The number of the asset's unit that were transferred to the close-to address.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
         "asset-index": {
           "description": "The asset index if the transaction was found and it created an asset.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.AssetIndex"
         },
         "close-rewards": {
           "description": "Rewards in microalgos applied to the close remainder to account.",
-          "format": "uint64",
           "type": "integer"
         },
         "closing-amount": {
           "description": "Closing amount for the transaction.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
         "confirmed-round": {
           "description": "The round where this transaction was confirmed, if present.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
         "global-state-delta": {
-          "$ref": "#/definitions/StateDelta"
+          "$ref": "#/definitions/StateDelta",
+          "description": "Global state key/value changes for the application being executed by this transaction."
         },
         "inner-txns": {
           "description": "Inner transactions produced by application execution.",
@@ -1932,13 +1909,11 @@
         },
         "receiver-rewards": {
           "description": "Rewards in microalgos applied to the receiver account.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
         "sender-rewards": {
           "description": "Rewards in microalgos applied to the sender account.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -1962,7 +1937,6 @@
         },
         "slot": {
           "description": "The scratch slot written.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         }
@@ -2006,7 +1980,6 @@
         },
         "extra-opcode-budget": {
           "description": "Applies extra opcode budget during simulation for each transaction group.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2016,7 +1989,6 @@
         },
         "round": {
           "description": "If provided, specifies the round preceding the simulation. State changes through this round will be used to run this simulation. Usually only the 4 most recent rounds will be available (controlled by the node config value MaxAcctLookback). If not specified, defaults to the latest available round.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Round"
         },
@@ -2079,20 +2051,17 @@
       "properties": {
         "app-budget-added": {
           "description": "Total budget added during execution of app calls in the transaction group.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
         "app-budget-consumed": {
           "description": "Total budget consumed during execution of app calls in the transaction group.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
         "failed-at": {
           "description": "If present, indicates which transaction in this group caused the failure. This array represents the path to the failing transaction. Indexes are zero based, the first element indicates the top-level transaction, and successive elements indicate deeper inner transactions.",
           "items": {
-            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -2104,13 +2073,11 @@
         },
         "group-fees-paid": {
           "description": "Total fees paid by the transaction group and all of its descendant inner transaction groups.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
         "group-usage": {
           "description": "Fee usage for the transaction group, including all descendant inner transactions, in millionths of a basic transaction fee unit.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "basics.Micros"
         },
@@ -2135,7 +2102,6 @@
       "properties": {
         "app-budget-consumed": {
           "description": "Budget used during execution of an app call transaction. This value includes budged used by inner app calls spawned by this transaction.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2144,7 +2110,6 @@
         },
         "fees-paid": {
           "description": "Total fees paid by this transaction and all of its descendant inner transactions.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -2155,7 +2120,6 @@
         },
         "logic-sig-budget-consumed": {
           "description": "Budget used during execution of a logic sig transaction.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2192,7 +2156,6 @@
         "apps": {
           "description": "The unnamed applications that were referenced. The order of this array is arbitrary.",
           "items": {
-            "format": "uint64",
             "type": "integer",
             "x-algorand-format": "uint64",
             "x-go-type": "basics.AppIndex"
@@ -2209,7 +2172,6 @@
         "assets": {
           "description": "The unnamed assets that were referenced. The order of this array is arbitrary.",
           "items": {
-            "format": "uint64",
             "type": "integer",
             "x-algorand-format": "uint64",
             "x-go-type": "basics.AssetIndex"
@@ -2225,7 +2187,6 @@
         },
         "extra-box-refs": {
           "description": "The number of extra box references used to increase the IO budget. This is in addition to the references defined in the input transaction group and any referenced to unnamed boxes.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         }
@@ -2245,7 +2206,6 @@
         },
         "extra-opcode-budget": {
           "description": "The extra opcode budget added to each transaction group during simulation",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2255,13 +2215,11 @@
         },
         "max-log-calls": {
           "description": "The maximum log calls one can make during simulation",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
         "max-log-size": {
           "description": "The maximum byte number to log during simulation",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         }
@@ -2273,7 +2231,6 @@
       "properties": {
         "pc": {
           "description": "The program counter of the current opcode being evaluated.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2287,7 +2244,6 @@
         "spawned-inners": {
           "description": "The indexes of the traces for inner transactions spawned by this opcode, if any.",
           "items": {
-            "format": "int64",
             "type": "integer",
             "x-go-type": "int"
           },
@@ -2302,7 +2258,6 @@
         },
         "stack-pop-count": {
           "description": "The number of deleted stack values by this opcode.",
-          "format": "int64",
           "type": "integer",
           "x-go-type": "int"
         },
@@ -2379,50 +2334,6 @@
       },
       "type": "object"
     },
-    "SourceMap": {
-      "description": "Source map for a compiled TEAL program following Source Map Revision 3.",
-      "properties": {
-        "file": {
-          "description": "Optional name of the generated code associated with this source map.",
-          "type": "string"
-        },
-        "mappings": {
-          "description": "VLQ-encoded mapping string between bytecode offsets and source positions.",
-          "type": "string"
-        },
-        "names": {
-          "description": "List of symbol names used by the mappings.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "sourceRoot": {
-          "description": "Optional source root prefix for source paths.",
-          "type": "string"
-        },
-        "sources": {
-          "description": "List of original source names used by the mappings.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "version": {
-          "description": "Source map specification version (currently 3).",
-          "format": "int64",
-          "type": "integer",
-          "x-go-type": "int"
-        }
-      },
-      "required": [
-        "mappings",
-        "names",
-        "sources",
-        "version"
-      ],
-      "type": "object"
-    },
     "StateDelta": {
       "description": "Application state delta.",
       "items": {
@@ -2460,14 +2371,12 @@
         },
         "FirstAttestedRound": {
           "description": "The first round the message attests to.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.Round"
         },
         "LastAttestedRound": {
           "description": "The last round the message attests to.",
-          "format": "uint64",
           "type": "integer",
           "x-algorand-format": "uint64",
           "x-go-type": "basics.Round"
@@ -2526,7 +2435,6 @@
         },
         "type": {
           "description": "\\[tt\\] value type. Value `1` refers to **bytes**, value `2` refers to **uint**",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -2557,7 +2465,6 @@
         },
         "idx": {
           "description": "Index of the transaction in the block's payset.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         },
@@ -2575,7 +2482,6 @@
         },
         "treedepth": {
           "description": "Represents the depth of the tree that is being proven, i.e. the number of edges from a leaf to the root.",
-          "format": "uint64",
           "type": "integer",
           "x-go-type": "uint64"
         }
@@ -2643,7 +2549,6 @@
     },
     "application-id": {
       "description": "An application identifier.",
-      "format": "uint64",
       "in": "path",
       "minimum": 0,
       "name": "application-id",
@@ -2653,7 +2558,6 @@
     },
     "asset-id": {
       "description": "An asset identifier.",
-      "format": "uint64",
       "in": "path",
       "minimum": 0,
       "name": "asset-id",
@@ -2696,7 +2600,6 @@
     },
     "limit": {
       "description": "Maximum number of results to return.",
-      "format": "uint64",
       "in": "query",
       "name": "limit",
       "type": "integer",
@@ -2704,7 +2607,6 @@
     },
     "max": {
       "description": "Truncated number of transactions to display. If max=0, returns all pending txns.",
-      "format": "uint64",
       "in": "query",
       "name": "max",
       "type": "integer",
@@ -2718,7 +2620,6 @@
     },
     "round": {
       "description": "A round number.",
-      "format": "uint64",
       "in": "path",
       "minimum": 0,
       "name": "round",
@@ -3359,7 +3260,6 @@
           },
           {
             "description": "Max number of box names to return. If max is not set, or max == 0, returns all box-names.",
-            "format": "uint64",
             "in": "query",
             "name": "max",
             "type": "integer",
@@ -3367,7 +3267,6 @@
           },
           {
             "description": "Maximum number of boxes to return per page.",
-            "format": "uint64",
             "in": "query",
             "name": "limit",
             "type": "integer",
@@ -3884,7 +3783,6 @@
           },
           {
             "description": "Specify the minimum number of blocks which the ledger must be advanced by in order to start the catchup. This is useful for simplifying tools which support fast catchup, they can run the catchup unconditionally and the node will skip the catchup if it is not needed.",
-            "format": "uint64",
             "in": "query",
             "name": "min",
             "type": "integer",
@@ -4162,7 +4060,6 @@
         "parameters": [
           {
             "description": "The timestamp offset for blocks in dev mode.",
-            "format": "uint64",
             "in": "path",
             "minimum": 0,
             "name": "offset",
@@ -4426,7 +4323,6 @@
         "parameters": [
           {
             "default": 0,
-            "format": "int64",
             "in": "query",
             "name": "timeout",
             "type": "integer",
@@ -4828,7 +4724,6 @@
         "parameters": [
           {
             "default": 0,
-            "format": "int64",
             "in": "query",
             "name": "timeout",
             "type": "integer",
@@ -4963,7 +4858,8 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/responses/NodeStatusResponse"
+            "$ref": "#/responses/NodeStatusResponse",
+            "description": "The round after the given round, or the current round if a timeout occurs."
           },
           "400": {
             "description": "Bad Request -- number must be non-negative integer",
@@ -5030,7 +4926,8 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/responses/CompileResponse"
+            "$ref": "#/responses/CompileResponse",
+            "description": "Successful compilation"
           },
           "400": {
             "description": "Bad Request - Teal Compile Error",
@@ -5089,7 +4986,8 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/responses/DisassembleResponse"
+            "$ref": "#/responses/DisassembleResponse",
+            "description": "Successful disassembly"
           },
           "400": {
             "description": "Bad Request - Teal Compile Error",
@@ -5503,14 +5401,15 @@
       "schema": {
         "properties": {
           "app-local-state": {
-            "$ref": "#/definitions/ApplicationLocalState"
+            "$ref": "#/definitions/ApplicationLocalState",
+            "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
           },
           "created-app": {
-            "$ref": "#/definitions/ApplicationParams"
+            "$ref": "#/definitions/ApplicationParams",
+            "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type."
           },
           "round": {
             "description": "The round for which this information is relevant.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5537,7 +5436,6 @@
           },
           "round": {
             "description": "The round for which this information is relevant.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5553,14 +5451,15 @@
       "schema": {
         "properties": {
           "asset-holding": {
-            "$ref": "#/definitions/AssetHolding"
+            "$ref": "#/definitions/AssetHolding",
+            "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
           },
           "created-asset": {
-            "$ref": "#/definitions/AssetParams"
+            "$ref": "#/definitions/AssetParams",
+            "description": "\\[apar\\] parameters of the asset created by this account.\n\nThe raw account uses `AssetParams` for this type."
           },
           "round": {
             "description": "The round for which this information is relevant.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5587,7 +5486,6 @@
           },
           "round": {
             "description": "The round for which this information is relevant.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5709,7 +5607,6 @@
           },
           "round": {
             "description": "The round for which this information is relevant.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5734,7 +5631,10 @@
           "catchup-message"
         ],
         "type": "object"
-      }
+      },
+      "tags": [
+        "private"
+      ]
     },
     "CatchpointStartResponse": {
       "description": "A catchpoint start response.",
@@ -5750,7 +5650,10 @@
           "catchup-message"
         ],
         "type": "object"
-      }
+      },
+      "tags": [
+        "private"
+      ]
     },
     "CompileResponse": {
       "description": "Teal compile Result",
@@ -5765,7 +5668,8 @@
             "type": "string"
           },
           "sourcemap": {
-            "$ref": "#/definitions/SourceMap"
+            "description": "JSON of the source map",
+            "type": "object"
           }
         },
         "required": [
@@ -5802,7 +5706,6 @@
         "properties": {
           "offset": {
             "description": "Timestamp offset in seconds.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           }
@@ -5836,7 +5739,6 @@
         "properties": {
           "round": {
             "description": "The minimum sync round for the ledger.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -5876,55 +5778,46 @@
           },
           "catchpoint-acquired-blocks": {
             "description": "The number of blocks that have already been obtained by the node as part of the catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-processed-accounts": {
             "description": "The number of accounts from the current catchpoint that have been processed so far as part of the catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-processed-kvs": {
             "description": "The number of key-values (KVs) from the current catchpoint that have been processed so far as part of the catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-total-accounts": {
             "description": "The total number of accounts included in the current catchpoint",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-total-blocks": {
             "description": "The total number of blocks that are required to complete the current catchpoint catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-total-kvs": {
             "description": "The total number of key-values (KVs) included in the current catchpoint",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-verified-accounts": {
             "description": "The number of accounts from the current catchpoint that have been verified so far as part of the catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchpoint-verified-kvs": {
             "description": "The number of key-values (KVs) from the current catchpoint that have been verified so far as part of the catchup",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "catchup-time": {
             "description": "CatchupTime in nanoseconds",
-            "format": "int64",
             "type": "integer",
             "x-go-type": "int64"
           },
@@ -5934,7 +5827,6 @@
           },
           "last-round": {
             "description": "LastRound indicates the last round seen",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
@@ -5948,7 +5840,6 @@
           },
           "next-version-round": {
             "description": "NextVersionRound is the round at which the next consensus version will apply",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
@@ -5962,25 +5853,21 @@
           },
           "time-since-last-round": {
             "description": "TimeSinceLastRound in nanoseconds",
-            "format": "int64",
             "type": "integer",
             "x-go-type": "int64"
           },
           "upgrade-delay": {
             "description": "Upgrade delay",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "upgrade-next-protocol-vote-before": {
             "description": "Next protocol round",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "upgrade-no-votes": {
             "description": "No votes cast for consensus upgrade",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
@@ -5990,25 +5877,21 @@
           },
           "upgrade-vote-rounds": {
             "description": "Total voting rounds for current upgrade",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "upgrade-votes": {
             "description": "Total votes cast for consensus upgrade",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "upgrade-votes-required": {
             "description": "Yes votes required for consensus upgrade",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "upgrade-yes-votes": {
             "description": "Yes votes cast for consensus upgrade",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           }
@@ -6056,7 +5939,6 @@
           },
           "total-transactions": {
             "description": "Total number of transactions in the pool.",
-            "format": "uint64",
             "type": "integer"
           }
         },
@@ -6112,7 +5994,6 @@
           },
           "last-round": {
             "description": "The round immediately preceding this simulation. State changes through this round were used to run this simulation.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
@@ -6125,7 +6006,6 @@
           },
           "version": {
             "description": "The version of this response object.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           }
@@ -6151,25 +6031,21 @@
         "properties": {
           "current_round": {
             "description": "Round",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "online-money": {
             "description": "Total stake held by accounts with status Online at current_round, including those whose participation keys have expired but have not yet been marked offline.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "online-stake": {
             "description": "Online stake used by agreement to vote for current_round, excluding accounts whose participation keys have expired.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
           "total-money": {
             "description": "TotalMoney",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           }
@@ -6211,7 +6087,6 @@
           },
           "fee": {
             "description": "Fee is the suggested transaction fee\nFee is in units of micro-Algos per byte.\nFee may fall to zero but transactions must still have a fee of\nat least MinTxnFee for the current network protocol.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           },
@@ -6227,13 +6102,11 @@
           },
           "last-round": {
             "description": "LastRound indicates the last round seen",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "basics.Round"
           },
           "min-fee": {
             "description": "The minimum transaction fee (not per byte) required for the txn to validate for the current network protocol.",
-            "format": "uint64",
             "type": "integer",
             "x-go-type": "uint64"
           }

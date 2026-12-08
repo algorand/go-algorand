@@ -3,7 +3,7 @@
 
 import unittest
 
-from oas3to2 import convert_oas3_to_oas2, convert_parameter, convert_schema
+from oas3to2 import convert_oas3_to_oas2, convert_parameter, convert_response, convert_schema
 
 
 class RefTest(unittest.TestCase):
@@ -37,9 +37,21 @@ class RefTest(unittest.TestCase):
             {"$ref": "#/definitions/Thing"},
         )
 
-    def test_drops_documentation_only_ref_siblings(self):
-        schema = {"$ref": "#/components/schemas/Thing", "description": "d", "x-go-name": "Thing"}
-        self.assertEqual(convert_schema(schema), {"$ref": "#/definitions/Thing"})
+    def test_keeps_only_description_ref_sibling(self):
+        schema = {"$ref": "#/components/schemas/Thing", "description": "d", "title": "t", "x-go-name": "Thing"}
+        self.assertEqual(convert_schema(schema), {"$ref": "#/definitions/Thing", "description": "d"})
+
+    def test_keeps_description_next_to_response_ref(self):
+        self.assertEqual(
+            convert_response({"$ref": "#/components/responses/r", "description": "d"}),
+            {"$ref": "#/responses/r", "description": "d"},
+        )
+
+    def test_drops_description_next_to_parameter_ref(self):
+        self.assertEqual(
+            convert_parameter({"$ref": "#/components/parameters/p", "description": "d"}),
+            {"$ref": "#/parameters/p"},
+        )
 
     def test_rejects_semantic_ref_siblings(self):
         for sibling in ({"nullable": True}, {"maxLength": 3}, {"type": "string"}):
@@ -191,10 +203,10 @@ class SchemaTest(unittest.TestCase):
         expected = {"$ref": "#/definitions/Thing", "x-nullable": True}
         self.assertEqual(convert_schema({"anyOf": [ref, null]}), expected)
         self.assertEqual(convert_schema({"anyOf": [null, ref]}), expected)
-        # Documentation and extension siblings are dropped, as for a plain $ref.
+        # As for a plain $ref, only a description sibling is kept.
         self.assertEqual(
             convert_schema({"anyOf": [ref, null], "description": "d", "x-go-name": "T"}),
-            expected,
+            dict(expected, description="d"),
         )
         # The form is recognized inside properties.
         self.assertEqual(
@@ -479,8 +491,8 @@ class OpaqueHintTest(unittest.TestCase):
     def test_named_opaque_schema_stays_a_definition(self):
         oas2 = convert_oas3_to_oas2(hinted_doc(), named_opaque_schemas={"Txn"})
         props = oas2["definitions"]["Wrapper"]["properties"]
-        self.assertEqual(props["txn"], {"$ref": "#/definitions/Txn"})
-        self.assertEqual(props["maybe"], {"$ref": "#/definitions/Txn", "x-nullable": True})
+        self.assertEqual(props["txn"], {"$ref": "#/definitions/Txn", "description": "The txn."})
+        self.assertEqual(props["maybe"], {"$ref": "#/definitions/Txn", "x-nullable": True, "description": "m"})
         self.assertEqual(
             oas2["definitions"]["Txn"],
             {"type": "object", "x-algorand-format": "SignedTransaction", "description": "A transaction."},
@@ -491,20 +503,18 @@ class OpaqueHintTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             convert_oas3_to_oas2(hinted_doc(), named_opaque_schemas={"Sig"})
 
-    def test_opaque_overrides(self):
-        oas2 = convert_oas3_to_oas2(hinted_doc(), opaque_overrides={
-            "/definitions/Wrapper/properties/txns/items": {"type": "string", "format": "json"},
-        })
-        self.assertEqual(
-            oas2["definitions"]["Wrapper"]["properties"]["txns"]["items"],
-            {"type": "string", "format": "json", "x-algorand-format": "SignedTransaction"},
-        )
+    def test_untyped_schema_is_inlined_as_its_type(self):
+        doc = hinted_doc()
+        doc["components"]["schemas"]["Wrapper"]["properties"]["sig"] = {"$ref": "#/components/schemas/Sig", "description": "s"}
+        oas2 = convert_oas3_to_oas2(doc, untyped_schemas={"Sig"})
+        self.assertEqual(oas2["definitions"]["Wrapper"]["properties"]["sig"], {"type": "object", "description": "s"})
+        self.assertNotIn("Sig", oas2["definitions"])
 
-    def test_rejects_override_of_non_opaque_or_missing_target(self):
-        for pointer in ("/definitions/Wrapper", "/definitions/Missing"):
-            with self.subTest(pointer=pointer):
+    def test_rejects_untyped_schema_with_hint_or_missing(self):
+        for name in ("Txn", "Missing"):
+            with self.subTest(name=name):
                 with self.assertRaises(ValueError):
-                    convert_oas3_to_oas2(hinted_doc(), opaque_overrides={pointer: {"description": "d"}})
+                    convert_oas3_to_oas2(hinted_doc(), untyped_schemas={name})
 
     def test_rejects_hinted_schema_without_type(self):
         doc = hinted_doc()
@@ -523,6 +533,86 @@ class OpaqueHintTest(unittest.TestCase):
         convert_oas3_to_oas2(doc, named_opaque_schemas={"Txn"})
         self.assertEqual(doc, hinted_doc())
 
+
+def integer_doc():
+    return {
+        "components": {
+            "schemas": {
+                "Ints": {
+                    "type": "object",
+                    "properties": {
+                        "typed": {"type": "integer", "format": "uint64", "x-go-type": "basics.Round"},
+                        "plain": {"type": "integer", "format": "uint64"},
+                        "typed_string": {"type": "string", "format": "byte", "x-go-type": "string"},
+                    },
+                },
+            },
+        },
+        "paths": {
+            "/x": {
+                "get": {
+                    "parameters": [
+                        {"name": "r", "in": "query", "schema": {"type": "integer", "format": "uint64", "x-go-type": "basics.Round"}},
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                },
+            },
+        },
+    }
+
+
+class IntegerFormatTest(unittest.TestCase):
+    def test_keeps_formats_by_default(self):
+        oas2 = convert_oas3_to_oas2(integer_doc())
+        self.assertEqual(oas2["definitions"]["Ints"]["properties"]["typed"]["format"], "uint64")
+        self.assertEqual(oas2["paths"]["/x"]["get"]["parameters"][0]["format"], "uint64")
+
+    def test_drops_formats_of_go_typed_integers(self):
+        oas2 = convert_oas3_to_oas2(integer_doc(), go_typed_integer_formats=False)
+        props = oas2["definitions"]["Ints"]["properties"]
+        self.assertEqual(props["typed"], {"type": "integer", "x-go-type": "basics.Round"})
+        self.assertEqual(props["plain"], {"type": "integer", "format": "uint64"})
+        self.assertEqual(props["typed_string"]["format"], "byte")
+        self.assertNotIn("format", oas2["paths"]["/x"]["get"]["parameters"][0])
+
+    def test_does_not_modify_input(self):
+        doc = integer_doc()
+        convert_oas3_to_oas2(doc, go_typed_integer_formats=False)
+        self.assertEqual(doc, integer_doc())
+
+
+class OverrideTest(unittest.TestCase):
+    def test_merges_and_removes_keys(self):
+        oas2 = convert_oas3_to_oas2(hinted_doc(), overrides={
+            "/definitions/Wrapper/properties/txns/items": {"type": "string", "format": "json"},
+            "/definitions/Wrapper": {"type": None, "tags": ["private"]},
+        })
+        self.assertEqual(
+            oas2["definitions"]["Wrapper"]["properties"]["txns"]["items"],
+            {"type": "string", "format": "json", "x-algorand-format": "SignedTransaction"},
+        )
+        self.assertNotIn("type", oas2["definitions"]["Wrapper"])
+        self.assertEqual(oas2["definitions"]["Wrapper"]["tags"], ["private"])
+
+    def test_pointer_indexes_lists(self):
+        oas2 = convert_oas3_to_oas2(integer_doc(), overrides={"/paths/~1x/get/parameters/0": {"format": "int64"}})
+        self.assertEqual(oas2["paths"]["/x"]["get"]["parameters"][0]["format"], "int64")
+
+    def test_rejects_missing_or_non_object_target(self):
+        for pointer in ("/definitions/Missing", "/definitions/Wrapper/type", "/paths/~1x/get/parameters/1"):
+            with self.subTest(pointer=pointer):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2(hinted_doc(), overrides={pointer: {"description": "d"}})
+
+    def test_rejects_override_that_changes_nothing(self):
+        for keys in ({"type": "object"}, {"missing": None}):
+            with self.subTest(keys=keys):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2(hinted_doc(), overrides={"/definitions/Wrapper": keys})
+
+    def test_rejects_removal_of_missing_key(self):
+        with self.assertRaises(ValueError):
+            convert_oas3_to_oas2(hinted_doc(), overrides={"/definitions/Wrapper": {"tags": ["private"], "missing": None}})
 
 if __name__ == "__main__":
     unittest.main()
