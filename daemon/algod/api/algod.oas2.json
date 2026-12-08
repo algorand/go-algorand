@@ -5312,7 +5312,7 @@
           "application/json",
           "application/msgpack"
         ],
-        "description": "Simulates a raw transaction or transaction group as it would be evaluated on the network. JSON encoding is lossy for non-UTF-8 bytes in asset parameters (apar.{an,un,au}, including inside inner-txns) in both request bodies and responses; logs, state deltas, execution traces, and initial states in the response are base64-encoded and lossless. Use application/msgpack and format=msgpack for fully lossless encoding.",
+        "description": "Simulates a raw transaction or transaction group as it would be evaluated on the network. The simulation will use blockchain state from the latest committed round. JSON encoding is lossy for non-UTF-8 bytes in asset parameters (apar.{an,un,au}, including inside inner-txns) in both request bodies and responses; logs, state deltas, execution traces, and initial states in the response are base64-encoded and lossless. Use application/msgpack and format=msgpack for fully lossless encoding.",
         "operationId": "SimulateTransaction",
         "parameters": [
           {
