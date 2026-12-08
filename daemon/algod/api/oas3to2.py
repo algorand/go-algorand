@@ -112,9 +112,33 @@ def is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def nullable_ref(schema: dict):
+    """Return the $ref of an `anyOf: [{$ref}, {type: null}]` schema (in either order), or None."""
+    branches = schema.get("anyOf")
+    if not isinstance(branches, list) or len(branches) != 2:
+        return None
+    null_branches = [b for b in branches if b == {"type": "null"}]
+    ref_branches = [b for b in branches if isinstance(b, dict) and "$ref" in b]
+    if len(null_branches) != 1 or len(ref_branches) != 1:
+        return None
+    check_ref_siblings(ref_branches[0])
+    return ref_branches[0]["$ref"]
+
+
 def convert_schema(schema):
     if not isinstance(schema, dict):
         return schema
+
+    # A nullable reference becomes a $ref with x-nullable, which OAS 2.0 tooling such as
+    # go-swagger reads despite the general ban on $ref siblings. Any other key next to the
+    # anyOf is subject to the same rules as a $ref sibling.
+    ref = nullable_ref(schema)
+    if ref is not None:
+        siblings = {k: v for k, v in schema.items() if k != "anyOf"}
+        if "$ref" in siblings:
+            raise ValueError("OAS 3.1 schema with both $ref and anyOf cannot be represented in OAS 2.0")
+        check_ref_siblings(siblings)
+        return {"$ref": rewrite_ref(ref), "x-nullable": True}
 
     # OAS 2.0 forbids sibling keys next to $ref.
     if "$ref" in schema:

@@ -531,24 +531,29 @@ func loadSpecJSON(t *testing.T, relPath string) map[string]any {
 	return spec
 }
 
-func resolveJSONPointer(doc map[string]any, ref string) bool {
+func lookupJSONPointer(doc map[string]any, ref string) (any, bool) {
 	if !strings.HasPrefix(ref, "#/") {
-		return false
+		return nil, false
 	}
 	var cur any = doc
 	for part := range strings.SplitSeq(ref[2:], "/") {
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		m, ok := cur.(map[string]any)
 		if !ok {
-			return false
+			return nil, false
 		}
 		next, exists := m[part]
 		if !exists {
-			return false
+			return nil, false
 		}
 		cur = next
 	}
-	return true
+	return cur, true
+}
+
+func resolveJSONPointer(doc map[string]any, ref string) bool {
+	_, ok := lookupJSONPointer(doc, ref)
+	return ok
 }
 
 func schemaTypes(raw any) []string {
@@ -746,12 +751,38 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
 				refs[ref] = true
 				if isOAS2 {
-					require.Len(t, node, 1, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
+					// x-nullable is the only sibling oas3to2.py emits, for an OAS3 nullable reference.
+					for k, sibling := range node {
+						if k == "x-nullable" {
+							require.Equal(t, true, sibling, "OAS2 x-nullable at %s must be true", path)
+							continue
+						}
+						require.Equal(t, "$ref", k, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
+					}
 					require.NotContains(t, ref, "#/components/", "OAS2 $ref at %s still points to #/components/", path)
 				}
 			}
+			if rawAnyOf, hasAnyOf := node["anyOf"]; hasAnyOf && !isOAS2 && !strings.HasSuffix(path, ".properties") {
+				// oas3to2.py converts only a nullable reference: anyOf [{$ref}, {type: null}].
+				branches, ok := rawAnyOf.([]any)
+				require.True(t, ok, "anyOf at %s must be a list", path)
+				require.Len(t, branches, 2, "anyOf at %s must have a $ref branch and a null branch", path)
+				var refs, nulls int
+				for _, rawBranch := range branches {
+					branch, ok := rawBranch.(map[string]any)
+					require.True(t, ok, "anyOf branch at %s must be an object", path)
+					if _, ok := branch["$ref"]; ok {
+						refs++
+					} else {
+						require.Equal(t, map[string]any{"type": "null"}, branch, "anyOf at %s may only add null to a $ref", path)
+						nulls++
+					}
+				}
+				require.Equal(t, 1, refs, "anyOf at %s must have exactly one $ref branch", path)
+				require.Equal(t, 1, nulls, "anyOf at %s must have exactly one null branch", path)
+			}
 			if isOAS2 && !strings.HasSuffix(path, ".properties") {
-				for _, forbidden := range []string{"requestBody", "content", "style", "explode", "nullable", "const"} {
+				for _, forbidden := range []string{"requestBody", "content", "style", "explode", "nullable", "const", "anyOf", "oneOf"} {
 					_, found := node[forbidden]
 					require.False(t, found, "OAS2 contains OAS3-only key %q at %s", forbidden, path)
 				}
@@ -825,4 +856,117 @@ func TestOpenAPISpecValidity(t *testing.T) {
 		refs := make(map[string]bool)
 		walkSpec(t, oas2, oas2, "oas2", true, refs)
 	})
+}
+
+// schemaAllowsNull reports whether an OAS3 schema accepts JSON null, either through a
+// type list containing "null" or through an anyOf branch of type null.
+func schemaAllowsNull(schema map[string]any) bool {
+	if slices.Contains(schemaTypes(schema["type"]), "null") {
+		return true
+	}
+	branches, _ := schema["anyOf"].([]any)
+	for _, rawBranch := range branches {
+		if branch, ok := rawBranch.(map[string]any); ok && slices.Contains(schemaTypes(branch["type"]), "null") {
+			return true
+		}
+	}
+	return false
+}
+
+// derefSchema follows $ref and the non-null branch of anyOf until it reaches a concrete schema.
+func derefSchema(t *testing.T, spec, schema map[string]any) map[string]any {
+	t.Helper()
+	for {
+		if ref, ok := schema["$ref"].(string); ok {
+			target, found := lookupJSONPointer(spec, ref)
+			require.True(t, found, "broken $ref %q", ref)
+			schema, ok = target.(map[string]any)
+			require.True(t, ok, "$ref %q is not a schema", ref)
+			continue
+		}
+		branches, ok := schema["anyOf"].([]any)
+		if !ok {
+			return schema
+		}
+		var next map[string]any
+		for _, rawBranch := range branches {
+			if branch, ok := rawBranch.(map[string]any); ok && !slices.Contains(schemaTypes(branch["type"]), "null") {
+				next = branch
+			}
+		}
+		require.NotNil(t, next, "anyOf has no non-null branch: %v", schema)
+		schema = next
+	}
+}
+
+// requireNullsAllowed walks a decoded JSON payload alongside its OAS3 schema and fails
+// for any null value whose schema does not accept null.
+func requireNullsAllowed(t *testing.T, spec, schema map[string]any, value any, path string) {
+	t.Helper()
+	if value == nil {
+		require.True(t, schemaAllowsNull(schema), "%s is null on the wire but its schema does not allow null: %v", path, schema)
+		return
+	}
+	schema = derefSchema(t, spec, schema)
+	switch v := value.(type) {
+	case map[string]any:
+		props, _ := schema["properties"].(map[string]any)
+		addl, _ := schema["additionalProperties"].(map[string]any)
+		for k, child := range v {
+			childSchema, ok := props[k].(map[string]any)
+			if !ok {
+				childSchema = addl
+			}
+			require.NotNil(t, childSchema, "%s.%s is not described by the schema", path, k)
+			requireNullsAllowed(t, spec, childSchema, child, path+"."+k)
+		}
+	case []any:
+		items, ok := schema["items"].(map[string]any)
+		require.True(t, ok, "%s is an array but its schema has no items", path)
+		for i, child := range v {
+			requireNullsAllowed(t, spec, items, child, fmt.Sprintf("%s[%d]", path, i))
+		}
+	}
+}
+
+// TestOpenAPIWireNullability encodes protocol structs with unset pointer, slice, and map
+// fields the way the REST handlers do, and verifies that algod.oas3.yml allows null for
+// every field that the encoder emits as null.
+func TestOpenAPIWireNullability(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	spec := loadSpecJSON(t, "algod.oas3.yml")
+
+	encodeJSONStrict := func(t *testing.T, v any) any {
+		t.Helper()
+		var out []byte
+		enc := codec.NewEncoderBytes(&out, protocol.JSONStrictHandle)
+		require.NoError(t, enc.Encode(v))
+		var decoded any
+		require.NoError(t, json.Unmarshal(out, &decoded))
+		return decoded
+	}
+
+	// Resource records with no params, holding, or local state, as produced when only the
+	// other half of a record changed or the resource was deleted. Hdr is nil, as in a
+	// transaction group delta after ledgercore.StateDelta.Dehydrate.
+	sparse := ledgercore.StateDelta{
+		Accts: ledgercore.AccountDeltas{
+			Accts:          []ledgercore.BalanceRecord{{}},
+			AppResources:   []ledgercore.AppResourceRecord{{Aidx: 1, Params: ledgercore.AppParamsDelta{Deleted: true}}},
+			AssetResources: []ledgercore.AssetResourceRecord{{Aidx: 2, Holding: ledgercore.AssetHoldingDelta{Deleted: true}}},
+		},
+		KvMods: map[string]ledgercore.KvValueDelta{"key": {}},
+	}
+	withHeader := sparse
+	withHeader.Hdr = &bookkeeping.BlockHeader{Round: 1}
+
+	for name, sd := range map[string]ledgercore.StateDelta{"Sparse": sparse, "WithHeader": withHeader} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			schema := nestedMap(t, spec, "components", "schemas", "LedgerStateDelta")
+			requireNullsAllowed(t, spec, schema, encodeJSONStrict(t, sd), "LedgerStateDelta")
+		})
+	}
 }

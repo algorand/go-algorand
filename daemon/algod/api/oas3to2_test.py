@@ -185,6 +185,47 @@ class SchemaTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     convert_schema({keyword: []})
 
+    def test_nullable_ref_sets_x_nullable(self):
+        ref = {"$ref": "#/components/schemas/Thing"}
+        null = {"type": "null"}
+        expected = {"$ref": "#/definitions/Thing", "x-nullable": True}
+        self.assertEqual(convert_schema({"anyOf": [ref, null]}), expected)
+        self.assertEqual(convert_schema({"anyOf": [null, ref]}), expected)
+        # Documentation and extension siblings are dropped, as for a plain $ref.
+        self.assertEqual(
+            convert_schema({"anyOf": [ref, null], "description": "d", "x-go-name": "T"}),
+            expected,
+        )
+        # The form is recognized inside properties.
+        self.assertEqual(
+            convert_schema({"type": "object", "properties": {"t": {"anyOf": [ref, null]}}}),
+            {"type": "object", "properties": {"t": expected}},
+        )
+
+    def test_rejects_other_any_of_forms(self):
+        ref = {"$ref": "#/components/schemas/Thing"}
+        other = {"$ref": "#/components/schemas/Other"}
+        null = {"type": "null"}
+        for schema in (
+            {"anyOf": [ref]},
+            {"anyOf": [null]},
+            {"anyOf": [ref, other]},
+            {"anyOf": [null, null]},
+            {"anyOf": [ref, null, {"type": "string"}]},
+            {"anyOf": [{"type": "string"}, null]},
+            {"anyOf": [ref, {"type": "null", "description": "d"}]},
+            {"anyOf": [ref, {"type": ["null"]}]},
+            {"anyOf": [{**ref, "maxLength": 3}, null]},
+            {"anyOf": [ref, null], "nullable": True},
+            {"anyOf": [ref, null], "readOnly": True},
+            {"anyOf": [ref, null], "$ref": "#/components/schemas/Other"},
+            {"oneOf": [ref, null]},
+            {"anyOf": [ref, null], "oneOf": [ref, null]},
+        ):
+            with self.subTest(schema=schema):
+                with self.assertRaises(ValueError):
+                    convert_schema(schema)
+
 
 class ParameterTest(unittest.TestCase):
     def test_inlines_component_schema(self):

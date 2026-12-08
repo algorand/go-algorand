@@ -393,7 +393,8 @@
           "type": "boolean"
         },
         "LocalState": {
-          "$ref": "#/definitions/RawAppLocalState"
+          "$ref": "#/definitions/RawAppLocalState",
+          "x-nullable": true
         }
       },
       "type": "object"
@@ -406,7 +407,8 @@
           "type": "boolean"
         },
         "Params": {
-          "$ref": "#/definitions/RawAppParams"
+          "$ref": "#/definitions/RawAppParams",
+          "x-nullable": true
         }
       },
       "type": "object"
@@ -718,7 +720,8 @@
           "type": "boolean"
         },
         "Holding": {
-          "$ref": "#/definitions/RawAssetHolding"
+          "$ref": "#/definitions/RawAssetHolding",
+          "x-nullable": true
         }
       },
       "type": "object"
@@ -837,7 +840,8 @@
           "type": "boolean"
         },
         "Params": {
-          "$ref": "#/definitions/RawAssetParams"
+          "$ref": "#/definitions/RawAssetParams",
+          "x-nullable": true
         }
       },
       "type": "object"
@@ -2078,7 +2082,8 @@
           "x-nullable": true
         },
         "Hdr": {
-          "$ref": "#/definitions/BlockHeader"
+          "$ref": "#/definitions/BlockHeader",
+          "x-nullable": true
         },
         "KvMods": {
           "additionalProperties": {

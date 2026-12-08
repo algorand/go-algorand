@@ -1597,7 +1597,15 @@
             "type": "boolean"
           },
           "LocalState": {
-            "$ref": "#/components/schemas/RawAppLocalState"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawAppLocalState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Application local state in canonical wire encoding."
           }
         },
         "type": "object"
@@ -1610,7 +1618,15 @@
             "type": "boolean"
           },
           "Params": {
-            "$ref": "#/components/schemas/RawAppParams"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawAppParams"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Application parameters in canonical wire encoding."
           }
         },
         "type": "object"
@@ -1928,7 +1944,15 @@
             "type": "boolean"
           },
           "Holding": {
-            "$ref": "#/components/schemas/RawAssetHolding"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawAssetHolding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Asset holding in canonical wire encoding."
           }
         },
         "type": "object"
@@ -2047,7 +2071,15 @@
             "type": "boolean"
           },
           "Params": {
-            "$ref": "#/components/schemas/RawAssetParams"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawAssetParams"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Asset parameters in canonical wire encoding."
           }
         },
         "type": "object"
@@ -3298,7 +3330,15 @@
             ]
           },
           "Hdr": {
-            "$ref": "#/components/schemas/BlockHeader",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockHeader"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Block header metadata and state commitments.",
             "x-go-name": "Header"
           },
           "KvMods": {
