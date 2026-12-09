@@ -33,6 +33,7 @@ import (
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/data/transactions/logic"
 	"github.com/algorand/go-algorand/protocol"
 )
 
@@ -43,7 +44,8 @@ var (
 	multisigSaltedNewThreshold uint64
 	multisigSaltedNewOutfile   string
 
-	multisigSaltedSign multisigSaltedSignOptions
+	multisigSaltedSign        multisigSaltedSignOptions
+	multisigSaltedSignProgram multisigSaltedSignProgramOptions
 
 	multisigSaltedMergeOutfile string
 
@@ -59,6 +61,16 @@ type multisigSaltedSignOptions struct {
 	scheme   string
 	policy   string
 	txfile   string
+	outfile  string
+}
+
+type multisigSaltedSignProgramOptions struct {
+	keyfile  string
+	mnemonic string
+	scheme   string
+	policy   string
+	program  string
+	lsig     string
 	outfile  string
 }
 
@@ -97,6 +109,22 @@ algokey multisig salted new created.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedSign(multisigSaltedSign))
+	},
+}
+
+var multisigSaltedSignProgramCmd = &cobra.Command{
+	Use:   "sign-program",
+	Short: "Sign a LogicSig program as a member of a version 2 multisig",
+	Long: `Sign a compiled LogicSig program with the key of a member of a version 2 multisig, to
+delegate the multisig's authorization to the program. The members sign in turn: the first signs
+the program of --program for the multisig of --policy, and each of the others adds its signature
+to the LogicSig that the member before wrote, given with --lsig.
+
+Every transaction that the LogicSig authorizes carries the multisig and pays for its bytes, so
+only the members that the threshold needs should sign.`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		exitOnError(runMultisigSaltedSignProgram(multisigSaltedSignProgram))
 	},
 }
 
@@ -160,6 +188,7 @@ func init() {
 	multisigCmd.AddCommand(multisigSaltedCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedNewCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedSignCmd)
+	multisigSaltedCmd.AddCommand(multisigSaltedSignProgramCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedMergeCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedPruneCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedPlanCmd)
@@ -177,6 +206,15 @@ func init() {
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.outfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "txfile")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "outfile")
+
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.keyfile, "keyfile", "k", "", "Private key filename")
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.scheme, "scheme", "S", "", schemeUsage+"; required with --mnemonic, not allowed with --keyfile")
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.policy, "policy", "P", "", "Multisig input filename; required with --program")
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.program, "program", "p", "", "Compiled LogicSig program input filename")
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.lsig, "lsig", "L", "", "LogicSig input filename, to add a signature to")
+	multisigSaltedSignProgramCmd.Flags().StringVarP(&multisigSaltedSignProgram.outfile, "outfile", "o", "", "LogicSig output filename")
+	mustMarkFlagRequired(multisigSaltedSignProgramCmd, "outfile")
 
 	multisigSaltedMergeCmd.Flags().StringVarP(&multisigSaltedMergeOutfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedMergeCmd, "outfile")
@@ -297,29 +335,101 @@ func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.Multis
 		}
 	}
 
-	member := crypto.PublicKey(hctx.signing.Public.address())
-	if !slices.ContainsFunc(stxn.Msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
-		return fmt.Errorf("the key has address %s, which is not a member of multisig %s", basics.Address(member), addr)
-	}
-	sksig, err := signSalted(hctx, stxn.Txn)
-	if err != nil {
+	if err = signSaltedMultisig(hctx, &stxn.Msig, addr, stxn.Txn); err != nil {
 		return err
 	}
-
-	// The subsigs of policy are shared by the transactions of a file.
-	subsigs := slices.Clone(stxn.Msig.Subsigs)
-	for i := range subsigs {
-		if subsigs[i].Key == member {
-			subsigs[i].SKsig = sksig
-		}
-	}
-	stxn.Msig.Subsigs = subsigs
 	// A sender that is not the multisig is an account rekeyed to it.
 	stxn.AuthAddr = basics.Address{}
 	if stxn.Txn.Sender != addr {
 		stxn.AuthAddr = addr
 	}
 	return nil
+}
+
+// signSaltedMultisig signs message with the key of hctx and puts the SKsig in every subsig of
+// msig that holds the address of the key. addr is the address of msig.
+func signSaltedMultisig(hctx saltedSigningContext, msig *transactions.MultisigSig, addr basics.Address, message crypto.Hashable) error {
+	member := crypto.PublicKey(hctx.signing.Public.address())
+	if !slices.ContainsFunc(msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
+		return fmt.Errorf("the key has address %s, which is not a member of multisig %s", basics.Address(member), addr)
+	}
+	sksig, err := signSalted(hctx, message)
+	if err != nil {
+		return err
+	}
+
+	// The subsigs of a policy are shared by the transactions of a file.
+	subsigs := slices.Clone(msig.Subsigs)
+	for i := range subsigs {
+		if subsigs[i].Key == member {
+			subsigs[i].SKsig = sksig
+		}
+	}
+	msig.Subsigs = subsigs
+	return nil
+}
+
+func runMultisigSaltedSignProgram(opts multisigSaltedSignProgramOptions) error {
+	hctx, err := resolveSaltedSigningContext(opts.keyfile, opts.mnemonic, opts.scheme)
+	if err != nil {
+		return err
+	}
+
+	var lsig transactions.LogicSig
+	switch {
+	case opts.program != "" && opts.lsig == "" && opts.policy != "":
+		if lsig.Logic, err = readCompiledProgram(opts.program); err != nil {
+			return err
+		}
+		if lsig.LMsig, err = readSaltedMultisigPolicy(opts.policy); err != nil {
+			return err
+		}
+	case opts.program == "" && opts.lsig != "" && opts.policy == "":
+		if lsig, err = readSaltedMultisigLogicSig(opts.lsig); err != nil {
+			return err
+		}
+	default:
+		return errors.New("give --program with --policy to sign first, or --lsig alone to add a signature")
+	}
+
+	addr, err := lsig.LMsig.Address()
+	if err != nil {
+		return err
+	}
+	program := logic.MultisigProgram{Addr: crypto.Digest(addr), Program: lsig.Logic}
+	if err = signSaltedMultisig(hctx, &lsig.LMsig, addr, program); err != nil {
+		return fmt.Errorf("cannot sign program: %w", err)
+	}
+	if err = writeFile(opts.outfile, protocol.Encode(&lsig), 0600); err != nil {
+		return fmt.Errorf("cannot write LogicSig to %s: %w", opts.outfile, err)
+	}
+	return nil
+}
+
+// readSaltedMultisigLogicSig reads a LogicSig whose program a version 2 multisig delegates
+// to, in LMsig, and nothing else does.
+func readSaltedMultisigLogicSig(filename string) (transactions.LogicSig, error) {
+	data, err := readFile(filename)
+	if err != nil {
+		return transactions.LogicSig{}, fmt.Errorf("cannot read LogicSig from %s: %w", filename, err)
+	}
+	var lsig transactions.LogicSig
+	if err = protocol.Decode(data, &lsig); err != nil {
+		return transactions.LogicSig{}, fmt.Errorf("cannot decode LogicSig from %s: %w", filename, err)
+	}
+	if len(lsig.Logic) == 0 {
+		return transactions.LogicSig{}, fmt.Errorf("LogicSig of %s holds no program", filename)
+	}
+	if !lsig.Sig.Blank() || !lsig.Msig.Blank() || !lsig.SKsig.Blank() {
+		return transactions.LogicSig{}, fmt.Errorf("LogicSig of %s holds a signature that is not a multisig in LMsig", filename)
+	}
+	if lsig.LMsig.Blank() {
+		return transactions.LogicSig{}, fmt.Errorf("LogicSig of %s holds no multisig in LMsig", filename)
+	}
+	if err = checkSaltedMultisig(lsig.LMsig); err != nil {
+		return transactions.LogicSig{}, fmt.Errorf("LogicSig of %s: %w", filename, err)
+	}
+	return lsig, nil
 }
 
 // saltedMultisigAddress returns the address of the version 2 multisig that stxn holds as its

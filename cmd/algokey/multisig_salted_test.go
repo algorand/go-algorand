@@ -340,6 +340,16 @@ func TestMultisigSaltedCommands(t *testing.T) {
 		require.Empty(t, flag.DefValue, name)
 	}
 
+	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "sign-program"})
+	require.NoError(t, err)
+	require.Same(t, multisigSaltedSignProgramCmd, cmd)
+	for name, shorthand := range map[string]string{"keyfile": "k", "mnemonic": "m", "scheme": "S", "policy": "P", "program": "p", "lsig": "L", "outfile": "o"} {
+		flag := multisigSaltedSignProgramCmd.Flags().Lookup(name)
+		require.Equal(t, shorthand, flag.Shorthand, name)
+		require.Empty(t, flag.DefValue, name)
+	}
+	require.Error(t, multisigSaltedSignProgramCmd.Args(multisigSaltedSignProgramCmd, []string{"program.tok"}))
+
 	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "merge"})
 	require.NoError(t, err)
 	require.Same(t, multisigSaltedMergeCmd, cmd)
@@ -668,6 +678,228 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 		require.ErrorContains(t, err, tc.want, tc.name)
 		require.NoFileExists(t, outfile, tc.name)
 	}
+}
+
+// saltedMultisigTestProgram writes a compiled program that approves every transaction, and
+// returns its file and its bytecode.
+func saltedMultisigTestProgram(t *testing.T) (string, []byte) {
+	t.Helper()
+	ops, err := logic.AssembleStringWithVersion("int 1", 1)
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "program.tok")
+	require.NoError(t, os.WriteFile(file, ops.Program, 0600))
+	return file, ops.Program
+}
+
+func saltedMultisigTestLogicSigFile(t *testing.T, lsig transactions.LogicSig) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "program.lsig")
+	require.NoError(t, os.WriteFile(file, protocol.Encode(&lsig), 0600))
+	return file
+}
+
+func saltedMultisigTestReadLogicSig(t *testing.T, file string) transactions.LogicSig {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var lsig transactions.LogicSig
+	require.NoError(t, protocol.Decode(data, &lsig))
+	return lsig
+}
+
+// TestMultisigSaltedSignProgram has one member of each scheme sign a program in turn, for a
+// multisig whose threshold needs them all: the first with the program and the policy, the
+// others into the LogicSig file. Nodes accept the LogicSig once the last has signed.
+func TestMultisigSaltedSignProgram(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	schemes := make([]protocol.SigScheme, len(sigSchemeNames))
+	for i, n := range sigSchemeNames {
+		schemes[i] = n.scheme
+	}
+	keyfiles, members := saltedMultisigTestMembers(t, dir, schemes...)
+	policy, addr := saltedMultisigTestPolicy(t, uint64(len(members)), members...)
+	programFile, program := saltedMultisigTestProgram(t)
+	lsigFile := filepath.Join(dir, "program.lsig")
+
+	stxn := saltedTestTxn(addr)
+	for i, keyfile := range keyfiles {
+		opts := multisigSaltedSignProgramOptions{keyfile: keyfile, lsig: lsigFile, outfile: lsigFile}
+		if i == 0 {
+			opts = multisigSaltedSignProgramOptions{keyfile: keyfile, policy: policy, program: programFile, outfile: lsigFile}
+		}
+		require.NoError(t, runMultisigSaltedSignProgram(opts), schemes[i])
+
+		lsig := saltedMultisigTestReadLogicSig(t, lsigFile)
+		require.Equal(t, program, lsig.Logic)
+		require.True(t, lsig.Sig.Blank() && lsig.Msig.Blank() && lsig.SKsig.Blank())
+		lsigAddr, err := lsig.LMsig.Address()
+		require.NoError(t, err)
+		require.Equal(t, addr, lsigAddr)
+		for j, subsig := range lsig.LMsig.Subsigs {
+			require.Equal(t, j <= i, !subsig.SKsig.Blank(), "member %d after member %d signed", j, i)
+			require.Zero(t, subsig.Sig)
+		}
+
+		stxn.Lsig = lsig
+		err = saltedMultisigTestVerify(stxn)
+		if i < len(keyfiles)-1 {
+			require.ErrorContains(t, err, "signed weight below the multisig threshold")
+		} else {
+			require.NoError(t, err)
+		}
+	}
+
+	// The policy file holds no signature.
+	_, err := readSaltedMultisigPolicy(policy)
+	require.NoError(t, err)
+
+	// Each member signed the program for the multisig: its SKsig delegates neither the
+	// member's own account nor a transaction's authorization.
+	proto := config.Consensus[protocol.ConsensusFuture]
+	for i, subsig := range stxn.Lsig.LMsig.Subsigs {
+		member := basics.Address(subsig.Key)
+		require.NoError(t, subsig.SKsig.Verify(proto, logic.MultisigProgram{Addr: crypto.Digest(addr), Program: program}, member), schemes[i])
+		require.Error(t, subsig.SKsig.Verify(proto, logic.MultisigProgram{Addr: crypto.Digest(member), Program: program}, member), schemes[i])
+		require.Error(t, subsig.SKsig.Verify(proto, logic.SKsigDelegatedProgram{Addr: member, Program: program}, member), schemes[i])
+		require.Error(t, subsig.SKsig.Verify(proto, logic.Program(program), member), schemes[i])
+	}
+
+	// The LogicSig authorizes an account rekeyed to the multisig, and no other program.
+	rekeyed := saltedTestTxn(basics.Address{1})
+	rekeyed.AuthAddr = addr
+	rekeyed.Lsig = stxn.Lsig
+	require.NoError(t, saltedMultisigTestVerify(rekeyed))
+	other, err := logic.AssembleStringWithVersion("int 2", 1)
+	require.NoError(t, err)
+	otherProgram := stxn
+	otherProgram.Lsig.Logic = other.Program
+	require.ErrorContains(t, saltedMultisigTestVerify(otherProgram), "logic multisig validation failed")
+
+	// A transaction pays for the multisig of its LogicSig: here four minimum fees, the
+	// surcharge of ML-DSA-87, which is more than the bytes cost.
+	_, needed, err := saltedMultisigTxnFee(proto, stxn)
+	require.NoError(t, err)
+	require.Equal(t, uint64(5000), needed.Raw)
+
+	// A member that signs again keeps the arguments of the file and the other SKsigs.
+	withArgs := stxn.Lsig
+	withArgs.Args = [][]byte{{7}}
+	argsFile := saltedMultisigTestLogicSigFile(t, withArgs)
+	require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[0], lsig: argsFile, outfile: argsFile}))
+	again := saltedMultisigTestReadLogicSig(t, argsFile)
+	require.Equal(t, withArgs.Args, again.Args)
+	for i := range again.LMsig.Subsigs[1:] {
+		require.True(t, again.LMsig.Subsigs[i+1].Equal(withArgs.LMsig.Subsigs[i+1]), schemes[i+1])
+	}
+	again.Args = nil
+	stxn.Lsig = again
+	require.NoError(t, saltedMultisigTestVerify(stxn))
+}
+
+func TestMultisigSaltedSignProgramAcceptsMnemonic(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var entropy crypto.Seed
+	mnemonic, err := mnemonicFromSeed(entropy)
+	require.NoError(t, err)
+	signing, err := deriveSaltedSigningMaterialFromEntropy(protocol.SigSchemeMLDSA44, entropy)
+	require.NoError(t, err)
+
+	policy, addr := saltedMultisigTestPolicy(t, 1, signing.Public.address().String())
+	programFile, _ := saltedMultisigTestProgram(t)
+	lsigFile := filepath.Join(t.TempDir(), "program.lsig")
+	opts := multisigSaltedSignProgramOptions{mnemonic: mnemonic, policy: policy, program: programFile, outfile: lsigFile}
+	require.ErrorIs(t, runMultisigSaltedSignProgram(opts), errSaltedSchemeRequired)
+
+	opts.scheme = "m4"
+	require.NoError(t, runMultisigSaltedSignProgram(opts))
+	stxn := saltedTestTxn(addr)
+	stxn.Lsig = saltedMultisigTestReadLogicSig(t, lsigFile)
+	require.NoError(t, saltedMultisigTestVerify(stxn))
+}
+
+// TestMultisigSaltedSignProgramRefusals has one case for each reason sign-program refuses,
+// and checks that a refusal writes nothing.
+func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	ed := protocol.SigSchemeEd25519
+	keyfiles, members := saltedMultisigTestMembers(t, dir, ed, ed, ed)
+	// The third key is no member.
+	policy, addr := saltedMultisigTestPolicy(t, 2, members[:2]...)
+	programFile, _ := saltedMultisigTestProgram(t)
+	signedFile := filepath.Join(dir, "signed.lsig")
+	require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy, program: programFile, outfile: signedFile}))
+	signed := saltedMultisigTestReadLogicSig(t, signedFile)
+
+	withSig, withMsig, withSKsig, noProgram, noMultisig, version1, onCurve := signed, signed, signed, signed, signed, signed, signed
+	withSig.Sig[0] = 1
+	withMsig.Msig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
+	withSKsig.SKsig = signed.LMsig.Subsigs[0].SKsig
+	noProgram.Logic = nil
+	noMultisig.LMsig = transactions.MultisigSig{}
+	version1.LMsig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
+	for onCurve.LMsig.Salt = 0; checkSaltedMultisig(onCurve.LMsig) == nil; onCurve.LMsig.Salt++ {
+	}
+	garbage := filepath.Join(dir, "garbage.lsig")
+	require.NoError(t, os.WriteFile(garbage, []byte("garbage"), 0600))
+	none := filepath.Join(dir, "none")
+
+	source := filepath.Join(dir, "program.teal")
+	require.NoError(t, os.WriteFile(source, []byte("int 1"), 0600))
+	empty := filepath.Join(dir, "empty.tok")
+	require.NoError(t, os.WriteFile(empty, nil, 0600))
+	policyWithSKsig := filepath.Join(dir, "signed.msig")
+	require.NoError(t, os.WriteFile(policyWithSKsig, protocol.Encode(&signed.LMsig), 0600))
+
+	const usage = "give --program with --policy to sign first, or --lsig alone to add a signature"
+	notMember := "cannot sign program: the key has address " + members[2] + ", which is not a member of multisig " + addr.String()
+	otherSignature := " holds a signature that is not a multisig in LMsig"
+	for _, tc := range []struct {
+		name string
+		opts multisigSaltedSignProgramOptions
+		want string
+	}{
+		{"neither a program nor a LogicSig", multisigSaltedSignProgramOptions{keyfile: keyfiles[0]}, usage},
+		{"program without a policy", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], program: programFile}, usage},
+		{"policy alone", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy}, usage},
+		{"program and LogicSig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], policy: policy, program: programFile, lsig: signedFile}, usage},
+		{"LogicSig and policy", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], policy: policy, lsig: signedFile}, usage},
+		{"LogicSig and program", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], program: programFile, lsig: signedFile}, usage},
+		{"no key", multisigSaltedSignProgramOptions{policy: policy, program: programFile}, "must specify --keyfile or --mnemonic"},
+		{"not a member, signing first", multisigSaltedSignProgramOptions{keyfile: keyfiles[2], policy: policy, program: programFile}, notMember},
+		{"not a member, adding a signature", multisigSaltedSignProgramOptions{keyfile: keyfiles[2], lsig: signedFile}, notMember},
+		{"TEAL source", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy, program: source}, "looks like TEAL source"},
+		{"empty program", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy, program: empty}, "program is empty"},
+		{"program that is no file", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy, program: none}, "cannot read program from " + none},
+		{"policy with an SKsig", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policyWithSKsig, program: programFile}, "multisig of " + policyWithSKsig + " holds a signature of member 1"},
+		{"policy that is no file", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: none, program: programFile}, "cannot read multisig from " + none},
+		{"LogicSig that is no file", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: none}, "cannot read LogicSig from " + none},
+		{"LogicSig that is none", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: garbage}, "cannot decode LogicSig from " + garbage},
+		{"LogicSig without a program", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, noProgram)}, " holds no program"},
+		{"LogicSig with a Sig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, withSig)}, otherSignature},
+		{"LogicSig with an Msig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, withMsig)}, otherSignature},
+		{"LogicSig with an SKsig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, withSKsig)}, otherSignature},
+		{"LogicSig without a multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, noMultisig)}, " holds no multisig in LMsig"},
+		{"LogicSig with a version 1 multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, version1)}, "multisig version 1 is not version 2"},
+		{"LogicSig with an on-curve multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, onCurve)}, errSaltOnCurve.Error()},
+	} {
+		tc.opts.outfile = filepath.Join(dir, "refused.lsig")
+		require.ErrorContains(t, runMultisigSaltedSignProgram(tc.opts), tc.want, tc.name)
+		require.NoFileExists(t, tc.opts.outfile, tc.name)
+	}
+
+	// The second member completes the LogicSig of the first.
+	require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: signedFile, outfile: signedFile}))
+	stxn := saltedTestTxn(addr)
+	stxn.Lsig = saltedMultisigTestReadLogicSig(t, signedFile)
+	require.NoError(t, saltedMultisigTestVerify(stxn))
 }
 
 // saltedMultisigTestSignCopies has each member sign its own copy of the unsigned stxns, and
