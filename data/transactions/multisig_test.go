@@ -17,6 +17,7 @@
 package transactions
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -353,7 +354,7 @@ func multisigV2Subsig(acct basics_testing.SaltedKeySigTestAccount, extraWeight u
 }
 
 // multisigV2SKsig returns the SKsig of acct over msg.
-func multisigV2SKsig(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, msg crypto.Hashable) SaltedKeySig {
+func multisigV2SKsig(t testing.TB, acct basics_testing.SaltedKeySigTestAccount, msg crypto.Hashable) SaltedKeySig {
 	t.Helper()
 	signature, err := acct.Signer.Sign(msg)
 	require.NoError(t, err)
@@ -724,6 +725,90 @@ func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
 		require.ErrorIs(t, MultisigV2BatchPrep(tc.proto, msg, addr, msig, batch), tc.err, tc.name)
 		require.Zero(t, batch.GetNumberOfEnqueuedSignatures(), tc.name)
 	}
+}
+
+// BenchmarkMultisigBatchPrep measures the multisigs that cost the most to verify: for each
+// scheme, the version 2 multisig with as many signers as fit MaxMultisigV2Size, and for
+// comparison the version 1 multisig with the most signatures. Each version 2 multisig is
+// also rejected at the steps that MultisigV2BatchPrep takes before the signatures: the
+// weights, the encoding, the address hash and the validation of the SKsigs.
+func BenchmarkMultisigBatchPrep(b *testing.B) {
+	proto := config.Consensus[protocol.ConsensusFuture]
+	msg := multisigTestMessage("test: txid 1000")
+
+	// run measures MultisigV2BatchPrep, and the batch of a multisig that it does not reject.
+	// A multisig rejected at one of those steps has enqueued nothing, so its batch is used
+	// again.
+	run := func(name string, proto config.ConsensusParams, addr basics.Address, msig MultisigSig, want error) {
+		b.Run(name, func(b *testing.B) {
+			batch := crypto.MakeBatchVerifier()
+			for b.Loop() {
+				err := MultisigV2BatchPrep(proto, msg, addr, msig, batch)
+				if err == nil {
+					err = batch.Verify()
+					batch = crypto.MakeBatchVerifier()
+				}
+				if !errors.Is(err, want) {
+					b.Fatalf("got %v, want %v", err, want)
+				}
+			}
+			b.ReportMetric(float64(msig.encodedLength()), "bytes")
+		})
+	}
+
+	for _, scheme := range basics_testing.SigSchemeTests {
+		// Signers are added for as long as the multisig fits.
+		msig := MultisigSig{Version: 2}
+		for i := range maxMultisig {
+			acct := basics_testing.MakeSaltedKeySigTestAccount(b, byte(i), scheme.Scheme)
+			subsig := multisigV2Subsig(acct, 0)
+			subsig.SKsig = multisigV2SKsig(b, acct, msg)
+			larger := MultisigSig{Version: 2, Threshold: msig.Threshold + 1, Subsigs: append(msig.Subsigs, subsig)}
+			if uint64(larger.encodedLength()) > proto.MaxMultisigV2Size {
+				break
+			}
+			msig = larger
+		}
+		addr := multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs)
+		name := fmt.Sprintf("v2/%s/%d-of-%d/", scheme.Name, msig.Threshold, len(msig.Subsigs))
+		run(name+"valid", proto, addr, msig, nil)
+
+		// The threshold is one above the weight that signs.
+		short := msig
+		short.Threshold++
+		run(name+"weight", proto, addr, short, errMultisigWeight)
+
+		// The cap is one byte under the multisig.
+		lowCap := proto
+		lowCap.MaxMultisigV2Size = uint64(msig.encodedLength()) - 1
+		run(name+"size", lowCap, addr, msig, errMultisigTooLarge)
+
+		run(name+"address", proto, basics.Address{}, msig, errInvalidAddress)
+
+		// The Key of the last subsig is not the one its SKsig derives. The SKsigs before it are
+		// validated first, and no signature is verified.
+		unbound := msig
+		unbound.Subsigs = slices.Clone(msig.Subsigs)
+		unbound.Subsigs[len(unbound.Subsigs)-1].Key[0] ^= 1
+		unboundAddr := multisigV2Address(unbound.Salt, unbound.Threshold, unbound.Subsigs)
+		run(name+"last-sksig", proto, unboundAddr, unbound, errSaltedKeySigAuthorizerMismatch)
+	}
+
+	v1 := MultisigSig{Version: 1, Threshold: maxMultisig}
+	for i := range maxMultisig {
+		secrets := crypto.GenerateSignatureSecrets(crypto.Seed{byte(i)})
+		v1.Subsigs = append(v1.Subsigs, MultisigSubsig{Key: secrets.SignatureVerifier, Sig: secrets.Sign(msg)})
+	}
+	addr, err := v1.Address()
+	require.NoError(b, err)
+	b.Run(fmt.Sprintf("v1/ed25519/%d-of-%d/valid", v1.Threshold, len(v1.Subsigs)), func(b *testing.B) {
+		for b.Loop() {
+			if err := MultisigVerify(msg, crypto.Digest(addr), v1); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(v1.encodedLength()), "bytes")
+	})
 }
 
 // A threshold must fit the one byte it has in the address preimage, so that 258
