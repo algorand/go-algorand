@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
@@ -345,6 +346,13 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	require.Equal(t, "o", multisigSaltedMergeCmd.Flags().Lookup("outfile").Shorthand)
 	require.Error(t, multisigSaltedMergeCmd.Args(multisigSaltedMergeCmd, []string{"one.msgp"}))
 	require.NoError(t, multisigSaltedMergeCmd.Args(multisigSaltedMergeCmd, []string{"one.msgp", "two.msgp"}))
+
+	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "prune"})
+	require.NoError(t, err)
+	require.Same(t, multisigSaltedPruneCmd, cmd)
+	require.Equal(t, "t", multisigSaltedPruneCmd.Flags().Lookup("txfile").Shorthand)
+	require.Equal(t, "o", multisigSaltedPruneCmd.Flags().Lookup("outfile").Shorthand)
+	require.Error(t, multisigSaltedPruneCmd.Args(multisigSaltedPruneCmd, nil))
 
 	// The bare command is still the version 1 signer.
 	cmd, _, err = rootCmd.Find([]string{"multisig"})
@@ -802,6 +810,271 @@ func TestMultisigSaltedMergeRefusals(t *testing.T) {
 		require.ErrorContains(t, runMultisigSaltedMerge(tc.txfiles, outfile), tc.want, tc.name)
 		require.NoFileExists(t, outfile, tc.name)
 	}
+}
+
+// saltedMultisigTestSignAll has every member sign stxns in turn, and returns the file.
+func saltedMultisigTestSignAll(t *testing.T, policy string, keyfiles []string, stxns ...transactions.SignedTxn) string {
+	t.Helper()
+	txfile := saltedMultisigTestTxnFile(t, stxns...)
+	for _, keyfile := range keyfiles {
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: txfile, outfile: txfile}))
+	}
+	return txfile
+}
+
+// saltedMultisigTestFee returns what a transaction with a multisig of size bytes needs when
+// its signatures are all Ed25519: the minimum fee of 1,000 microAlgos, and 0.0001 of it for
+// each byte of the multisig, rounded up.
+func saltedMultisigTestFee(size int) uint64 {
+	return 1000 + uint64(size+9)/10
+}
+
+// TestMultisigSaltedPrune takes a 2-of-3 that all three members signed, two with Ed25519 and
+// one with Falcon-1024, to the two Ed25519 signatures: the transaction pays for those, and
+// not for the three.
+func TestMultisigSaltedPrune(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeFalcon1024, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 1038
+	txfile := saltedMultisigTestSignAll(t, policy, keyfiles, stxn)
+	signed, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+
+	// With the three signatures the transaction needs three times the minimum fee, for the
+	// Falcon-1024 signature.
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	var report bytes.Buffer
+	err = runMultisigSaltedPrune(txfile, outfile, members, &report)
+	require.ErrorContains(t, err, "cannot prune transaction 1: fee of 1038 microAlgos is below the 3000 that the transaction needs with a multisig of")
+	require.NoFileExists(t, outfile)
+	require.Empty(t, report.String())
+
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, []string{members[2], members[0]}, &report))
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	require.Len(t, pruned, 1)
+	require.Equal(t, signed[0].Txn, pruned[0].Txn)
+	subsigs := pruned[0].Msig.Subsigs
+	require.True(t, subsigs[0].Equal(signed[0].Msig.Subsigs[0]))
+	require.True(t, subsigs[1].SKsig.Blank())
+	require.Equal(t, signed[0].Msig.Subsigs[1].Key, subsigs[1].Key)
+	require.True(t, subsigs[2].Equal(signed[0].Msig.Subsigs[2]))
+	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
+
+	size := len(protocol.Encode(&pruned[0].Msig))
+	require.Equal(t, 380, size)
+	require.Equal(t, uint64(1038), saltedMultisigTestFee(size))
+	require.Equal(t, "Transaction "+stxn.Txn.ID().String()+": multisig of 380 bytes, signed weight 2 (threshold 2), fee 1038 microAlgos (needs 1038)\n", report.String())
+
+	// One microAlgo below what the pruned transaction needs.
+	stxn.Txn.Fee.Raw = 1037
+	txfile = saltedMultisigTestSignAll(t, policy, []string{keyfiles[0], keyfiles[2]}, stxn)
+	err = runMultisigSaltedPrune(txfile, outfile, []string{members[0], members[2]}, io.Discard)
+	require.EqualError(t, err, "cannot prune transaction 1: fee of 1037 microAlgos is below the 1038 that the transaction needs with a multisig of 380 bytes")
+}
+
+// TestMultisigSaltedPruneToSizeCap takes an 8-of-9 of Falcon-1024 members that all nine
+// signed, which is larger than nodes accept, to eight signatures.
+func TestMultisigSaltedPruneToSizeCap(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	schemes := make([]protocol.SigScheme, 9)
+	for i := range schemes {
+		schemes[i] = protocol.SigSchemeFalcon1024
+	}
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), schemes...)
+	policy, addr := saltedMultisigTestPolicy(t, 8, members...)
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 4000
+	txfile := saltedMultisigTestSignAll(t, policy, keyfiles, stxn)
+
+	proto := saltedMultisigProto()
+	require.Equal(t, uint64(27050), proto.MaxMultisigV2Size)
+	signed, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.Greater(t, uint64(len(protocol.Encode(&signed[0].Msig))), proto.MaxMultisigV2Size)
+	require.ErrorContains(t, saltedMultisigTestVerify(signed[0]), "multisig larger than the protocol allows")
+
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	err = runMultisigSaltedPrune(txfile, outfile, members, io.Discard)
+	require.ErrorContains(t, err, fmt.Sprintf("cannot prune transaction 1: multisig of %d bytes (the protocol allows 27050) with signed weight 9 (threshold 8): multisig larger than the protocol allows", len(protocol.Encode(&signed[0].Msig))))
+	require.NoFileExists(t, outfile)
+
+	var report bytes.Buffer
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, members[1:], &report))
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	require.Equal(t, 8, pruned[0].Msig.Signatures())
+	require.True(t, pruned[0].Msig.Subsigs[0].SKsig.Blank())
+	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
+
+	// The multisig costs more by the byte than the largest surcharge of its signatures.
+	size := len(protocol.Encode(&pruned[0].Msig))
+	require.Less(t, uint64(size), proto.MaxMultisigV2Size)
+	require.Greater(t, size, 24000)
+	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 8 (threshold 8), fee 4000 microAlgos (needs %d)\n", stxn.Txn.ID(), size, saltedMultisigTestFee(size)), report.String())
+}
+
+// TestMultisigSaltedPruneRefusals has one case for each reason prune refuses a file besides
+// the size and the fee, and checks that a refusal writes nothing.
+func TestMultisigSaltedPruneRefusals(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	keyfiles, members := saltedMultisigTestMembers(t, dir, protocol.SigSchemeEd25519, protocol.SigSchemeFalcon512, protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	// The fourth key is no member.
+	policy, addr := saltedMultisigTestPolicy(t, 2, members[:3]...)
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 5000
+	signed, err := readSignedTxns(saltedMultisigTestSignAll(t, policy, keyfiles[:2], stxn))
+	require.NoError(t, err)
+
+	badEd25519, badFalcon, badAuthAddr, withSig := signed[0], signed[0], signed[0], signed[0]
+	badEd25519.Msig.Subsigs = append([]transactions.MultisigSubsig(nil), signed[0].Msig.Subsigs...)
+	badEd25519.Msig.Subsigs[0].SKsig.Signature = bytes.Clone(signed[0].Msig.Subsigs[0].SKsig.Signature)
+	badEd25519.Msig.Subsigs[0].SKsig.Signature[0] ^= 1
+	badFalcon.Msig.Subsigs = append([]transactions.MultisigSubsig(nil), signed[0].Msig.Subsigs...)
+	badFalcon.Msig.Subsigs[1].SKsig.Signature = bytes.Clone(signed[0].Msig.Subsigs[1].SKsig.Signature)
+	badFalcon.Msig.Subsigs[1].SKsig.Signature[20] ^= 1
+	badAuthAddr.AuthAddr = basics.Address(saltedMultisigTestKey(0))
+	withSig.Sig[0] = 1
+
+	for _, tc := range []struct {
+		name    string
+		stxn    transactions.SignedTxn
+		members []string
+		want    string
+	}{
+		{"weight", signed[0], members[:1], "with signed weight 1 (threshold 2): signed weight below the multisig threshold"},
+		{"member that has not signed", signed[0], []string{members[0], members[2]}, "cannot prune transaction 1: member " + members[2] + " has not signed"},
+		{"no member", signed[0], []string{members[0], members[3]}, "cannot prune transaction 1: " + members[3] + " is not a member of multisig " + addr.String()},
+		{"no address", signed[0], []string{members[0], "member"}, `cannot parse member address "member"`},
+		{"Ed25519 signature", badEd25519, members[:2], "with signed weight 2 (threshold 2): At least one signature didn't pass verification"},
+		{"Falcon signature", badFalcon, members[:2], "with signed weight 2 (threshold 2): "},
+		{"authorizer", badAuthAddr, members[:2], "with signed weight 2 (threshold 2): Invalid address"},
+		{"Sig beside the multisig", withSig, members[:2], "transaction holds a signature that is not a multisig"},
+		{"no multisig", stxn, members[:2], "transaction holds no multisig"},
+	} {
+		outfile := filepath.Join(dir, "refused.msgp")
+		var report bytes.Buffer
+		err := runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, tc.stxn), outfile, tc.members, &report)
+		require.ErrorContains(t, err, tc.want, tc.name)
+		require.NoFileExists(t, outfile, tc.name)
+		require.Empty(t, report.String(), tc.name)
+	}
+
+	// A file is refused for its second transaction as well, and the first is not written.
+	outfile := filepath.Join(dir, "refused.msgp")
+	err = runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0], badFalcon), outfile, members[:2], io.Discard)
+	require.ErrorContains(t, err, "cannot prune transaction 2: ")
+	require.NoFileExists(t, outfile)
+}
+
+// TestMultisigSaltedPruneDropsOtherSKsigs checks that an SKsig of a member that is not named
+// is removed whatever it holds: the multisig is valid without it.
+func TestMultisigSaltedPruneDropsOtherSKsigs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 2000
+	signed, err := readSignedTxns(saltedMultisigTestSignAll(t, policy, keyfiles, stxn))
+	require.NoError(t, err)
+	signed[0].Msig.Subsigs[1].SKsig.Signature[0] ^= 1
+	require.Error(t, saltedMultisigTestVerify(signed[0]))
+	txfile := saltedMultisigTestTxnFile(t, signed[0])
+
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	require.Error(t, runMultisigSaltedPrune(txfile, outfile, members, io.Discard))
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, []string{members[0], members[2]}, io.Discard))
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	require.Equal(t, 2, pruned[0].Msig.Signatures())
+	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
+}
+
+// TestMultisigSaltedPruneRepeatedMember names once a member that the multisig lists twice:
+// both its subsigs keep their SKsig, and it has the weight of both.
+func TestMultisigSaltedPruneRepeatedMember(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members[0], members[1], members[0])
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 2000
+	txfile := saltedMultisigTestSignAll(t, policy, keyfiles, stxn)
+
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	var report bytes.Buffer
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, members[:1], &report))
+	require.Contains(t, report.String(), "signed weight 2 (threshold 2)")
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	subsigs := pruned[0].Msig.Subsigs
+	require.False(t, subsigs[0].SKsig.Blank())
+	require.True(t, subsigs[1].SKsig.Blank())
+	require.False(t, subsigs[2].SKsig.Blank())
+	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
+
+	// With an SKsig in the first of its subsigs alone, as another tool can leave it, the
+	// member has signed and weighs 1.
+	signed, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	signed[0].Msig.Subsigs[2].SKsig = transactions.SaltedKeySig{}
+	report.Reset()
+	require.NoError(t, runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0]), outfile, members, &report))
+	require.Contains(t, report.String(), "signed weight 2 (threshold 2)")
+	require.ErrorContains(t, runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0]), outfile, members[:1], &report), "with signed weight 1 (threshold 2)")
+}
+
+// TestMultisigSaltedPruneGroupedTxn checks that a transaction of a group is not refused for
+// its own fee, which another transaction of the group can pay, and that the report says so.
+func TestMultisigSaltedPruneGroupedTxn(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 1, members...)
+	alone, grouped := saltedTestTxn(addr), saltedTestTxn(addr)
+	grouped.Txn.Group[0] = 1
+	txfile := saltedMultisigTestSignAll(t, policy, keyfiles, grouped, alone)
+
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	require.ErrorContains(t, runMultisigSaltedPrune(txfile, outfile, members, io.Discard), "cannot prune transaction 2: fee of 0 microAlgos is below the")
+
+	txfile = saltedMultisigTestSignAll(t, policy, keyfiles, grouped)
+	var report bytes.Buffer
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, members, &report))
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	size := len(protocol.Encode(&pruned[0].Msig))
+	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 1 (threshold 1), fee 0 microAlgos (needs %d, which its group pays together)\n", grouped.Txn.ID(), size, saltedMultisigTestFee(size)), report.String())
+}
+
+// TestSaltedMultisigProto checks that sizes and fees come from a protocol that has version 2
+// multisigs: the current one if it does, and the future one if not.
+func TestSaltedMultisigProto(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	want := config.Consensus[protocol.ConsensusCurrentVersion]
+	if !want.MultisigV2Enabled() {
+		want = config.Consensus[protocol.ConsensusFuture]
+	}
+	proto := saltedMultisigProto()
+	require.True(t, proto.MultisigV2Enabled())
+	require.Equal(t, want.MaxMultisigV2Size, proto.MaxMultisigV2Size)
+	require.Equal(t, want.PerByteTxnSurcharge, proto.PerByteTxnSurcharge)
+	require.Equal(t, want.MinTxnFee, proto.MinTxnFee)
 }
 
 func TestSignedTxnFiles(t *testing.T) {

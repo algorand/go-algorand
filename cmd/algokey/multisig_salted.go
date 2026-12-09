@@ -28,6 +28,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
@@ -44,6 +45,9 @@ var (
 	multisigSaltedSign multisigSaltedSignOptions
 
 	multisigSaltedMergeOutfile string
+
+	multisigSaltedPruneTxfile  string
+	multisigSaltedPruneOutfile string
 )
 
 type multisigSaltedSignOptions struct {
@@ -107,11 +111,33 @@ Where two files hold a signature of the same member, the one of the file named f
 	},
 }
 
+var multisigSaltedPruneCmd = &cobra.Command{
+	Use:   "prune ADDRESS...",
+	Short: "Keep the signatures of the named members of a version 2 multisig, and check what is left",
+	Long: `Remove the signatures of the members that are not named from the version 2 multisig of
+each transaction of a file. Nodes charge a fee for every byte of a multisig and reject one above
+a size, so a transaction should hold the signatures of no more members than its threshold needs.
+
+What is left is refused if nodes would reject it, and so is a transaction outside a group whose
+fee is below what its size needs. Sizes and fees are those of the current consensus protocol, or
+of the future one while the current one has no version 2 multisig.`,
+	Args: cobra.MinimumNArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		// The report leaves standard output to the transactions that are written there.
+		report := io.Writer(os.Stdout)
+		if multisigSaltedPruneOutfile == stdoutFilenameValue {
+			report = os.Stderr
+		}
+		exitOnError(runMultisigSaltedPrune(multisigSaltedPruneTxfile, multisigSaltedPruneOutfile, args, report))
+	},
+}
+
 func init() {
 	multisigCmd.AddCommand(multisigSaltedCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedNewCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedSignCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedMergeCmd)
+	multisigSaltedCmd.AddCommand(multisigSaltedPruneCmd)
 
 	multisigSaltedNewCmd.Flags().Uint64VarP(&multisigSaltedNewThreshold, "threshold", "T", 0, "Weight that the signing members must reach; required")
 	multisigSaltedNewCmd.Flags().StringVarP(&multisigSaltedNewOutfile, "outfile", "o", "", "Multisig output filename")
@@ -129,6 +155,11 @@ func init() {
 
 	multisigSaltedMergeCmd.Flags().StringVarP(&multisigSaltedMergeOutfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedMergeCmd, "outfile")
+
+	multisigSaltedPruneCmd.Flags().StringVarP(&multisigSaltedPruneTxfile, "txfile", "t", "", "Transaction input filename")
+	multisigSaltedPruneCmd.Flags().StringVarP(&multisigSaltedPruneOutfile, "outfile", "o", "", "Transaction output filename")
+	mustMarkFlagRequired(multisigSaltedPruneCmd, "txfile")
+	mustMarkFlagRequired(multisigSaltedPruneCmd, "outfile")
 }
 
 func runMultisigSaltedNew(threshold uint64, members []string, outfile string, out, warnings io.Writer) error {
@@ -324,6 +355,108 @@ func mergeSaltedMultisigTxn(dst *transactions.SignedTxn, src transactions.Signed
 		}
 	}
 	return nil
+}
+
+func runMultisigSaltedPrune(txfile, outfile string, members []string, report io.Writer) error {
+	keep := make([]crypto.PublicKey, len(members))
+	for i, member := range members {
+		addr, err := basics.UnmarshalChecksumAddress(member)
+		if err != nil {
+			return fmt.Errorf("cannot parse member address %q: %w", member, err)
+		}
+		keep[i] = crypto.PublicKey(addr)
+	}
+
+	stxns, err := readSignedTxns(txfile)
+	if err != nil {
+		return err
+	}
+	proto := saltedMultisigProto()
+	var lines strings.Builder
+	for i := range stxns {
+		var line string
+		if line, err = pruneSaltedMultisigTxn(proto, keep, &stxns[i]); err != nil {
+			return fmt.Errorf("cannot prune transaction %d: %w", i+1, err)
+		}
+		lines.WriteString(line)
+	}
+	if err = writeSignedTxns(outfile, stxns); err != nil {
+		return err
+	}
+	_, err = io.WriteString(report, lines.String())
+	return err
+}
+
+// saltedMultisigProto returns the consensus parameters that bound and price a version 2
+// multisig: those of the current protocol once it has one, and of the future protocol until
+// then.
+func saltedMultisigProto() config.ConsensusParams {
+	if proto := config.Consensus[protocol.ConsensusCurrentVersion]; proto.MultisigV2Enabled() {
+		return proto
+	}
+	return config.Consensus[protocol.ConsensusFuture]
+}
+
+// pruneSaltedMultisigTxn removes from stxn.Msig the SKsigs of the members that keep does not
+// name, and refuses what is left if nodes would reject it, or if stxn alone pays less than its
+// size needs. It returns a line that tells the size, the signed weight and the fee.
+func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKey, stxn *transactions.SignedTxn) (string, error) {
+	addr, err := saltedMultisigAddress(*stxn)
+	if err != nil {
+		return "", err
+	}
+	subsigs := stxn.Msig.Subsigs
+	for _, key := range keep {
+		member, signed := false, false
+		for i := range subsigs {
+			if subsigs[i].Key == key {
+				member = true
+				signed = signed || !subsigs[i].SKsig.Blank()
+			}
+		}
+		if !member {
+			return "", fmt.Errorf("%s is not a member of multisig %s", basics.Address(key), addr)
+		}
+		if !signed {
+			return "", fmt.Errorf("member %s has not signed", basics.Address(key))
+		}
+	}
+	var signing []transactions.MultisigSubsig
+	for i := range subsigs {
+		if !slices.Contains(keep, subsigs[i].Key) {
+			subsigs[i].SKsig = transactions.SaltedKeySig{}
+		}
+		if !subsigs[i].SKsig.Blank() {
+			signing = append(signing, subsigs[i])
+		}
+	}
+	size, weight := len(protocol.Encode(&stxn.Msig)), saltedMultisigWeight(signing)
+
+	// The multisig code of nodes gives the verdict, and their batch verifier the one on the
+	// Ed25519 signatures that the code leaves to it.
+	batch := crypto.MakeBatchVerifier()
+	if err = transactions.MultisigV2BatchPrep(proto, stxn.Txn, stxn.Authorizer(), stxn.Msig, batch); err == nil {
+		err = batch.Verify()
+	}
+	if err != nil {
+		return "", fmt.Errorf("multisig of %d bytes (the protocol allows %d) with signed weight %d (threshold %d): %w",
+			size, proto.MaxMultisigV2Size, weight, stxn.Msig.Threshold, err)
+	}
+
+	usage, fee := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD([]transactions.SignedTxn{*stxn}), proto)
+	needed, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	if overflow {
+		return "", errors.New("the fee that the transaction needs overflows")
+	}
+	// The transactions of a group pay their fees together, and the file may not hold them all.
+	grouped := ""
+	if !stxn.Txn.Group.IsZero() {
+		grouped = ", which its group pays together"
+	} else if fee.LessThan(needed) {
+		return "", fmt.Errorf("fee of %d microAlgos is below the %d that the transaction needs with a multisig of %d bytes", fee.Raw, needed.Raw, size)
+	}
+	return fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight %d (threshold %d), fee %d microAlgos (needs %d%s)\n",
+		stxn.Txn.ID(), size, weight, stxn.Msig.Threshold, fee.Raw, needed.Raw, grouped), nil
 }
 
 // parseSaltedMultisigMember parses ADDRESS or ADDRESS:WEIGHT into a subsig without a signature.
