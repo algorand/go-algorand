@@ -22,6 +22,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,7 +40,18 @@ const maxSaltedMultisigMembers = 255
 var (
 	multisigSaltedNewThreshold uint64
 	multisigSaltedNewOutfile   string
+
+	multisigSaltedSign multisigSaltedSignOptions
 )
+
+type multisigSaltedSignOptions struct {
+	keyfile  string
+	mnemonic string
+	scheme   string
+	policy   string
+	txfile   string
+	outfile  string
+}
 
 var multisigSaltedCmd = &cobra.Command{
 	Use:   "salted",
@@ -65,14 +77,38 @@ Ed25519 curve.`,
 	},
 }
 
+var multisigSaltedSignCmd = &cobra.Command{
+	Use:   "sign",
+	Short: "Sign transactions as a member of a version 2 multisig",
+	Long: `Sign the transactions of a file with the key of a member, and add the signature to the
+version 2 multisig of each, beside the signatures of the members that signed before.
+
+A transaction that no member has signed holds no multisig: --policy gives it the one that
+algokey multisig salted new created.`,
+	Args: cobra.NoArgs,
+	Run: func(cmd *cobra.Command, args []string) {
+		exitOnError(runMultisigSaltedSign(multisigSaltedSign))
+	},
+}
+
 func init() {
 	multisigCmd.AddCommand(multisigSaltedCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedNewCmd)
+	multisigSaltedCmd.AddCommand(multisigSaltedSignCmd)
 
 	multisigSaltedNewCmd.Flags().Uint64VarP(&multisigSaltedNewThreshold, "threshold", "T", 0, "Weight that the signing members must reach; required")
 	multisigSaltedNewCmd.Flags().StringVarP(&multisigSaltedNewOutfile, "outfile", "o", "", "Multisig output filename")
 	mustMarkFlagRequired(multisigSaltedNewCmd, "threshold")
 	mustMarkFlagRequired(multisigSaltedNewCmd, "outfile")
+
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.keyfile, "keyfile", "k", "", "Private key filename")
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.scheme, "scheme", "S", "", schemeUsage+"; required with --mnemonic, not allowed with --keyfile")
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.policy, "policy", "p", "", "Multisig input filename, for transactions that hold no multisig")
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.txfile, "txfile", "t", "", "Transaction input filename")
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.outfile, "outfile", "o", "", "Transaction output filename")
+	mustMarkFlagRequired(multisigSaltedSignCmd, "txfile")
+	mustMarkFlagRequired(multisigSaltedSignCmd, "outfile")
 }
 
 func runMultisigSaltedNew(threshold uint64, members []string, outfile string, out, warnings io.Writer) error {
@@ -107,6 +143,110 @@ func printSaltedMultisigInfo(w io.Writer, msig transactions.MultisigSig) error {
 	_, err = fmt.Fprintf(w, "Threshold: %d\nMembers: %d\nTotal weight: %d\nAddress salt: %d\nAddress: %s\n",
 		msig.Threshold, len(msig.Subsigs), saltedMultisigWeight(msig.Subsigs), msig.Salt, addr)
 	return err
+}
+
+func runMultisigSaltedSign(opts multisigSaltedSignOptions) error {
+	hctx, err := resolveSaltedSigningContext(opts.keyfile, opts.mnemonic, opts.scheme)
+	if err != nil {
+		return err
+	}
+	// A blank policy stands for none.
+	var policy transactions.MultisigSig
+	if opts.policy != "" {
+		if policy, err = readSaltedMultisigPolicy(opts.policy); err != nil {
+			return err
+		}
+	}
+
+	stxns, err := readSignedTxns(opts.txfile)
+	if err != nil {
+		return err
+	}
+	for i := range stxns {
+		if err = signSaltedMultisigTxn(hctx, policy, &stxns[i]); err != nil {
+			return fmt.Errorf("cannot sign transaction %d: %w", i+1, err)
+		}
+	}
+	return writeSignedTxns(opts.outfile, stxns)
+}
+
+// readSaltedMultisigPolicy reads a version 2 multisig without signatures, as algokey multisig
+// salted new writes it.
+func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error) {
+	data, err := readFile(filename)
+	if err != nil {
+		return transactions.MultisigSig{}, fmt.Errorf("cannot read multisig from %s: %w", filename, err)
+	}
+	var msig transactions.MultisigSig
+	if err = protocol.Decode(data, &msig); err != nil {
+		return transactions.MultisigSig{}, fmt.Errorf("cannot decode multisig from %s: %w", filename, err)
+	}
+	if err = checkSaltedMultisig(msig); err != nil {
+		return transactions.MultisigSig{}, fmt.Errorf("multisig of %s: %w", filename, err)
+	}
+	// A signature is over one transaction, and a policy goes to every transaction of a file.
+	for i := range msig.Subsigs {
+		if !msig.Subsigs[i].Sig.Blank() || !msig.Subsigs[i].SKsig.Blank() {
+			return transactions.MultisigSig{}, fmt.Errorf("multisig of %s holds a signature of member %d", filename, i+1)
+		}
+	}
+	return msig, nil
+}
+
+// signSaltedMultisigTxn signs stxn.Txn with the key of hctx and puts the SKsig in every subsig
+// of stxn.Msig that holds the address of the key. A transaction without a signature gets policy
+// as its multisig first.
+func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.MultisigSig, stxn *transactions.SignedTxn) error {
+	if !stxn.Sig.Blank() || !stxn.Lsig.Blank() || !stxn.SKsig.Blank() {
+		return errors.New("transaction holds a signature that is not a multisig")
+	}
+	msig := stxn.Msig
+	if msig.Blank() {
+		if policy.Blank() {
+			return errors.New("transaction holds no multisig, give one with --policy")
+		}
+		msig = policy
+	} else if err := checkSaltedMultisig(msig); err != nil {
+		return err
+	}
+	addr, err := msig.Address()
+	if err != nil {
+		return err
+	}
+	if !policy.Blank() {
+		// The address commits to every field of a multisig but the signatures.
+		var policyAddr basics.Address
+		if policyAddr, err = policy.Address(); err != nil {
+			return err
+		}
+		if policyAddr != addr {
+			return fmt.Errorf("transaction holds multisig %s, not multisig %s of --policy", addr, policyAddr)
+		}
+	}
+
+	member := crypto.PublicKey(hctx.signing.Public.address())
+	if !slices.ContainsFunc(msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
+		return fmt.Errorf("the key has address %s, which is not a member of multisig %s", basics.Address(member), addr)
+	}
+	sksig, err := signSalted(hctx, stxn.Txn)
+	if err != nil {
+		return err
+	}
+
+	// The subsigs of policy are shared by the transactions of a file.
+	msig.Subsigs = slices.Clone(msig.Subsigs)
+	for i := range msig.Subsigs {
+		if msig.Subsigs[i].Key == member {
+			msig.Subsigs[i].SKsig = sksig
+		}
+	}
+	stxn.Msig = msig
+	// A sender that is not the multisig is an account rekeyed to it.
+	stxn.AuthAddr = basics.Address{}
+	if stxn.Txn.Sender != addr {
+		stxn.AuthAddr = addr
+	}
+	return nil
 }
 
 // parseSaltedMultisigMember parses ADDRESS or ADDRESS:WEIGHT into a subsig without a signature.

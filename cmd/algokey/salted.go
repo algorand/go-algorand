@@ -276,30 +276,17 @@ func runSaltedSignWithOptions(opts saltedSignOptions) error {
 	}
 	public := hctx.signing.Public
 
-	txdata, err := readFile(opts.txfile)
+	stxns, err := readSignedTxns(opts.txfile)
 	if err != nil {
-		return fmt.Errorf("cannot read transactions from %s: %w", opts.txfile, err)
+		return err
 	}
-
-	var outBytes []byte
-	decodedTxns := 0
-	dec := protocol.NewMsgpDecoderBytes(txdata)
-	for {
-		var stxn transactions.SignedTxn
-		err = dec.Decode(&stxn)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("cannot decode transaction: %w", err)
-		}
-		decodedTxns++
-
+	for i := range stxns {
+		stxn := &stxns[i]
 		if stxn.HasSignature() {
 			if !opts.overwrite {
 				return errSaltedTxnAlreadySigned
 			}
-			clearSignedTxnAuthorization(&stxn)
+			clearSignedTxnAuthorization(stxn)
 		}
 
 		sksig, signErr := signSalted(hctx, stxn.Txn)
@@ -311,15 +298,43 @@ func runSaltedSignWithOptions(opts saltedSignOptions) error {
 		if stxn.Txn.Sender != public.address() {
 			stxn.AuthAddr = public.address()
 		}
+	}
+	return writeSignedTxns(opts.outfile, stxns)
+}
 
-		outBytes = append(outBytes, protocol.Encode(&stxn)...)
+// readSignedTxns decodes the transactions of filename, which holds at least one.
+func readSignedTxns(filename string) ([]transactions.SignedTxn, error) {
+	txdata, err := readFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read transactions from %s: %w", filename, err)
 	}
 
-	if decodedTxns == 0 {
-		return fmt.Errorf("no transactions found in %s", opts.txfile)
+	var stxns []transactions.SignedTxn
+	dec := protocol.NewMsgpDecoderBytes(txdata)
+	for {
+		var stxn transactions.SignedTxn
+		err = dec.Decode(&stxn)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot decode transaction: %w", err)
+		}
+		stxns = append(stxns, stxn)
 	}
-	if err = writeFile(opts.outfile, outBytes, 0600); err != nil {
-		return fmt.Errorf("cannot write signed transactions to %s: %w", opts.outfile, err)
+	if len(stxns) == 0 {
+		return nil, fmt.Errorf("no transactions found in %s", filename)
+	}
+	return stxns, nil
+}
+
+func writeSignedTxns(filename string, stxns []transactions.SignedTxn) error {
+	var outBytes []byte
+	for i := range stxns {
+		outBytes = append(outBytes, protocol.Encode(&stxns[i])...)
+	}
+	if err := writeFile(filename, outBytes, 0600); err != nil {
+		return fmt.Errorf("cannot write signed transactions to %s: %w", filename, err)
 	}
 	return nil
 }

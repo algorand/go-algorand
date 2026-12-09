@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -28,7 +29,10 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/data/transactions/logic"
+	"github.com/algorand/go-algorand/data/transactions/verify"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
@@ -326,8 +330,348 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	require.Equal(t, "T", multisigSaltedNewCmd.Flags().Lookup("threshold").Shorthand)
 	require.Equal(t, "o", multisigSaltedNewCmd.Flags().Lookup("outfile").Shorthand)
 
+	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "sign"})
+	require.NoError(t, err)
+	require.Same(t, multisigSaltedSignCmd, cmd)
+	for name, shorthand := range map[string]string{"keyfile": "k", "mnemonic": "m", "scheme": "S", "policy": "p", "txfile": "t", "outfile": "o"} {
+		flag := multisigSaltedSignCmd.Flags().Lookup(name)
+		require.Equal(t, shorthand, flag.Shorthand, name)
+		require.Empty(t, flag.DefValue, name)
+	}
+
 	// The bare command is still the version 1 signer.
 	cmd, _, err = rootCmd.Find([]string{"multisig"})
 	require.NoError(t, err)
 	require.Same(t, multisigCmd, cmd)
+}
+
+// saltedMultisigTestMembers writes the key file of one member for each scheme, and returns
+// the files and the member addresses in the order of schemes.
+func saltedMultisigTestMembers(t *testing.T, dir string, schemes ...protocol.SigScheme) (keyfiles, members []string) {
+	t.Helper()
+	for i, scheme := range schemes {
+		signing, err := deriveSaltedSigningMaterialFromEntropy(scheme, crypto.Seed{byte(i)})
+		require.NoError(t, err)
+		keyfile := filepath.Join(dir, fmt.Sprintf("member%d.sk", i))
+		require.NoError(t, writeSaltedPrivateKeyFile(keyfile, signing))
+		keyfiles = append(keyfiles, keyfile)
+		members = append(members, signing.Public.address().String())
+	}
+	return keyfiles, members
+}
+
+// saltedMultisigTestPolicy creates a multisig as algokey multisig salted new does, and returns
+// its file and its address.
+func saltedMultisigTestPolicy(t *testing.T, threshold uint64, members ...string) (string, basics.Address) {
+	t.Helper()
+	policy := filepath.Join(t.TempDir(), "policy.msig")
+	require.NoError(t, runMultisigSaltedNew(threshold, members, policy, io.Discard, io.Discard))
+	msig, err := readSaltedMultisigPolicy(policy)
+	require.NoError(t, err)
+	addr, err := msig.Address()
+	require.NoError(t, err)
+	return policy, addr
+}
+
+func saltedMultisigTestTxnFile(t *testing.T, stxns ...transactions.SignedTxn) string {
+	t.Helper()
+	txfile := filepath.Join(t.TempDir(), "txns.msgp")
+	require.NoError(t, writeSignedTxns(txfile, stxns))
+	return txfile
+}
+
+// saltedMultisigTestVerify gives the verdict of a node that runs the future protocol on the
+// signatures of stxn.
+func saltedMultisigTestVerify(stxn transactions.SignedTxn) error {
+	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: protocol.ConsensusFuture}}
+	_, err := verify.TxnGroup([]transactions.SignedTxn{stxn}, &hdr, nil, logic.NoHeaderLedger{})
+	return err
+}
+
+// TestMultisigSaltedSign has one member of each scheme sign in turn, into the file that the
+// member before wrote, until a node accepts the transaction.
+func TestMultisigSaltedSign(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var schemes []protocol.SigScheme
+	for _, n := range sigSchemeNames {
+		schemes = append(schemes, n.scheme)
+	}
+	dir := t.TempDir()
+	keyfiles, members := saltedMultisigTestMembers(t, dir, schemes...)
+	policy, addr := saltedMultisigTestPolicy(t, uint64(len(members)), members...)
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(addr))
+
+	var before []transactions.MultisigSubsig
+	for i, keyfile := range keyfiles {
+		opts := multisigSaltedSignOptions{keyfile: keyfile, txfile: txfile, outfile: txfile}
+		// The first member gives the transaction its multisig. The second names the policy
+		// again, which is accepted because it is the one of the transaction.
+		if i < 2 {
+			opts.policy = policy
+		}
+		require.NoError(t, runMultisigSaltedSign(opts), "member %d", i)
+
+		stxns, err := readSignedTxns(txfile)
+		require.NoError(t, err)
+		require.Len(t, stxns, 1)
+		stxn := stxns[0]
+		require.True(t, stxn.Sig.Blank())
+		require.True(t, stxn.Lsig.Blank())
+		require.True(t, stxn.SKsig.Blank())
+		require.True(t, stxn.AuthAddr.IsZero())
+
+		// The member's subsig holds its SKsig, and the others are as they were.
+		got, err := stxn.Msig.Address()
+		require.NoError(t, err)
+		require.Equal(t, addr, got)
+		require.Equal(t, i+1, stxn.Msig.Signatures())
+		require.Equal(t, schemes[i], stxn.Msig.Subsigs[i].SKsig.Scheme)
+		require.Equal(t, members[i], stxn.Msig.Subsigs[i].SKsig.Address().String())
+		for j := range before {
+			if j != i {
+				require.True(t, before[j].Equal(stxn.Msig.Subsigs[j]), "member %d changed subsig %d", i, j)
+			}
+		}
+		before = stxn.Msig.Subsigs
+
+		err = saltedMultisigTestVerify(stxn)
+		if i < len(keyfiles)-1 {
+			require.ErrorContains(t, err, "signed weight below the multisig threshold", "member %d", i)
+			continue
+		}
+		require.NoError(t, err)
+
+		changed := stxn
+		changed.Txn.Note = []byte("changed")
+		require.Error(t, saltedMultisigTestVerify(changed))
+	}
+}
+
+// TestMultisigSaltedSignRekeyedSender signs for a sender that is not the multisig: the
+// transaction names the multisig as its authorizer.
+func TestMultisigSaltedSignRekeyedSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeFalcon512)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	sender := basics.Address(saltedMultisigTestKey(0))
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(sender))
+
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: txfile, outfile: txfile}))
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[1], txfile: txfile, outfile: txfile}))
+
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.Equal(t, sender, stxns[0].Txn.Sender)
+	require.Equal(t, addr, stxns[0].AuthAddr)
+	require.NoError(t, saltedMultisigTestVerify(stxns[0]))
+}
+
+// TestMultisigSaltedSignSeveralTxns signs a file of two transactions: each gets the policy and
+// a signature of its own.
+func TestMultisigSaltedSignSeveralTxns(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	first, second := saltedTestTxn(addr), saltedTestTxn(addr)
+	second.Txn.Note = []byte("second")
+	txfile := saltedMultisigTestTxnFile(t, first, second)
+
+	for _, keyfile := range keyfiles {
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: txfile, outfile: txfile}))
+	}
+
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.Len(t, stxns, 2)
+	require.Equal(t, first.Txn, stxns[0].Txn)
+	require.Equal(t, second.Txn, stxns[1].Txn)
+	for i := range stxns {
+		require.NoError(t, saltedMultisigTestVerify(stxns[i]), "transaction %d", i)
+	}
+	require.NotEqual(t, stxns[0].Msig.Subsigs[0].SKsig.Signature, stxns[1].Msig.Subsigs[0].SKsig.Signature)
+}
+
+// TestMultisigSaltedSignRepeatedMember checks that a member listed twice signs both subsigs,
+// so that it weighs what nodes count for it.
+func TestMultisigSaltedSignRepeatedMember(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members[0], members[1], members[0])
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(addr))
+
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: txfile, outfile: txfile}))
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	subsigs := stxns[0].Msig.Subsigs
+	require.False(t, subsigs[0].SKsig.Blank())
+	require.True(t, subsigs[1].SKsig.Blank())
+	require.True(t, subsigs[0].SKsig.Equal(subsigs[2].SKsig))
+	require.NoError(t, saltedMultisigTestVerify(stxns[0]))
+}
+
+// TestMultisigSaltedSignAgain checks that a member that signs again replaces its own SKsig
+// and no other.
+func TestMultisigSaltedSignAgain(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeMLDSA44)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(addr))
+	for _, keyfile := range keyfiles {
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: txfile, outfile: txfile}))
+	}
+
+	// Break the first member's signature in the file.
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	other := stxns[0].Msig.Subsigs[1]
+	stxns[0].Msig.Subsigs[0].SKsig.Signature[0] ^= 1
+	require.Error(t, saltedMultisigTestVerify(stxns[0]))
+	require.NoError(t, writeSignedTxns(txfile, stxns))
+
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], txfile: txfile, outfile: txfile}))
+	stxns, err = readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.NoError(t, saltedMultisigTestVerify(stxns[0]))
+	require.True(t, other.Equal(stxns[0].Msig.Subsigs[1]))
+}
+
+func TestMultisigSaltedSignAcceptsMnemonic(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var entropy crypto.Seed
+	mnemonic, err := mnemonicFromSeed(entropy)
+	require.NoError(t, err)
+	signing, err := deriveSaltedSigningMaterialFromEntropy(protocol.SigSchemeFalcon1024, entropy)
+	require.NoError(t, err)
+
+	policy, addr := saltedMultisigTestPolicy(t, 1, signing.Public.address().String())
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(addr))
+	opts := multisigSaltedSignOptions{mnemonic: mnemonic, policy: policy, txfile: txfile, outfile: txfile}
+	require.ErrorIs(t, runMultisigSaltedSign(opts), errSaltedSchemeRequired)
+
+	opts.scheme = "f1"
+	require.NoError(t, runMultisigSaltedSign(opts))
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.NoError(t, saltedMultisigTestVerify(stxns[0]))
+}
+
+// TestMultisigSaltedSignRefusals has one case for each reason sign refuses a file, and checks
+// that a refusal writes nothing.
+func TestMultisigSaltedSignRefusals(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	ed := protocol.SigSchemeEd25519
+	keyfiles, members := saltedMultisigTestMembers(t, dir, ed, ed, ed, ed)
+	// The fourth key is a member of neither multisig.
+	policy, addr := saltedMultisigTestPolicy(t, 2, members[:3]...)
+	otherPolicy, otherAddr := saltedMultisigTestPolicy(t, 1, members[:3]...)
+
+	unsigned := saltedTestTxn(addr)
+	signedFile := saltedMultisigTestTxnFile(t, unsigned)
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: signedFile, outfile: signedFile}))
+	signed, err := readSignedTxns(signedFile)
+	require.NoError(t, err)
+
+	withSig, withSKsig, withLsig, withVersion1, withBoth := unsigned, unsigned, unsigned, unsigned, signed[0]
+	withSig.Sig[0] = 1
+	withSKsig.SKsig = signed[0].Msig.Subsigs[0].SKsig
+	withLsig.Lsig.Logic = []byte{1}
+	withVersion1.Msig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
+	withBoth.Sig[0] = 1
+
+	// A policy file that holds a signature, one that is no multisig, and one whose salt puts
+	// the address on the Ed25519 curve.
+	policyWithSKsig := filepath.Join(dir, "signed.msig")
+	require.NoError(t, os.WriteFile(policyWithSKsig, protocol.Encode(&signed[0].Msig), 0600))
+	withSubsigSig, err := readSaltedMultisigPolicy(policy)
+	require.NoError(t, err)
+	withSubsigSig.Subsigs[2].Sig[0] = 1
+	policyWithSig := filepath.Join(dir, "version1signed.msig")
+	require.NoError(t, os.WriteFile(policyWithSig, protocol.Encode(&withSubsigSig), 0600))
+	policyGarbage := filepath.Join(dir, "garbage.msig")
+	require.NoError(t, os.WriteFile(policyGarbage, []byte("garbage"), 0600))
+	onCurve, err := readSaltedMultisigPolicy(policy)
+	require.NoError(t, err)
+	for onCurve.Salt = 0; checkSaltedMultisig(onCurve) == nil; onCurve.Salt++ {
+	}
+	policyOnCurve := filepath.Join(dir, "oncurve.msig")
+	require.NoError(t, os.WriteFile(policyOnCurve, protocol.Encode(&onCurve), 0600))
+
+	for _, tc := range []struct {
+		name    string
+		keyfile string
+		policy  string
+		stxns   []transactions.SignedTxn
+		want    string
+	}{
+		{"no multisig and no policy", keyfiles[0], "", []transactions.SignedTxn{unsigned}, "cannot sign transaction 1: transaction holds no multisig, give one with --policy"},
+		{"not a member", keyfiles[3], policy, []transactions.SignedTxn{unsigned}, "cannot sign transaction 1: the key has address " + members[3] + ", which is not a member of multisig " + addr.String()},
+		{"not a member of the transaction's multisig", keyfiles[3], "", signed, "which is not a member of multisig " + addr.String()},
+		{"another policy", keyfiles[1], otherPolicy, signed, "cannot sign transaction 1: transaction holds multisig " + addr.String() + ", not multisig " + otherAddr.String() + " of --policy"},
+		{"Sig", keyfiles[0], policy, []transactions.SignedTxn{withSig}, "transaction holds a signature that is not a multisig"},
+		{"SKsig", keyfiles[0], policy, []transactions.SignedTxn{withSKsig}, "transaction holds a signature that is not a multisig"},
+		{"Lsig", keyfiles[0], policy, []transactions.SignedTxn{withLsig}, "transaction holds a signature that is not a multisig"},
+		{"Sig beside the multisig", keyfiles[1], "", []transactions.SignedTxn{withBoth}, "transaction holds a signature that is not a multisig"},
+		{"version 1 multisig", keyfiles[0], "", []transactions.SignedTxn{withVersion1}, "multisig version 1 is not version 2"},
+		{"version 1 multisig and a policy", keyfiles[0], policy, []transactions.SignedTxn{withVersion1}, "multisig version 1 is not version 2"},
+		{"second transaction", keyfiles[0], policy, []transactions.SignedTxn{unsigned, withSig}, "cannot sign transaction 2: transaction holds a signature that is not a multisig"},
+		{"policy with an SKsig", keyfiles[0], policyWithSKsig, []transactions.SignedTxn{unsigned}, "multisig of " + policyWithSKsig + " holds a signature of member 1"},
+		{"policy with a Sig", keyfiles[0], policyWithSig, []transactions.SignedTxn{unsigned}, "multisig of " + policyWithSig + " holds a signature of member 3"},
+		{"policy that is no multisig", keyfiles[0], policyGarbage, []transactions.SignedTxn{unsigned}, "cannot decode multisig from " + policyGarbage},
+		{"policy that is no file", keyfiles[0], filepath.Join(dir, "none.msig"), []transactions.SignedTxn{unsigned}, "cannot read multisig from"},
+		{"policy with an on-curve address", keyfiles[0], policyOnCurve, []transactions.SignedTxn{unsigned}, "multisig of " + policyOnCurve + ": " + errSaltOnCurve.Error()},
+	} {
+		outfile := filepath.Join(dir, "refused.msgp")
+		err := runMultisigSaltedSign(multisigSaltedSignOptions{
+			keyfile: tc.keyfile,
+			policy:  tc.policy,
+			txfile:  saltedMultisigTestTxnFile(t, tc.stxns...),
+			outfile: outfile,
+		})
+		require.ErrorContains(t, err, tc.want, tc.name)
+		require.NoFileExists(t, outfile, tc.name)
+	}
+}
+
+func TestSignedTxnFiles(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	first, second := saltedTestTxn(basics.Address{1}), saltedTestTxn(basics.Address{2})
+	txfile := filepath.Join(dir, "txns.msgp")
+	require.NoError(t, writeSignedTxns(txfile, []transactions.SignedTxn{first, second}))
+	stxns, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.Equal(t, []transactions.SignedTxn{first, second}, stxns)
+
+	_, err = readSignedTxns(filepath.Join(dir, "none.msgp"))
+	require.ErrorContains(t, err, "cannot read transactions from")
+
+	// A file that ends in something that is no transaction is refused whole.
+	data, err := os.ReadFile(txfile)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(txfile, append(data, "garbage"...), 0600))
+	_, err = readSignedTxns(txfile)
+	require.ErrorContains(t, err, "cannot decode transaction")
+
+	require.NoError(t, os.WriteFile(txfile, nil, 0600))
+	_, err = readSignedTxns(txfile)
+	require.ErrorContains(t, err, "no transactions found in "+txfile)
+
+	require.ErrorContains(t, writeSignedTxns(filepath.Join(dir, "none", "txns.msgp"), stxns), "cannot write signed transactions to")
 }
