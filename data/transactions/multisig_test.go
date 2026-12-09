@@ -585,6 +585,17 @@ func TestMultisigV2Rejects(t *testing.T) {
 	proto.MaxMultisigV2Size = size - 1
 	require.ErrorIs(t, multisigV2Verify(proto, msg, valid), errMultisigTooLarge)
 
+	// The public keys and signatures of the SKsigs alone exceed a cap one byte below their
+	// total length. With the cap at that length, the rest of the encoding exceeds it.
+	sksigBytes := 0
+	for i := range valid.Subsigs {
+		sksigBytes += len(valid.Subsigs[i].SKsig.PublicKey) + len(valid.Subsigs[i].SKsig.Signature)
+	}
+	for _, maxSize := range []int{sksigBytes - 1, sksigBytes} {
+		proto.MaxMultisigV2Size = uint64(maxSize)
+		require.ErrorIs(t, multisigV2Verify(proto, msg, valid), errMultisigTooLarge, maxSize)
+	}
+
 	// The scheme of an SKsig is enabled.
 	proto = future
 	proto.EnableSigSchemeFalcon512 = false
@@ -742,7 +753,8 @@ func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
 // scheme, the version 2 multisig with as many signers as fit MaxMultisigV2Size, and for
 // comparison the version 1 multisig with the most signatures. Each version 2 multisig is
 // also rejected at the steps that MultisigV2BatchPrep takes before the signatures: the
-// weights, the encoding, the address hash and the validation of the SKsigs.
+// weights, the encoding, the address hash and the validation of the SKsigs. The oversized
+// multisig is the largest that decodes, which the lengths of its SKsigs reject.
 func BenchmarkMultisigBatchPrep(b *testing.B) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	msg := multisigTestMessage("test: txid 1000")
@@ -804,6 +816,18 @@ func BenchmarkMultisigBatchPrep(b *testing.B) {
 		unboundAddr := multisigV2Address(unbound.Salt, unbound.Threshold, unbound.Subsigs)
 		run(name+"last-sksig", proto, unboundAddr, unbound, errSaltedKeySigAuthorizerMismatch)
 	}
+
+	// Every subsig holds an SKsig whose public key and signature have the largest length of
+	// any scheme.
+	oversized := MultisigSig{Version: 2, Threshold: 1, Subsigs: make([]MultisigSubsig, maxMultisig)}
+	for i := range oversized.Subsigs {
+		oversized.Subsigs[i].SKsig = SaltedKeySig{
+			Scheme:    protocol.SigSchemeEd25519,
+			PublicKey: make([]byte, maxSigSchemePublicKeySize()),
+			Signature: make([]byte, maxSigSchemeSignatureSize()),
+		}
+	}
+	run("v2/oversized", proto, basics.Address{}, oversized, errMultisigTooLarge)
 
 	v1 := MultisigSig{Version: 1, Threshold: maxMultisig}
 	for i := range maxMultisig {

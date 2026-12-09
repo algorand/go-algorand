@@ -401,6 +401,8 @@ func MultisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr
 
 	// Only a subsig that holds an SKsig signs and adds its weight.
 	var weight uint64
+	// sksigBytes is the length of the public keys and signatures of the SKsigs.
+	var sksigBytes uint64
 	for i := range msig.Subsigs {
 		subsig := &msig.Subsigs[i]
 		if !subsig.Sig.Blank() {
@@ -412,6 +414,7 @@ func MultisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr
 		if subsig.SKsig.IsLogicSig() {
 			return errSubsigLogicSig
 		}
+		sksigBytes += uint64(len(subsig.SKsig.PublicKey) + len(subsig.SKsig.Signature))
 		// A subsig weighs its ExtraWeight plus 1. The sums saturate at math.MaxUint64, which
 		// no threshold exceeds.
 		weight = basics.AddSaturate(weight, basics.AddSaturate(subsig.ExtraWeight, 1))
@@ -420,7 +423,9 @@ func MultisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr
 		return errMultisigWeight
 	}
 
-	if uint64(msig.encodedLength()) > proto.MaxMultisigV2Size {
+	// The encoding of msig holds sksigBytes and more, so an msig whose sksigBytes exceed the
+	// cap is rejected without being encoded.
+	if sksigBytes > proto.MaxMultisigV2Size || uint64(msig.encodedLength()) > proto.MaxMultisigV2Size {
 		return errMultisigTooLarge
 	}
 
