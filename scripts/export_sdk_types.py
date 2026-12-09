@@ -107,6 +107,9 @@ def sdkize(input, prefix=""):
     input = input.replace("protocol.ConsensusV", "protocolConsensusV")
     input = input.replace("protocol.ConsensusFuture", "protocolConsensusFuture")
 
+    # The SDK holds the key of a multisig member as an ed25519.PublicKey
+    input = input.replace("crypto.PublicKey", "ed25519.PublicKey")
+
     # All types are in the same package in the SDK
     input = re.sub(r'(basics|crypto|committee|transactions|protocol)\.\b', prefix, input)
 
@@ -296,3 +299,6 @@ if __name__ == "__main__":
     # Signature types
     export_type("SaltedKeySig", "data/transactions/sksig.go", "signature")
     export_func("(p SaltedKeySig) Blank", "data/transactions/sksig.go", "signature")
+    export_type("MultisigSubsig", "data/transactions/multisig.go", "signature")
+    export_type("MultisigSig", "data/transactions/multisig.go", "signature")
+    export_func("(msig MultisigSig) Blank", "data/transactions/multisig.go", "signature")
