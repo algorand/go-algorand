@@ -172,7 +172,7 @@ func init() {
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.keyfile, "keyfile", "k", "", "Private key filename")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.scheme, "scheme", "S", "", schemeUsage+"; required with --mnemonic, not allowed with --keyfile")
-	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.policy, "policy", "p", "", "Multisig input filename, for transactions that hold no multisig")
+	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.policy, "policy", "P", "", "Multisig input filename, for transactions that hold no multisig")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.txfile, "txfile", "t", "", "Transaction input filename")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.outfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "txfile")
@@ -186,7 +186,7 @@ func init() {
 	mustMarkFlagRequired(multisigSaltedPruneCmd, "txfile")
 	mustMarkFlagRequired(multisigSaltedPruneCmd, "outfile")
 
-	multisigSaltedPlanCmd.Flags().StringVarP(&multisigSaltedPlanPolicy, "policy", "p", "", "Multisig input filename")
+	multisigSaltedPlanCmd.Flags().StringVarP(&multisigSaltedPlanPolicy, "policy", "P", "", "Multisig input filename")
 	mustMarkFlagRequired(multisigSaltedPlanCmd, "policy")
 }
 

@@ -334,7 +334,7 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "sign"})
 	require.NoError(t, err)
 	require.Same(t, multisigSaltedSignCmd, cmd)
-	for name, shorthand := range map[string]string{"keyfile": "k", "mnemonic": "m", "scheme": "S", "policy": "p", "txfile": "t", "outfile": "o"} {
+	for name, shorthand := range map[string]string{"keyfile": "k", "mnemonic": "m", "scheme": "S", "policy": "P", "txfile": "t", "outfile": "o"} {
 		flag := multisigSaltedSignCmd.Flags().Lookup(name)
 		require.Equal(t, shorthand, flag.Shorthand, name)
 		require.Empty(t, flag.DefValue, name)
@@ -357,7 +357,7 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "plan"})
 	require.NoError(t, err)
 	require.Same(t, multisigSaltedPlanCmd, cmd)
-	require.Equal(t, "p", multisigSaltedPlanCmd.Flags().Lookup("policy").Shorthand)
+	require.Equal(t, "P", multisigSaltedPlanCmd.Flags().Lookup("policy").Shorthand)
 	require.Error(t, multisigSaltedPlanCmd.Args(multisigSaltedPlanCmd, nil))
 	require.Contains(t, multisigSaltedPlanCmd.Long, "ml-dsa-87 (m8)")
 
