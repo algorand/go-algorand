@@ -18,6 +18,7 @@ package logic
 
 import (
 	"crypto/mldsa"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -1005,6 +1006,9 @@ itxn_field ClearStateProgram
 itxn_submit
 `
 	_, err = testApps(t, []string{goodsource, innerFailSource}, nil, nil, ledger, exp(1, "inner tx 0 failed"))
+	digest := crypto.Hash(bad.Program)
+	programHash := base64.StdEncoding.EncodeToString(digest[:])
+	require.NotContains(t, err.Error(), programHash)
 	attrs = basics.Attributes(err)
 	require.Equal(t, map[string]any{
 		"pc":          45,
@@ -1024,9 +1028,10 @@ itxn_submit
 		},
 		"inner-msg": "logic eval error: cannot compare (uint64 to []byte). Details: app=5000, pc=26, opcodes=pushint 100; pushbytes 0x0201 // 0x0201; ==",
 		"inner-attrs": map[string]any{
-			"pc":          26,
-			"group-index": 0,
-			"app-index":   basics.AppIndex(firstTestID),
+			"approval-program-hash": programHash,
+			"pc":                    26,
+			"group-index":           0,
+			"app-index":             basics.AppIndex(firstTestID),
 			"eval-states": []evalState{
 				{
 					Logs:    [][]byte{{0x04, 0x04, 0x00, 0x04}},
