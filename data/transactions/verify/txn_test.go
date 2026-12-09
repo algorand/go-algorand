@@ -2686,7 +2686,6 @@ func TestMultisigOlderNodesCannotDecode(t *testing.T) {
 		"threshold above a byte":   func(m *transactions.MultisigSig) { m.Threshold += 1 << 8 },
 		"threshold above an int64": func(m *transactions.MultisigSig) { m.Threshold += 1 << 63 },
 		"salt":                     func(m *transactions.MultisigSig) { m.Salt = 1 },
-		"subsig scheme":            func(m *transactions.MultisigSig) { first(m).Scheme = protocol.SigSchemeEd25519 },
 		"subsig extra weight":      func(m *transactions.MultisigSig) { first(m).ExtraWeight = 1 },
 		"subsig sksig scheme":      func(m *transactions.MultisigSig) { first(m).SKsig.Scheme = protocol.SigSchemeEd25519 },
 		"subsig sksig salt":        func(m *transactions.MultisigSig) { first(m).SKsig.Salt = 1 },

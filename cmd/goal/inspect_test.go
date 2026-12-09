@@ -72,7 +72,6 @@ func TestInspect(t *testing.T) {
 	crypto.RandBytes(full.Msig.Subsigs[0].Sig[:])
 	crypto.RandBytes(full.Msig.Subsigs[1].Key[:])
 	crypto.RandBytes(full.Msig.Subsigs[1].Sig[:])
-	full.Msig.Subsigs[1].Scheme = protocol.SigSchemeFalcon1024
 	full.Msig.Subsigs[1].ExtraWeight = crypto.RandUint64()
 	full.Msig.Subsigs[1].SKsig = transactions.SaltedKeySig{
 		Scheme:    protocol.SigSchemeFalcon1024,

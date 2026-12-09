@@ -22,7 +22,6 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
-	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -47,10 +46,9 @@ type MultisigSubsig struct {
 	Key crypto.PublicKey `codec:"pk"` // all public keys that are possible signers for this address
 	Sig crypto.Signature `codec:"s"`  // may be either empty or a signature
 
-	// Not part of version 1, which rejects them.
-	Scheme      protocol.SigScheme `codec:"sch"`
-	ExtraWeight uint64             `codec:"w"`
-	SKsig       SaltedKeySig       `codec:"sksig"`
+	// ExtraWeight and SKsig are not part of version 1, which rejects them.
+	ExtraWeight uint64       `codec:"w"`
+	SKsig       SaltedKeySig `codec:"sksig"`
 }
 
 // MultisigSig is the structure that holds multiple Subsigs
@@ -297,7 +295,7 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 	}
 	for i := range sig.Subsigs {
 		subsig := &sig.Subsigs[i]
-		if subsig.Scheme != (protocol.SigScheme{}) || subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
+		if subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
 			return errUnsupportedField
 		}
 	}
@@ -443,7 +441,6 @@ func (msig MultisigSig) Equal(other MultisigSig) bool {
 func (subsig MultisigSubsig) Equal(other MultisigSubsig) bool {
 	return subsig.Key == other.Key &&
 		subsig.Sig == other.Sig &&
-		subsig.Scheme == other.Scheme &&
 		subsig.ExtraWeight == other.ExtraWeight &&
 		subsig.SKsig.Equal(other.SKsig)
 }

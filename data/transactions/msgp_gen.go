@@ -3297,8 +3297,8 @@ func MultisigSigMaxSize() (s int) {
 func (z *MultisigSubsig) MarshalMsg(b []byte) (o []byte) {
 	o = msgp.Require(b, z.Msgsize())
 	// omitempty: check for empty values
-	zb0001Len := uint32(5)
-	var zb0001Mask uint8 /* 6 bits */
+	zb0001Len := uint32(4)
+	var zb0001Mask uint8 /* 5 bits */
 	if (*z).Key.MsgIsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x2
@@ -3307,17 +3307,13 @@ func (z *MultisigSubsig) MarshalMsg(b []byte) (o []byte) {
 		zb0001Len--
 		zb0001Mask |= 0x4
 	}
-	if (*z).Scheme.MsgIsZero() {
+	if (*z).SKsig.MsgIsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x8
 	}
-	if (*z).SKsig.MsgIsZero() {
-		zb0001Len--
-		zb0001Mask |= 0x10
-	}
 	if (*z).ExtraWeight == 0 {
 		zb0001Len--
-		zb0001Mask |= 0x20
+		zb0001Mask |= 0x10
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -3333,16 +3329,11 @@ func (z *MultisigSubsig) MarshalMsg(b []byte) (o []byte) {
 			o = (*z).Sig.MarshalMsg(o)
 		}
 		if (zb0001Mask & 0x8) == 0 { // if not empty
-			// string "sch"
-			o = append(o, 0xa3, 0x73, 0x63, 0x68)
-			o = (*z).Scheme.MarshalMsg(o)
-		}
-		if (zb0001Mask & 0x10) == 0 { // if not empty
 			// string "sksig"
 			o = append(o, 0xa5, 0x73, 0x6b, 0x73, 0x69, 0x67)
 			o = (*z).SKsig.MarshalMsg(o)
 		}
-		if (zb0001Mask & 0x20) == 0 { // if not empty
+		if (zb0001Mask & 0x10) == 0 { // if not empty
 			// string "w"
 			o = append(o, 0xa1, 0x77)
 			o = msgp.AppendUint64(o, (*z).ExtraWeight)
@@ -3395,12 +3386,6 @@ func (z *MultisigSubsig) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalStat
 				err = msgp.WrapError(err, "Sig")
 				return
 			}
-		case "sch":
-			bts, err = (*z).Scheme.UnmarshalMsgWithState(bts, st)
-			if err != nil {
-				err = msgp.WrapError(err, "Scheme")
-				return
-			}
 		case "w":
 			(*z).ExtraWeight, bts, err = msgp.ReadUint64Bytes(bts)
 			if err != nil {
@@ -3435,18 +3420,18 @@ func (_ *MultisigSubsig) CanUnmarshalMsg(z interface{}) bool {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *MultisigSubsig) Msgsize() (s int) {
-	s = 1 + 3 + (*z).Key.Msgsize() + 2 + (*z).Sig.Msgsize() + 4 + (*z).Scheme.Msgsize() + 2 + msgp.Uint64Size + 6 + (*z).SKsig.Msgsize()
+	s = 1 + 3 + (*z).Key.Msgsize() + 2 + (*z).Sig.Msgsize() + 2 + msgp.Uint64Size + 6 + (*z).SKsig.Msgsize()
 	return
 }
 
 // MsgIsZero returns whether this is a zero value
 func (z *MultisigSubsig) MsgIsZero() bool {
-	return ((*z).Key.MsgIsZero()) && ((*z).Sig.MsgIsZero()) && ((*z).Scheme.MsgIsZero()) && ((*z).ExtraWeight == 0) && ((*z).SKsig.MsgIsZero())
+	return ((*z).Key.MsgIsZero()) && ((*z).Sig.MsgIsZero()) && ((*z).ExtraWeight == 0) && ((*z).SKsig.MsgIsZero())
 }
 
 // MultisigSubsigMaxSize returns a maximum valid message size for this message type
 func MultisigSubsigMaxSize() (s int) {
-	s = 1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize() + 4 + protocol.SigSchemeMaxSize() + 2 + msgp.Uint64Size + 6 + SaltedKeySigMaxSize()
+	s = 1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize() + 2 + msgp.Uint64Size + 6 + SaltedKeySigMaxSize()
 	return
 }
 

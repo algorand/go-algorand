@@ -59,7 +59,6 @@ type inspectMultisigSubsig struct {
 
 	Key         basics.Address            `codec:"pk"`
 	Sig         crypto.Signature          `codec:"s"`
-	Scheme      protocol.SigScheme        `codec:"sch"`
 	ExtraWeight uint64                    `codec:"w"`
 	SKsig       transactions.SaltedKeySig `codec:"sksig"`
 }
@@ -155,7 +154,6 @@ func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 		res.Subsigs = append(res.Subsigs, inspectMultisigSubsig{
 			Sig:         subsig.Sig,
 			Key:         basics.Address(subsig.Key),
-			Scheme:      subsig.Scheme,
 			ExtraWeight: subsig.ExtraWeight,
 			SKsig:       subsig.SKsig,
 		})
@@ -175,7 +173,6 @@ func msigFromInspect(msi inspectMultisigSig) transactions.MultisigSig {
 		res.Subsigs = append(res.Subsigs, transactions.MultisigSubsig{
 			Sig:         subsig.Sig,
 			Key:         crypto.PublicKey(subsig.Key),
-			Scheme:      subsig.Scheme,
 			ExtraWeight: subsig.ExtraWeight,
 			SKsig:       subsig.SKsig,
 		})

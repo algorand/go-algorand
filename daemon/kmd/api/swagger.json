@@ -1322,6 +1322,7 @@
       "type": "object",
       "properties": {
         "ExtraWeight": {
+          "description": "ExtraWeight and SKsig are not part of version 1, which rejects them.",
           "type": "integer",
           "format": "uint64"
         },
@@ -1330,9 +1331,6 @@
         },
         "SKsig": {
           "$ref": "#/definitions/SaltedKeySig"
-        },
-        "Scheme": {
-          "$ref": "#/definitions/SigScheme"
         },
         "Sig": {
           "$ref": "#/definitions/Signature"
