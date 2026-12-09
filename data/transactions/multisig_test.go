@@ -598,6 +598,17 @@ func TestMultisigV2Rejects(t *testing.T) {
 	}
 }
 
+// MultisigSigMaxSize bounds what Subsigs encode to by what version 1 allows, and the decoder
+// does not enforce that bound. MaxMultisigV2Size is what keeps a valid version 2 multisig
+// within it, so that SignedTxnMaxSize bounds every valid transaction.
+func TestMultisigV2SizeCapWithinMaxSize(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	for version, proto := range config.Consensus {
+		require.LessOrEqual(t, proto.MaxMultisigV2Size, uint64(MultisigSigMaxSize()), version)
+	}
+}
+
 // A subsig without an SKsig is not checked: whatever it holds, the multisig is valid when
 // the subsigs that sign reach the threshold.
 func TestMultisigV2SubsigsWithoutSKsig(t *testing.T) {
