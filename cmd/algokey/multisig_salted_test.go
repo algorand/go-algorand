@@ -339,6 +339,13 @@ func TestMultisigSaltedCommands(t *testing.T) {
 		require.Empty(t, flag.DefValue, name)
 	}
 
+	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "merge"})
+	require.NoError(t, err)
+	require.Same(t, multisigSaltedMergeCmd, cmd)
+	require.Equal(t, "o", multisigSaltedMergeCmd.Flags().Lookup("outfile").Shorthand)
+	require.Error(t, multisigSaltedMergeCmd.Args(multisigSaltedMergeCmd, []string{"one.msgp"}))
+	require.NoError(t, multisigSaltedMergeCmd.Args(multisigSaltedMergeCmd, []string{"one.msgp", "two.msgp"}))
+
 	// The bare command is still the version 1 signer.
 	cmd, _, err = rootCmd.Find([]string{"multisig"})
 	require.NoError(t, err)
@@ -623,6 +630,7 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 		{"not a member of the transaction's multisig", keyfiles[3], "", signed, "which is not a member of multisig " + addr.String()},
 		{"another policy", keyfiles[1], otherPolicy, signed, "cannot sign transaction 1: transaction holds multisig " + addr.String() + ", not multisig " + otherAddr.String() + " of --policy"},
 		{"Sig", keyfiles[0], policy, []transactions.SignedTxn{withSig}, "transaction holds a signature that is not a multisig"},
+		{"Sig and no policy", keyfiles[0], "", []transactions.SignedTxn{withSig}, "transaction holds a signature that is not a multisig"},
 		{"SKsig", keyfiles[0], policy, []transactions.SignedTxn{withSKsig}, "transaction holds a signature that is not a multisig"},
 		{"Lsig", keyfiles[0], policy, []transactions.SignedTxn{withLsig}, "transaction holds a signature that is not a multisig"},
 		{"Sig beside the multisig", keyfiles[1], "", []transactions.SignedTxn{withBoth}, "transaction holds a signature that is not a multisig"},
@@ -643,6 +651,155 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 			outfile: outfile,
 		})
 		require.ErrorContains(t, err, tc.want, tc.name)
+		require.NoFileExists(t, outfile, tc.name)
+	}
+}
+
+// saltedMultisigTestSignCopies has each member sign its own copy of the unsigned stxns, and
+// returns the files in the order of keyfiles.
+func saltedMultisigTestSignCopies(t *testing.T, policy string, keyfiles []string, stxns ...transactions.SignedTxn) []string {
+	t.Helper()
+	unsigned := saltedMultisigTestTxnFile(t, stxns...)
+	var copies []string
+	for i, keyfile := range keyfiles {
+		signed := filepath.Join(t.TempDir(), fmt.Sprintf("signed%d.msgp", i))
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: unsigned, outfile: signed}))
+		copies = append(copies, signed)
+	}
+	return copies
+}
+
+// TestMultisigSaltedMerge has three members sign copies of two transactions apart, and
+// merges the copies into transactions that a node accepts.
+func TestMultisigSaltedMerge(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeFalcon512, protocol.SigSchemeMLDSA44)
+	policy, addr := saltedMultisigTestPolicy(t, 3, members...)
+	first, second := saltedTestTxn(addr), saltedTestTxn(addr)
+	second.Txn.Note = []byte("second")
+	copies := saltedMultisigTestSignCopies(t, policy, keyfiles, first, second)
+
+	var signed [][]transactions.SignedTxn
+	for _, signedCopy := range copies {
+		stxns, err := readSignedTxns(signedCopy)
+		require.NoError(t, err)
+		signed = append(signed, stxns)
+	}
+
+	// Two of the three: each transaction holds the two SKsigs, and lacks weight.
+	outfile := filepath.Join(t.TempDir(), "merged.msgp")
+	require.NoError(t, runMultisigSaltedMerge([]string{copies[2], copies[0]}, outfile))
+	merged, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	require.Len(t, merged, 2)
+	for i := range merged {
+		require.Equal(t, signed[0][i].Txn, merged[i].Txn)
+		subsigs := merged[i].Msig.Subsigs
+		require.True(t, subsigs[0].Equal(signed[0][i].Msig.Subsigs[0]))
+		require.True(t, subsigs[1].SKsig.Blank())
+		require.True(t, subsigs[2].Equal(signed[2][i].Msig.Subsigs[2]))
+		require.ErrorContains(t, saltedMultisigTestVerify(merged[i]), "signed weight below the multisig threshold")
+	}
+
+	// The third into the merged file, written over it.
+	require.NoError(t, runMultisigSaltedMerge([]string{outfile, copies[1]}, outfile))
+	merged, err = readSignedTxns(outfile)
+	require.NoError(t, err)
+	for i := range merged {
+		require.Equal(t, 3, merged[i].Msig.Signatures())
+		require.NoError(t, saltedMultisigTestVerify(merged[i]), "transaction %d", i)
+	}
+
+	// All three at once give the same file.
+	atOnce := filepath.Join(t.TempDir(), "merged.msgp")
+	require.NoError(t, runMultisigSaltedMerge(copies, atOnce))
+	want, err := os.ReadFile(outfile)
+	require.NoError(t, err)
+	got, err := os.ReadFile(atOnce)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// TestMultisigSaltedMergeSameMember merges two files with a signature of the same member:
+// the SKsig of the file named first is kept.
+func TestMultisigSaltedMergeSameMember(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// ML-DSA signatures are hedged, so the member's two SKsigs differ.
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeMLDSA44)
+	policy, addr := saltedMultisigTestPolicy(t, 1, members...)
+	sender := basics.Address(saltedMultisigTestKey(0))
+	copies := saltedMultisigTestSignCopies(t, policy, []string{keyfiles[0], keyfiles[0]}, saltedTestTxn(sender))
+
+	var signed []transactions.SignedTxn
+	for _, signedCopy := range copies {
+		stxns, err := readSignedTxns(signedCopy)
+		require.NoError(t, err)
+		signed = append(signed, stxns[0])
+	}
+	require.False(t, signed[0].Msig.Subsigs[0].Equal(signed[1].Msig.Subsigs[0]))
+
+	outfile := filepath.Join(t.TempDir(), "merged.msgp")
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		require.NoError(t, runMultisigSaltedMerge([]string{copies[order[0]], copies[order[1]]}, outfile))
+		merged, err := readSignedTxns(outfile)
+		require.NoError(t, err)
+		require.True(t, merged[0].Msig.Subsigs[0].Equal(signed[order[0]].Msig.Subsigs[0]))
+		// The sender is rekeyed to the multisig, and the merged transaction still says so.
+		require.Equal(t, addr, merged[0].AuthAddr)
+		require.NoError(t, saltedMultisigTestVerify(merged[0]))
+	}
+}
+
+// TestMultisigSaltedMergeRefusals has one case for each reason merge refuses its files, and
+// checks that a refusal writes nothing.
+func TestMultisigSaltedMergeRefusals(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	keyfiles, members := saltedMultisigTestMembers(t, dir, protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	otherPolicy, otherAddr := saltedMultisigTestPolicy(t, 1, members...)
+
+	unsigned := saltedTestTxn(addr)
+	otherTxn := saltedTestTxn(addr)
+	otherTxn.Txn.Note = []byte("other")
+	signedBy := func(keyfile, policy string, stxns ...transactions.SignedTxn) string {
+		return saltedMultisigTestSignCopies(t, policy, []string{keyfile}, stxns...)[0]
+	}
+	a, b := signedBy(keyfiles[0], policy, unsigned), signedBy(keyfiles[1], policy, unsigned)
+
+	signed, err := readSignedTxns(a)
+	require.NoError(t, err)
+	withSig, withVersion1 := signed[0], unsigned
+	withSig.Sig[0] = 1
+	withVersion1.Msig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
+	none := filepath.Join(dir, "none.msgp")
+
+	for _, tc := range []struct {
+		name    string
+		txfiles []string
+		want    string
+	}{
+		{"another transaction", []string{a, signedBy(keyfiles[1], policy, otherTxn)}, "transaction " + otherTxn.Txn.ID().String() + " is not transaction " + unsigned.Txn.ID().String()},
+		{"another multisig", []string{a, signedBy(keyfiles[1], otherPolicy, unsigned)}, "multisig " + otherAddr.String() + " is not multisig " + addr.String()},
+		{"more transactions", []string{a, signedBy(keyfiles[1], policy, unsigned, otherTxn)}, "holds 2 transactions and " + a + " holds 1"},
+		{"fewer transactions", []string{signedBy(keyfiles[1], policy, unsigned, otherTxn), b}, b + " holds 1 transactions and"},
+		{"second transaction", []string{signedBy(keyfiles[0], policy, unsigned, unsigned), signedBy(keyfiles[1], policy, unsigned, otherTxn)}, "cannot merge transaction 2 of"},
+		{"no multisig in a later file", []string{a, saltedMultisigTestTxnFile(t, unsigned)}, "transaction holds no multisig"},
+		{"no multisig in the first file", []string{saltedMultisigTestTxnFile(t, unsigned), b}, "transaction holds no multisig"},
+		{"Sig in a later file", []string{b, saltedMultisigTestTxnFile(t, withSig)}, "transaction holds a signature that is not a multisig"},
+		{"Sig in the first file", []string{saltedMultisigTestTxnFile(t, withSig), b}, "transaction holds a signature that is not a multisig"},
+		{"version 1 multisig", []string{a, saltedMultisigTestTxnFile(t, withVersion1)}, "multisig version 1 is not version 2"},
+		{"no first file", []string{none, a}, "cannot read transactions from " + none},
+		{"no later file", []string{a, b, none}, "cannot read transactions from " + none},
+	} {
+		outfile := filepath.Join(dir, "refused.msgp")
+		require.ErrorContains(t, runMultisigSaltedMerge(tc.txfiles, outfile), tc.want, tc.name)
 		require.NoFileExists(t, outfile, tc.name)
 	}
 }

@@ -42,6 +42,8 @@ var (
 	multisigSaltedNewOutfile   string
 
 	multisigSaltedSign multisigSaltedSignOptions
+
+	multisigSaltedMergeOutfile string
 )
 
 type multisigSaltedSignOptions struct {
@@ -91,10 +93,25 @@ algokey multisig salted new created.`,
 	},
 }
 
+var multisigSaltedMergeCmd = &cobra.Command{
+	Use:   "merge TXFILE TXFILE...",
+	Short: "Merge the signatures that members of a version 2 multisig added to copies of a file",
+	Long: `Merge transaction files that members of a version 2 multisig signed apart: the output
+holds each transaction once, with the signatures of all the files. The files hold the same
+transactions in the same order, under the same multisig.
+
+Where two files hold a signature of the same member, the one of the file named first is kept.`,
+	Args: cobra.MinimumNArgs(2),
+	Run: func(cmd *cobra.Command, args []string) {
+		exitOnError(runMultisigSaltedMerge(args, multisigSaltedMergeOutfile))
+	},
+}
+
 func init() {
 	multisigCmd.AddCommand(multisigSaltedCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedNewCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedSignCmd)
+	multisigSaltedCmd.AddCommand(multisigSaltedMergeCmd)
 
 	multisigSaltedNewCmd.Flags().Uint64VarP(&multisigSaltedNewThreshold, "threshold", "T", 0, "Weight that the signing members must reach; required")
 	multisigSaltedNewCmd.Flags().StringVarP(&multisigSaltedNewOutfile, "outfile", "o", "", "Multisig output filename")
@@ -109,6 +126,9 @@ func init() {
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.outfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "txfile")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "outfile")
+
+	multisigSaltedMergeCmd.Flags().StringVarP(&multisigSaltedMergeOutfile, "outfile", "o", "", "Transaction output filename")
+	mustMarkFlagRequired(multisigSaltedMergeCmd, "outfile")
 }
 
 func runMultisigSaltedNew(threshold uint64, members []string, outfile string, out, warnings io.Writer) error {
@@ -197,19 +217,13 @@ func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error)
 // of stxn.Msig that holds the address of the key. A transaction without a signature gets policy
 // as its multisig first.
 func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.MultisigSig, stxn *transactions.SignedTxn) error {
-	if !stxn.Sig.Blank() || !stxn.Lsig.Blank() || !stxn.SKsig.Blank() {
-		return errors.New("transaction holds a signature that is not a multisig")
-	}
-	msig := stxn.Msig
-	if msig.Blank() {
+	if !stxn.HasSignature() {
 		if policy.Blank() {
 			return errors.New("transaction holds no multisig, give one with --policy")
 		}
-		msig = policy
-	} else if err := checkSaltedMultisig(msig); err != nil {
-		return err
+		stxn.Msig = policy
 	}
-	addr, err := msig.Address()
+	addr, err := saltedMultisigAddress(*stxn)
 	if err != nil {
 		return err
 	}
@@ -225,7 +239,7 @@ func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.Multis
 	}
 
 	member := crypto.PublicKey(hctx.signing.Public.address())
-	if !slices.ContainsFunc(msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
+	if !slices.ContainsFunc(stxn.Msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
 		return fmt.Errorf("the key has address %s, which is not a member of multisig %s", basics.Address(member), addr)
 	}
 	sksig, err := signSalted(hctx, stxn.Txn)
@@ -234,17 +248,80 @@ func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.Multis
 	}
 
 	// The subsigs of policy are shared by the transactions of a file.
-	msig.Subsigs = slices.Clone(msig.Subsigs)
-	for i := range msig.Subsigs {
-		if msig.Subsigs[i].Key == member {
-			msig.Subsigs[i].SKsig = sksig
+	subsigs := slices.Clone(stxn.Msig.Subsigs)
+	for i := range subsigs {
+		if subsigs[i].Key == member {
+			subsigs[i].SKsig = sksig
 		}
 	}
-	stxn.Msig = msig
+	stxn.Msig.Subsigs = subsigs
 	// A sender that is not the multisig is an account rekeyed to it.
 	stxn.AuthAddr = basics.Address{}
 	if stxn.Txn.Sender != addr {
 		stxn.AuthAddr = addr
+	}
+	return nil
+}
+
+// saltedMultisigAddress returns the address of the version 2 multisig that stxn holds as its
+// only signature.
+func saltedMultisigAddress(stxn transactions.SignedTxn) (basics.Address, error) {
+	if !stxn.Sig.Blank() || !stxn.Lsig.Blank() || !stxn.SKsig.Blank() {
+		return basics.Address{}, errors.New("transaction holds a signature that is not a multisig")
+	}
+	if stxn.Msig.Blank() {
+		return basics.Address{}, errors.New("transaction holds no multisig")
+	}
+	if err := checkSaltedMultisig(stxn.Msig); err != nil {
+		return basics.Address{}, err
+	}
+	return stxn.Msig.Address()
+}
+
+func runMultisigSaltedMerge(txfiles []string, outfile string) error {
+	merged, err := readSignedTxns(txfiles[0])
+	if err != nil {
+		return err
+	}
+	for _, txfile := range txfiles[1:] {
+		stxns, err := readSignedTxns(txfile)
+		if err != nil {
+			return err
+		}
+		if len(stxns) != len(merged) {
+			return fmt.Errorf("%s holds %d transactions and %s holds %d", txfile, len(stxns), txfiles[0], len(merged))
+		}
+		for i := range stxns {
+			if err = mergeSaltedMultisigTxn(&merged[i], stxns[i]); err != nil {
+				return fmt.Errorf("cannot merge transaction %d of %s into the one of %s: %w", i+1, txfile, txfiles[0], err)
+			}
+		}
+	}
+	return writeSignedTxns(outfile, merged)
+}
+
+// mergeSaltedMultisigTxn gives dst the SKsigs of src in the subsigs where dst has none. Both
+// hold the same transaction under the same version 2 multisig.
+func mergeSaltedMultisigTxn(dst *transactions.SignedTxn, src transactions.SignedTxn) error {
+	dstAddr, err := saltedMultisigAddress(*dst)
+	if err != nil {
+		return err
+	}
+	srcAddr, err := saltedMultisigAddress(src)
+	if err != nil {
+		return err
+	}
+	if src.Txn.ID() != dst.Txn.ID() {
+		return fmt.Errorf("transaction %s is not transaction %s", src.Txn.ID(), dst.Txn.ID())
+	}
+	// Multisigs with one address have the same subsigs in the same order.
+	if srcAddr != dstAddr {
+		return fmt.Errorf("multisig %s is not multisig %s", srcAddr, dstAddr)
+	}
+	for i := range dst.Msig.Subsigs {
+		if dst.Msig.Subsigs[i].SKsig.Blank() {
+			dst.Msig.Subsigs[i].SKsig = src.Msig.Subsigs[i].SKsig
+		}
 	}
 	return nil
 }
