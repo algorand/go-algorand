@@ -76,7 +76,6 @@ assets
 *.test
 
 index.html
-!docs/opcode-explorer/index.html
 
 # test summary
 testresults.json

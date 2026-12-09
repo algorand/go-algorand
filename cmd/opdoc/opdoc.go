@@ -582,11 +582,14 @@ func main() {
 	}
 	tealtm.Close()
 
+	specs := make([]*LanguageSpec, 0, docVersion)
 	for v := uint64(1); v <= docVersion; v++ {
+		spec := buildLanguageSpec(opGroups, stackTypes, v)
+		specs = append(specs, spec)
 		langspecjs := create(fmt.Sprintf("langspec_v%d.json", v))
 		enc := json.NewEncoder(langspecjs)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(buildLanguageSpec(opGroups, stackTypes, v)); err != nil {
+		if err := enc.Encode(spec); err != nil {
 			fmt.Fprintf(os.Stderr, "error encoding langspec JSON for version %d: %v\n", v, err)
 			os.Exit(1)
 		}
@@ -611,4 +614,16 @@ func main() {
 			appendix.Close()
 		}
 	}
+
+	sources, err := opSources(".")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error finding opcode implementations: %v\n", err)
+		os.Exit(1)
+	}
+	explorer := create("opcode-explorer.html")
+	if err := writeExplorer(explorer, specs, sources); err != nil {
+		fmt.Fprintf(os.Stderr, "error creating opcode-explorer.html: %v\n", err)
+		os.Exit(1)
+	}
+	explorer.Close()
 }
