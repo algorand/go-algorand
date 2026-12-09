@@ -354,6 +354,13 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	require.Equal(t, "o", multisigSaltedPruneCmd.Flags().Lookup("outfile").Shorthand)
 	require.Error(t, multisigSaltedPruneCmd.Args(multisigSaltedPruneCmd, nil))
 
+	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "plan"})
+	require.NoError(t, err)
+	require.Same(t, multisigSaltedPlanCmd, cmd)
+	require.Equal(t, "p", multisigSaltedPlanCmd.Flags().Lookup("policy").Shorthand)
+	require.Error(t, multisigSaltedPlanCmd.Args(multisigSaltedPlanCmd, nil))
+	require.Contains(t, multisigSaltedPlanCmd.Long, "ml-dsa-87 (m8)")
+
 	// The bare command is still the version 1 signer.
 	cmd, _, err = rootCmd.Find([]string{"multisig"})
 	require.NoError(t, err)
@@ -1058,6 +1065,157 @@ func TestMultisigSaltedPruneGroupedTxn(t *testing.T) {
 	require.NoError(t, err)
 	size := len(protocol.Encode(&pruned[0].Msig))
 	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 1 (threshold 1), fee 0 microAlgos (needs %d, which its group pays together)\n", grouped.Txn.ID(), size, saltedMultisigTestFee(size)), report.String())
+}
+
+// TestMultisigSaltedPlan plans the signing paths of a 2-of-3 with two Ed25519 members and a
+// Falcon-1024 one, and of an 8-of-9 of Falcon-1024 members.
+func TestMultisigSaltedPlan(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	_, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeFalcon1024, protocol.SigSchemeEd25519)
+	policy, _ := saltedMultisigTestPolicy(t, 2, members...)
+	plan := func(policy string, schemes ...string) string {
+		var out bytes.Buffer
+		require.NoError(t, runMultisigSaltedPlan(policy, schemes, &out), schemes)
+		return out.String()
+	}
+
+	// 7 bytes more than the 380 of the multisig that the two Ed25519 members sign in
+	// TestMultisigSaltedPrune: the plan counts 6 bytes for the salt of each SKsig, and the
+	// salts of these two members take 5 bytes together.
+	require.Equal(t, "Multisig: at most 387 bytes (the protocol allows 27050)\nFee: at most 1039 microAlgos for a payment (39 for the multisig)\n", plan(policy, "ed", "ed"))
+
+	// A Falcon-1024 signature costs two minimum fees, more than the bytes of the multisig.
+	want := "Multisig: at most 3509 bytes (the protocol allows 27050)\nFee: at most 3000 microAlgos for a payment (2000 for the multisig)\n"
+	require.Equal(t, want, plan(policy, "ed", "f1"))
+	// A scheme goes by its name in any case or by its tag, and the order does not matter.
+	require.Equal(t, want, plan(policy, "falcon-1024", "ed25519"))
+	require.Equal(t, want, plan(policy, "ED25519", "Falcon-1024"))
+
+	schemes := make([]protocol.SigScheme, 9)
+	eight := make([]string, 8)
+	for i := range schemes {
+		schemes[i] = protocol.SigSchemeFalcon1024
+	}
+	for i := range eight {
+		eight[i] = "f1"
+	}
+	_, members = saltedMultisigTestMembers(t, t.TempDir(), schemes...)
+	policy, _ = saltedMultisigTestPolicy(t, 8, members...)
+	// The bytes cost more than the two minimum fees of a Falcon-1024 signature.
+	require.Equal(t, "Multisig: at most 26364 bytes (the protocol allows 27050)\nFee: at most 3637 microAlgos for a payment (2637 for the multisig)\n", plan(policy, eight...))
+
+	var out bytes.Buffer
+	err := runMultisigSaltedPlan(policy, append(eight, "f1"), &out)
+	require.EqualError(t, err, "the multisig can take 29614 bytes with these signatures, and the protocol allows 27050")
+	require.Empty(t, out.String())
+}
+
+// TestMultisigSaltedPlanBoundsSigned checks, for a member of each scheme, that the planned
+// size and fee are at least those of the multisig that the member signs, and that the size
+// is larger only by the salt of the SKsig where the scheme's signatures have one size.
+func TestMultisigSaltedPlanBoundsSigned(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := saltedMultisigProto()
+	for _, n := range sigSchemeNames {
+		keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), n.scheme)
+		policy, addr := saltedMultisigTestPolicy(t, 1, members...)
+		signed, err := readSignedTxns(saltedMultisigTestSignAll(t, policy, keyfiles, saltedTestTxn(addr)))
+		require.NoError(t, err)
+		require.NoError(t, saltedMultisigTestVerify(signed[0]), n.name)
+		sksig := signed[0].Msig.Subsigs[0].SKsig
+
+		msig, err := readSaltedMultisigPolicy(policy)
+		require.NoError(t, err)
+		ops := sigSchemeOpsByScheme[n.scheme]
+		planned := transactions.SaltedKeySig{Scheme: n.scheme, Salt: math.MaxUint8, PublicKey: make([]byte, ops.publicKeySize()), Signature: make([]byte, ops.maxSignatureSize())}
+		size, fee, _, err := planSaltedMultisig(proto, msig, []transactions.SaltedKeySig{planned})
+		require.NoError(t, err)
+		// The plan leaves the multisig it is given without signatures.
+		require.True(t, msig.Subsigs[0].SKsig.Blank())
+
+		_, needed, err := saltedMultisigTxnFee(proto, signed[0])
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, fee, needed.Raw, n.name)
+
+		// The encoding of a salt takes no byte for 0, and 5 or 6 with its name otherwise.
+		saltBytes := len(protocol.Encode(&planned)) - len(protocol.Encode(&transactions.SaltedKeySig{Scheme: n.scheme, Salt: sksig.Salt, PublicKey: planned.PublicKey, Signature: planned.Signature}))
+		require.Contains(t, []int{0, 1, 6}, saltBytes, n.name)
+		signedSize := len(protocol.Encode(&signed[0].Msig))
+		switch n.scheme {
+		case protocol.SigSchemeFalcon1024, protocol.SigSchemeFalcon512:
+			require.GreaterOrEqual(t, size, signedSize+saltBytes, n.name)
+			require.Less(t, len(sksig.Signature), int(ops.maxSignatureSize()), n.name)
+		default:
+			require.Equal(t, signedSize+saltBytes, size, n.name)
+			require.Len(t, sksig.Signature, int(ops.maxSignatureSize()), n.name)
+		}
+		require.Len(t, sksig.PublicKey, int(ops.publicKeySize()), n.name)
+	}
+}
+
+// TestSigSchemeSizesAreTheProtocols checks that the sizes algokey plans with are the largest
+// that nodes accept for each scheme: one byte more is refused for its size.
+func TestSigSchemeSizesAreTheProtocols(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	msg := saltedTestTxn(basics.Address{}).Txn
+	require.Len(t, sigSchemeOpsByScheme, len(sigSchemeNames))
+	for scheme, ops := range sigSchemeOpsByScheme {
+		sksig := transactions.SaltedKeySig{Scheme: scheme, PublicKey: make([]byte, ops.publicKeySize()), Signature: make([]byte, ops.maxSignatureSize())}
+		require.NotContains(t, sksig.Verify(proto, msg, sksig.Address()).Error(), "too large", "scheme %q", scheme)
+
+		sksig.Signature = make([]byte, ops.maxSignatureSize()+1)
+		require.ErrorContains(t, sksig.Verify(proto, msg, sksig.Address()),
+			fmt.Sprintf("salted-key signature field too large for scheme: signature size %d, max %d", ops.maxSignatureSize()+1, ops.maxSignatureSize()), "scheme %q", scheme)
+
+		sksig.Signature = make([]byte, ops.maxSignatureSize())
+		sksig.PublicKey = make([]byte, ops.publicKeySize()+1)
+		require.ErrorContains(t, sksig.Verify(proto, msg, sksig.Address()),
+			fmt.Sprintf("salted-key signature field too large for scheme: public key size %d, max %d", ops.publicKeySize()+1, ops.publicKeySize()), "scheme %q", scheme)
+	}
+}
+
+// TestMultisigSaltedPlanRefusals has one case for each reason plan refuses, besides the
+// size.
+func TestMultisigSaltedPlanRefusals(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	a := basics.Address(saltedMultisigTestKey(0)).String()
+	b := basics.Address(saltedMultisigTestKey(1)).String()
+	c := basics.Address(saltedMultisigTestKey(2)).String()
+	// Weights 1, 3 and 1.
+	policy, _ := saltedMultisigTestPolicy(t, 4, a, b+":3", c)
+	none := filepath.Join(dir, "none.msig")
+
+	var out bytes.Buffer
+	for _, tc := range []struct {
+		name    string
+		policy  string
+		schemes []string
+		want    string
+	}{
+		{"one signature", policy, []string{"ed"}, "1 members weigh at most 3 together, below the threshold 4"},
+		{"more signatures than members", policy, []string{"ed", "ed", "ed", "ed"}, "4 signatures are more than the 3 members of the multisig"},
+		{"no scheme", policy, []string{"ed", "rsa"}, `signature scheme not supported: "rsa"`},
+		{"unknown tag", policy, []string{"ed", "zz"}, `signature scheme not supported: "zz"`},
+		{"LogicSig tag", policy, []string{"ed", "ls"}, `signature scheme not supported: "ls"`},
+		{"no policy", none, []string{"ed", "ed"}, "cannot read multisig from " + none},
+	} {
+		require.ErrorContains(t, runMultisigSaltedPlan(tc.policy, tc.schemes, &out), tc.want, tc.name)
+		require.Empty(t, out.String(), tc.name)
+	}
+
+	// Two signatures reach the threshold with the heaviest member, whatever their schemes.
+	require.NoError(t, runMultisigSaltedPlan(policy, []string{"ed", "m8"}, &out))
+	require.NoError(t, runMultisigSaltedPlan(policy, []string{"ed", "ed", "ed"}, &out))
 }
 
 // TestSaltedMultisigProto checks that sizes and fees come from a protocol that has version 2

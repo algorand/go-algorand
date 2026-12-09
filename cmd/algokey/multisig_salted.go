@@ -17,6 +17,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,8 @@ var (
 
 	multisigSaltedPruneTxfile  string
 	multisigSaltedPruneOutfile string
+
+	multisigSaltedPlanPolicy string
 )
 
 type multisigSaltedSignOptions struct {
@@ -132,12 +135,34 @@ of the future one while the current one has no version 2 multisig.`,
 	},
 }
 
+var multisigSaltedPlanCmd = &cobra.Command{
+	Use:   "plan SCHEME...",
+	Short: "Tell the largest size and fee of a version 2 multisig before its members sign",
+	Long: `Tell how large the version 2 multisig of a transaction can get, and the fee it then needs,
+when members with keys of the named signature schemes sign it. Name one scheme for each member
+that signs, and twice for a member that the multisig lists twice:
+` + saltedSchemeNames + `.
+
+The size and the fee do not depend on which members sign. The weight does, and a multisig does
+not name the schemes of its members, so plan refuses a number of signatures only when not even
+the heaviest members reach the threshold with it.
+
+The signatures of some schemes vary in size: algokey multisig salted prune tells the size and
+the fee of the signed transaction. Sizes and fees are those of the current consensus protocol,
+or of the future one while the current one has no version 2 multisig.`,
+	Args: cobra.MinimumNArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		exitOnError(runMultisigSaltedPlan(multisigSaltedPlanPolicy, args, os.Stdout))
+	},
+}
+
 func init() {
 	multisigCmd.AddCommand(multisigSaltedCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedNewCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedSignCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedMergeCmd)
 	multisigSaltedCmd.AddCommand(multisigSaltedPruneCmd)
+	multisigSaltedCmd.AddCommand(multisigSaltedPlanCmd)
 
 	multisigSaltedNewCmd.Flags().Uint64VarP(&multisigSaltedNewThreshold, "threshold", "T", 0, "Weight that the signing members must reach; required")
 	multisigSaltedNewCmd.Flags().StringVarP(&multisigSaltedNewOutfile, "outfile", "o", "", "Multisig output filename")
@@ -160,6 +185,9 @@ func init() {
 	multisigSaltedPruneCmd.Flags().StringVarP(&multisigSaltedPruneOutfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedPruneCmd, "txfile")
 	mustMarkFlagRequired(multisigSaltedPruneCmd, "outfile")
+
+	multisigSaltedPlanCmd.Flags().StringVarP(&multisigSaltedPlanPolicy, "policy", "p", "", "Multisig input filename")
+	mustMarkFlagRequired(multisigSaltedPlanCmd, "policy")
 }
 
 func runMultisigSaltedNew(threshold uint64, members []string, outfile string, out, warnings io.Writer) error {
@@ -443,10 +471,9 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 			size, proto.MaxMultisigV2Size, weight, stxn.Msig.Threshold, err)
 	}
 
-	usage, fee := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD([]transactions.SignedTxn{*stxn}), proto)
-	needed, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
-	if overflow {
-		return "", errors.New("the fee that the transaction needs overflows")
+	fee, needed, err := saltedMultisigTxnFee(proto, *stxn)
+	if err != nil {
+		return "", err
 	}
 	// The transactions of a group pay their fees together, and the file may not hold them all.
 	grouped := ""
@@ -457,6 +484,89 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 	}
 	return fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight %d (threshold %d), fee %d microAlgos (needs %d%s)\n",
 		stxn.Txn.ID(), size, weight, stxn.Msig.Threshold, fee.Raw, needed.Raw, grouped), nil
+}
+
+// saltedMultisigTxnFee returns the fee that stxn pays and the fee that nodes ask of it when it
+// is in no group.
+func saltedMultisigTxnFee(proto config.ConsensusParams, stxn transactions.SignedTxn) (fee, needed basics.MicroAlgos, err error) {
+	usage, fee := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD([]transactions.SignedTxn{stxn}), proto)
+	needed, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	if overflow {
+		return fee, needed, errors.New("the fee that the transaction needs overflows")
+	}
+	return fee, needed, nil
+}
+
+func runMultisigSaltedPlan(policy string, schemes []string, out io.Writer) error {
+	msig, err := readSaltedMultisigPolicy(policy)
+	if err != nil {
+		return err
+	}
+	sksigs := make([]transactions.SaltedKeySig, len(schemes))
+	for i, name := range schemes {
+		var scheme protocol.SigScheme
+		if scheme, err = parseSigScheme(name); err != nil {
+			return err
+		}
+		ops, ok := sigSchemeOpsByScheme[scheme]
+		if !ok {
+			return fmt.Errorf("%w: %q", transactions.ErrSigSchemeNotSupported, name)
+		}
+		// The largest SKsig of the scheme. Its salt is not known before the member is, and
+		// the largest salt has the longest encoding.
+		sksigs[i] = transactions.SaltedKeySig{
+			Scheme:    scheme,
+			Salt:      math.MaxUint8,
+			PublicKey: make([]byte, ops.publicKeySize()),
+			Signature: make([]byte, ops.maxSignatureSize()),
+		}
+	}
+
+	proto := saltedMultisigProto()
+	size, fee, multisigFee, err := planSaltedMultisig(proto, msig, sksigs)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Multisig: at most %d bytes (the protocol allows %d)\nFee: at most %d microAlgos for a payment (%d for the multisig)\n",
+		size, proto.MaxMultisigV2Size, fee, multisigFee)
+	return err
+}
+
+// planSaltedMultisig returns the size of msig when its members sign with sksigs, the fee
+// that a payment then needs, and the part of that fee that the multisig adds. It refuses
+// sksigs that cannot authorize: too few for the threshold, or too large for proto.
+func planSaltedMultisig(proto config.ConsensusParams, msig transactions.MultisigSig, sksigs []transactions.SaltedKeySig) (size int, fee, multisigFee uint64, err error) {
+	if len(sksigs) > len(msig.Subsigs) {
+		return 0, 0, 0, fmt.Errorf("%d signatures are more than the %d members of the multisig", len(sksigs), len(msig.Subsigs))
+	}
+	// Neither the size nor the fee depends on which subsigs hold the SKsigs or on the order
+	// of the subsigs. The heaviest get them: no other members weigh more with as many SKsigs.
+	msig.Subsigs = slices.Clone(msig.Subsigs)
+	slices.SortStableFunc(msig.Subsigs, func(a, b transactions.MultisigSubsig) int {
+		return cmp.Compare(b.ExtraWeight, a.ExtraWeight)
+	})
+	for i := range sksigs {
+		msig.Subsigs[i].SKsig = sksigs[i]
+	}
+	if weight := saltedMultisigWeight(msig.Subsigs[:len(sksigs)]); weight < msig.Threshold {
+		return 0, 0, 0, fmt.Errorf("%d members weigh at most %d together, below the threshold %d", len(sksigs), weight, msig.Threshold)
+	}
+	size = len(protocol.Encode(&msig))
+	if uint64(size) > proto.MaxMultisigV2Size {
+		return 0, 0, 0, fmt.Errorf("the multisig can take %d bytes with these signatures, and the protocol allows %d", size, proto.MaxMultisigV2Size)
+	}
+
+	payment := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.PaymentTx}}
+	_, without, err := saltedMultisigTxnFee(proto, payment)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	payment.Msig = msig
+	_, with, err := saltedMultisigTxnFee(proto, payment)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return size, with.Raw, with.Raw - without.Raw, nil
 }
 
 // parseSaltedMultisigMember parses ADDRESS or ADDRESS:WEIGHT into a subsig without a signature.
