@@ -19,6 +19,7 @@ package transactions
 import (
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -108,6 +109,21 @@ func (msig MultisigSig) Signatures() int {
 		}
 	}
 	return sigs
+}
+
+// hasFieldBeyondVersion1 reports whether msig holds a field that version 1 does not have:
+// Salt, or ExtraWeight or SKsig in a subsig.
+func (msig MultisigSig) hasFieldBeyondVersion1() bool {
+	if msig.Salt != 0 {
+		return true
+	}
+	for i := range msig.Subsigs {
+		subsig := &msig.Subsigs[i]
+		if subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
+			return true
+		}
+	}
+	return false
 }
 
 const multiSigString = "MultisigAddr"
@@ -219,6 +235,12 @@ func MultisigAssemble(unisig []MultisigSig) (msig MultisigSig, err error) {
 		return
 	}
 
+	// The assembled multisig takes only the version 1 fields of unisig.
+	if slices.ContainsFunc(unisig, MultisigSig.hasFieldBeyondVersion1) {
+		err = errUnsupportedField
+		return
+	}
+
 	// check if all unisig match
 	for i := 1; i < len(unisig); i++ {
 		if unisig[0].Threshold != unisig[i].Threshold {
@@ -289,15 +311,9 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		return errInvalidAddress
 	}
 
-	// Version 1 has none of these fields, and nodes that predate them cannot decode one.
-	if sig.Salt != 0 {
+	// Nodes that predate the fields beyond version 1 cannot decode a multisig that holds one.
+	if sig.hasFieldBeyondVersion1() {
 		return errUnsupportedField
-	}
-	for i := range sig.Subsigs {
-		subsig := &sig.Subsigs[i]
-		if subsig.ExtraWeight != 0 || !subsig.SKsig.Blank() {
-			return errUnsupportedField
-		}
 	}
 
 	// check that we don't have too many multisig subsigs
@@ -323,6 +339,12 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 func MultisigAdd(unisig []MultisigSig, msig *MultisigSig) (err error) {
 	if len(unisig) < 1 || msig == nil {
 		err = errInvalidNumberOfSig
+		return
+	}
+
+	// Only the version 1 fields of unisig are compared with msig and added to it.
+	if msig.hasFieldBeyondVersion1() || slices.ContainsFunc(unisig, MultisigSig.hasFieldBeyondVersion1) {
+		err = errUnsupportedField
 		return
 	}
 
@@ -370,6 +392,12 @@ func MultisigAdd(unisig []MultisigSig, msig *MultisigSig) (err error) {
 
 // MultisigMerge merges two Multisigs msig1 and msig2 into msigt
 func MultisigMerge(msig1 MultisigSig, msig2 MultisigSig) (msigt MultisigSig, err error) {
+
+	// msigt takes only the version 1 fields of msig1 and msig2.
+	if msig1.hasFieldBeyondVersion1() || msig2.hasFieldBeyondVersion1() {
+		err = errUnsupportedField
+		return
+	}
 
 	// check if all parameters match
 	if msig1.Threshold != msig2.Threshold ||

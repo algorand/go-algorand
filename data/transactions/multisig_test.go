@@ -183,7 +183,7 @@ func oneOfN(t *testing.T, n int, msg crypto.Hashable) (crypto.Digest, MultisigSi
 }
 
 // TestMultisigFieldCount fails when MultisigSig or MultisigSubsig gains a field, as a
-// reminder that Blank, Equal and the version 1 checks of MultisigBatchPrep name fields
+// reminder that Blank, Equal and hasFieldBeyondVersion1 name fields
 // one by one. A field missing from Blank or Equal lets the verified transaction cache
 // take a multisig that sets it for one that does not. Add the field to them, and to
 // TestMultisigOlderNodesCannotDecode in the verify package, then change the counts.
@@ -235,6 +235,57 @@ func TestMultisigSubsigFields(t *testing.T) {
 			tc.change(&changed.Subsigs[i])
 			require.False(t, changed.Equal(msig), "%s in subsig %d", name, i)
 			require.ErrorIs(t, MultisigVerify(msg, addr, changed), tc.err, "%s in subsig %d", name, i)
+		}
+	}
+}
+
+// MultisigAssemble, MultisigAdd and MultisigMerge build their result from the version 1
+// fields. Given a multisig that holds any other field, they fail instead of dropping it.
+func TestMultisigHelpersRefuseOtherFields(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	secrets := make([]*crypto.SignatureSecrets, 2)
+	pks := make([]crypto.PublicKey, len(secrets))
+	for i := range secrets {
+		var s crypto.Seed
+		crypto.RandBytes(s[:])
+		secrets[i] = crypto.GenerateSignatureSecrets(s)
+		pks[i] = secrets[i].SignatureVerifier
+	}
+	addr, err := MultisigAddrGen(1, 2, pks)
+	require.NoError(t, err)
+	// one signature each, by the first key and by the second
+	sigs := make([]MultisigSig, len(secrets))
+	for i := range sigs {
+		sigs[i], err = MultisigSign(msg, addr, 1, 2, pks, *secrets[i])
+		require.NoError(t, err)
+	}
+	// combine runs the three helpers on a pair and returns their errors
+	combine := func(pair []MultisigSig) []error {
+		_, assembleErr := MultisigAssemble(pair)
+		_, mergeErr := MultisigMerge(pair[0], pair[1])
+		added := pair[0]
+		added.Subsigs = slices.Clone(pair[0].Subsigs)
+		return []error{assembleErr, mergeErr, MultisigAdd(pair[1:], &added)}
+	}
+	for _, err := range combine(sigs) {
+		require.NoError(t, err)
+	}
+
+	for name, change := range map[string]func(*MultisigSig){
+		"salt":         func(m *MultisigSig) { m.Salt = 1 },
+		"extra weight": func(m *MultisigSig) { m.Subsigs[1].ExtraWeight = 1 },
+		"sksig":        func(m *MultisigSig) { m.Subsigs[1].SKsig.Salt = 1 },
+	} {
+		// the field in the first of the pair, then in the second
+		for i := range sigs {
+			pair := slices.Clone(sigs)
+			pair[i].Subsigs = slices.Clone(sigs[i].Subsigs)
+			change(&pair[i])
+			for _, err := range combine(pair) {
+				require.ErrorIs(t, err, errUnsupportedField, "%s in multisig %d", name, i)
+			}
 		}
 	}
 }
