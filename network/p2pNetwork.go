@@ -1163,6 +1163,18 @@ func (n *P2PNetwork) unregisterPeerLocked(peer *wsPeer) {
 	}
 }
 
+// openPeerLocked returns a registered wsPeer of remotePeerID that has not started to close,
+// or nil. wsPeersToIDs holds every registered wsPeer, also one that a newer stream from the
+// same peer replaced in wsPeers. Call it under wsPeersLock.
+func (n *P2PNetwork) openPeerLocked(remotePeerID peer.ID) *wsPeer {
+	for wsp, id := range n.wsPeersToIDs {
+		if id == remotePeerID && wsp.didSignalClose.Load() == 0 {
+			return wsp
+		}
+	}
+	return nil
+}
+
 // peerRemoteClose called from wsPeer to report that it has closed
 func (n *P2PNetwork) peerRemoteClose(peer *wsPeer, reason disconnectReason) {
 	remotePeerID := peer.conn.(*wsPeerConnP2P).stream.Conn().RemotePeer()
@@ -1179,11 +1191,17 @@ func (n *P2PNetwork) removePeer(peer *wsPeer, remotePeerID peer.ID, reason disco
 	}
 	n.unregisterPeerLocked(peer)
 
-	// Unprotect while still holding wsPeersLock so we can't race with a new
-	// wsPeer insertion for the same remotePeerID between map deletion and
-	// unprotect.
 	if removed {
-		n.service.UnprotectPeer(remotePeerID)
+		if other := n.openPeerLocked(remotePeerID); other != nil {
+			// addPeer replaced other in wsPeers with peer and left it open. The remote
+			// peer still has that gossip stream, so other takes the entry back.
+			n.wsPeers[remotePeerID] = other
+		} else {
+			// Unprotect while still holding wsPeersLock so we can't race with a new
+			// wsPeer insertion for the same remotePeerID between map deletion and
+			// unprotect.
+			n.service.UnprotectPeer(remotePeerID)
+		}
 	}
 	n.wsPeersLock.Unlock()
 
