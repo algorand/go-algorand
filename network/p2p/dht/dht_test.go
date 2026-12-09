@@ -166,7 +166,8 @@ func TestDHTProviderNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	// The refused announcement goes first, so that it has been handled by the time the
 	// accepted one shows up in the store.
-	_, _ = disc.Advertise(ctx, "other")
+	_, err = disc.Advertise(ctx, "other")
+	require.NoError(t, err)
 	_, err = disc.Advertise(ctx, "gossip")
 	require.NoError(t, err)
 
