@@ -61,8 +61,8 @@ type RuntimeMetrics struct {
 	deadlock.Mutex
 }
 
-// NewRuntimeMetrics creates a RuntimeMetrics object, provided a list of metric names matching
-// names in Go's metrics.All(). Otherwise, a default list of runtime metrics will be used.
+// NewRuntimeMetrics collects the requested Go runtime metrics of kind uint64 or float64.
+// Unknown names are ignored. If no names are provided, the default list is used.
 func NewRuntimeMetrics(enabledMetrics ...string) *RuntimeMetrics {
 	enabled := make(map[string]bool)
 	if len(enabledMetrics) == 0 {
@@ -76,7 +76,11 @@ func NewRuntimeMetrics(enabledMetrics ...string) *RuntimeMetrics {
 	rm := &RuntimeMetrics{}
 	descs := metrics.All()
 	for _, desc := range descs {
-		if enabled[desc.Name] {
+		if !enabled[desc.Name] {
+			continue
+		}
+		switch desc.Kind {
+		case metrics.KindUint64, metrics.KindFloat64:
 			rm.descriptions = append(rm.descriptions, desc)
 			rm.samples = append(rm.samples, metrics.Sample{Name: desc.Name})
 		}
