@@ -1180,7 +1180,7 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 		return
 	}
 
-	if partial.Version == 0 && partial.Threshold == 0 && len(partial.Subsigs) == 0 {
+	if partial.MsgIsZero() {
 		// We weren't given a partial multisig, so create a new one
 
 		// Look up the preimage in the database
@@ -1271,7 +1271,7 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 		return
 	}
 
-	if partial.Version == 0 && partial.Threshold == 0 && len(partial.Subsigs) == 0 {
+	if partial.MsgIsZero() {
 		// We weren't given a partial multisig, so create a new one
 
 		// Look up the preimage in the database
