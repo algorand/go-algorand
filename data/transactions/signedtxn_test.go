@@ -17,6 +17,8 @@
 package transactions
 
 import (
+	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -288,16 +290,28 @@ func TestMultisigV2Fee(t *testing.T) {
 		return fee
 	}
 	require.NotZero(t, bytesFee(1))
-	// length is the size of the canonical encoding of a multisig, and sizeFee what its bytes pay.
+	// length is the size of the canonical encoding of a multisig. priced is the size that pays:
+	// that of the encoding once every SKsig of a known scheme holds a signature of the maximum
+	// size of its scheme, unless it holds a longer one. sizeFee is what those bytes pay.
 	length := func(msig MultisigSig) int {
 		return len(protocol.Encode(&msig))
 	}
+	priced := func(msig MultisigSig) int {
+		msig.Subsigs = slices.Clone(msig.Subsigs)
+		for i := range msig.Subsigs {
+			sksig := &msig.Subsigs[i].SKsig
+			if scheme, ok := sigSchemes[sksig.Scheme]; ok && len(sksig.Signature) < scheme.maxSignatureSize() {
+				sksig.Signature = make([]byte, scheme.maxSignatureSize())
+			}
+		}
+		return length(msig)
+	}
 	sizeFee := func(msig MultisigSig) basics.Micros {
-		return bytesFee(length(msig))
+		return bytesFee(priced(msig))
 	}
 
 	// signed is a subsig that holds an SKsig, unsigned one that does not. The charge reads the
-	// scheme of an SKsig and the length of the encoding, so the SKsigs hold nothing else.
+	// scheme of an SKsig and the lengths of its fields, so the SKsigs hold nothing else.
 	signed := func(scheme protocol.SigScheme) MultisigSubsig {
 		return MultisigSubsig{Key: crypto.PublicKey{1}, SKsig: SaltedKeySig{Scheme: scheme}}
 	}
@@ -306,17 +320,17 @@ func TestMultisigV2Fee(t *testing.T) {
 	multisig := func(subsigs ...MultisigSubsig) MultisigSig {
 		return MultisigSig{Version: 2, Threshold: 1, Subsigs: subsigs}
 	}
-	// sized is a multisig that holds one SKsig of scheme and encodes to size bytes: the
-	// Signature of the SKsig is filler of the length that it takes.
+	// sized is a multisig that holds one SKsig of scheme and pays for size bytes: the
+	// PublicKey of the SKsig is filler of the length that it takes.
 	sized := func(scheme protocol.SigScheme, size int) MultisigSig {
 		msig := multisig(signed(scheme))
 		sksig := &msig.Subsigs[0].SKsig
 		// The first pass overshoots by the name and the length prefix of the field, and the
 		// second takes them back.
 		for range 2 {
-			sksig.Signature = make([]byte, max(0, len(sksig.Signature)+size-length(msig)))
+			sksig.PublicKey = make([]byte, max(0, len(sksig.PublicKey)+size-priced(msig)))
 		}
-		require.Equal(t, size, length(msig))
+		require.Equal(t, size, priced(msig))
 		return msig
 	}
 	// direct authorizes with the multisig, delegated with a LogicSig that the multisig signed.
@@ -329,12 +343,22 @@ func TestMultisigV2Fee(t *testing.T) {
 	base := SignedTxn{}.FeeFactor(proto)
 
 	// Each byte of the encoding pays PerByteTxnSurcharge, from the first. An SKsig of an unknown
-	// scheme, which verification rejects, pays nothing of its own.
+	// scheme, which verification rejects, pays nothing of its own, and its signature pays for
+	// the bytes that it holds.
 	unknown := protocol.SigScheme{'x', '1'}
 	big := sized(unknown, 6000)
 	require.Equal(t, base+bytesFee(200), direct(sized(unknown, 200)).FeeFactor(proto))
 	require.Equal(t, base+bytesFee(6000), direct(big).FeeFactor(proto))
 	require.Equal(t, base+bytesFee(6000), delegated(big).FeeFactor(proto))
+	big.Subsigs[0].SKsig.Signature = make([]byte, 10)
+	require.Equal(t, base+bytesFee(length(big)), direct(big).FeeFactor(proto))
+	big.Subsigs[0].SKsig.Signature = nil
+
+	// sigFieldLength is the length that the encoder gives the sig field, at each header size.
+	for _, n := range []int{0, 1, math.MaxUint8, math.MaxUint8 + 1, math.MaxUint16, math.MaxUint16 + 1} {
+		sksig := SaltedKeySig{Signature: make([]byte, n)}
+		require.Equal(t, len(protocol.Encode(&sksig))-len(protocol.Encode(&SaltedKeySig{})), sigFieldLength(n), n)
+	}
 
 	var dearest protocol.SigScheme
 	for scheme := range sigSchemes {
@@ -356,19 +380,37 @@ func TestMultisigV2Fee(t *testing.T) {
 			require.Equal(t, alone, direct(sized(scheme, n)).FeeFactor(proto), scheme)
 			require.Equal(t, base+bytesFee(n+1), direct(sized(scheme, n+1)).FeeFactor(proto), scheme)
 		}
+
+		// The signature of an SKsig pays for the maximum size of its scheme, whether it holds
+		// nothing, part of it or all of it, so that the fee is known before signing. A longer
+		// one pays for its bytes. The PublicKey of over is filler: with it the bytes cost more
+		// than the scheme.
+		over := multisig(signed(scheme))
+		sksig := &over.Subsigs[0].SKsig
+		sksig.PublicKey = make([]byte, int(fee/proto.PerByteTxnSurcharge))
+		sigMax := sigSchemes[scheme].maxSignatureSize()
+		sksig.Signature = make([]byte, sigMax)
+		atMax := base + bytesFee(length(over))
+		require.Greater(t, atMax, alone, scheme)
+		for _, n := range []int{0, 1, math.MaxUint8, math.MaxUint8 + 1, sigMax} {
+			sksig.Signature = make([]byte, min(n, sigMax))
+			require.Equal(t, atMax, direct(over).FeeFactor(proto), "%s, signature of %d bytes", scheme, n)
+			require.Equal(t, atMax, delegated(over).FeeFactor(proto), "%s, signature of %d bytes", scheme, n)
+		}
+		sksig.Signature = make([]byte, sigMax+1)
+		require.Equal(t, base+bytesFee(length(over)), direct(over).FeeFactor(proto), scheme)
+		require.Greater(t, direct(over).FeeFactor(proto), atMax, scheme)
 	}
 	dearestFee := SigSchemeFeeContribution(proto, dearest)
 	require.NotZero(t, dearestFee)
 
-	// Among SKsigs of several schemes the dearest sets the charge, wherever it stands.
-	var others []MultisigSubsig
-	for scheme := range sigSchemes {
-		if scheme != dearest {
-			others = append(others, signed(scheme))
-		}
-	}
-	first := multisig(append([]MultisigSubsig{signed(dearest)}, others...)...)
-	last := multisig(append(others, signed(dearest))...)
+	// Among SKsigs of two schemes the dearer sets the charge, wherever it stands, and the
+	// charge of the other does not add to it.
+	other := protocol.SigSchemeFalcon512
+	require.NotEqual(t, dearest, other)
+	require.NotZero(t, SigSchemeFeeContribution(proto, other))
+	first := multisig(signed(dearest), signed(other))
+	last := multisig(signed(other), signed(dearest))
 	require.Less(t, sizeFee(first), dearestFee)
 	require.Equal(t, base+dearestFee, direct(first).FeeFactor(proto))
 	require.Equal(t, base+dearestFee, direct(last).FeeFactor(proto))

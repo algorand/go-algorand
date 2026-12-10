@@ -466,21 +466,47 @@ func (msig MultisigSig) encodedLength() int {
 	return len(enc)
 }
 
+// sigFieldLength returns the encoded length of the sig field of an SKsig with n signature
+// bytes. It lets feeContribution charge an unsigned msig, as in simulation, like a signed one.
+func sigFieldLength(n int) int {
+	const name = 1 + len("sig")
+	switch {
+	case n == 0:
+		// An empty Signature is not encoded.
+		return 0
+	case n <= math.MaxUint8:
+		return name + 2 + n
+	case n <= math.MaxUint16:
+		return name + 3 + n
+	default:
+		return name + 5 + n
+	}
+}
+
 // feeContribution is the fee factor that a version 2 msig adds: PerByteTxnSurcharge for each
-// byte of its encoding, and at least SigSchemeFeeContribution of each SKsig, so that it costs
-// no less than an SKsig alone.
+// byte of its encoding with the signature of every SKsig at the maximum size of its scheme,
+// and at least SigSchemeFeeContribution of each SKsig, so that it costs no less than one alone.
 func (msig MultisigSig) feeContribution(proto config.ConsensusParams) basics.Micros {
 	// A protocol without transaction size pricing ignores the LMsig of a LogicSig that has no
 	// program. The MultisigV2Enabled check keeps such an LMsig from changing the fee.
 	if !proto.MultisigV2Enabled() || msig.Version != 2 {
 		return 0
 	}
-	fee, _ := proto.PerByteTxnSurcharge.MulInt(msig.encodedLength())
+	length := msig.encodedLength()
+	var floor basics.Micros
 	for i := range msig.Subsigs {
+		sksig := &msig.Subsigs[i].SKsig
 		// A blank SKsig has the zero Scheme, which contributes zero.
-		fee = max(fee, SigSchemeFeeContribution(proto, msig.Subsigs[i].SKsig.Scheme))
+		floor = max(floor, SigSchemeFeeContribution(proto, sksig.Scheme))
+		// Some schemes produce signatures whose length varies by a few bytes and is unknown
+		// until signing, while the fee is part of what is signed. So a signature is charged
+		// at its scheme's maximum length, which is the exact length for most schemes.
+		if scheme, ok := sigSchemes[sksig.Scheme]; ok {
+			length += max(0, sigFieldLength(scheme.maxSignatureSize())-sigFieldLength(len(sksig.Signature)))
+		}
 	}
-	return fee
+	fee, _ := proto.PerByteTxnSurcharge.MulInt(length)
+	return max(fee, floor)
 }
 
 // MultisigAdd adds unisig to an existing msig
