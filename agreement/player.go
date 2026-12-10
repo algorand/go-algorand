@@ -17,7 +17,9 @@
 package agreement
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/algorand/go-algorand/config"
@@ -596,6 +598,10 @@ func (p *player) partitioned() bool {
 // payset. If no proposal-value from the payload's original period and
 // proposer is waiting for a payload, it does not hash the payload either.
 //
+// A proposal-value stops waiting once a payload with its EncodingDigest is
+// decoded here, whether or not that payload fills its blockAssembler (see
+// blockAssembler.decodeAttempted).
+//
 // It refuses a payload of any round but p.Round and p.Round+1. The
 // proposalManager would send it to the proposalStore of p.Round+1, where it
 // matches nothing.
@@ -609,7 +615,16 @@ func (p *player) decodePayloadIfWanted(r routerHandle, deferred unauthenticatedP
 	if len(ce.EncodingDigests) == 0 {
 		return unauthenticatedProposal{}, fmt.Errorf("proposalStore: no proposal-value from period %d proposer %v wants a payload", deferred.OriginalPeriod, deferred.OriginalProposer)
 	}
-	return decodeDeferredPayload(deferred, ce.EncodingDigests)
+	digest, err := payloadEncodingDigest(deferred.deferredPayload)
+	if err != nil {
+		return unauthenticatedProposal{}, err
+	}
+	if !slices.Contains(ce.EncodingDigests, digest) {
+		return unauthenticatedProposal{}, errors.New("proposalStore: payload encoding matches no proposal-value waiting for a payload")
+	}
+	qe.Decoding = digest
+	r.dispatch(*p, qe, proposalMachineRound, rnd, 0, 0)
+	return decodeDeferredPayload(deferred)
 }
 
 func (p *player) handleMessageEvent(r routerHandle, e messageEvent) (actions []action) {

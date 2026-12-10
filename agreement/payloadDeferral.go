@@ -17,10 +17,10 @@
 package agreement
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 
 	"github.com/algorand/msgp/msgp"
 
@@ -147,7 +147,8 @@ func writeProposalEncoding(w io.Writer, encodedTransmittedPayload []byte) error 
 // payloadEncodingDigest computes proposalValue.EncodingDigest from a PP
 // message without decoding it: the hash that crypto.HashObj gives for the
 // decoded unauthenticatedProposal. A payload that is not canonically encoded
-// generally gets another digest, and then matches no proposal-value.
+// generally gets another digest. A proposer can vote for that digest, so
+// decodeDeferredPayload refuses such a payload after decoding it.
 func payloadEncodingDigest(encodedTransmittedPayload []byte) (crypto.Digest, error) {
 	h := crypto.NewHash()
 	h.Write([]byte(protocol.Payload))
@@ -159,33 +160,40 @@ func payloadEncodingDigest(encodedTransmittedPayload []byte) (crypto.Digest, err
 	return d, nil
 }
 
-// decodeDeferredPayload decodes the payload deferred holds, if its
-// EncodingDigest is one of wantedEncodingDigests, and fails otherwise without
-// decoding its payset.
+// decodeDeferredPayload decodes the payload deferred holds, payset included.
+// player.decodePayloadIfWanted calls it once it has matched the payload's
+// EncodingDigest with a proposal-value waiting for a payload.
 //
-// The digest it matched is of the bytes received, so it is not kept for
-// unauthenticatedProposal.value, which hashes the canonical encoding.
-func decodeDeferredPayload(deferred unauthenticatedProposal, wantedEncodingDigests []crypto.Digest) (unauthenticatedProposal, error) {
+// It decodes the bytes writeProposalEncoding writes, which are the bytes the
+// digest is of, and not the prior vote. Payloads with one EncodingDigest
+// therefore decode alike, which blockAssembler.decodeAttempted relies on.
+//
+// It refuses a payload that is not canonically encoded. The proposalStore
+// files a payload under unauthenticatedProposal.value, which hashes the
+// canonical encoding, so another encoding would fill the blockAssembler of a
+// proposal-value that did not ask for it. It can also decode to a proposal
+// that validation rejects (an empty slice where the canonical encoding gives
+// nil), which leaves that blockAssembler filled for the round.
+func decodeDeferredPayload(deferred unauthenticatedProposal) (unauthenticatedProposal, error) {
 	data := deferred.deferredPayload
-	digest, err := payloadEncodingDigest(data)
-	if err != nil {
+	var hashed bytes.Buffer
+	hashed.Grow(len(data))
+	if err := writeProposalEncoding(&hashed, data); err != nil {
 		return unauthenticatedProposal{}, err
 	}
-	if !slices.Contains(wantedEncodingDigests, digest) {
-		return unauthenticatedProposal{}, errors.New("proposalStore: payload encoding matches no proposal-value waiting for a payload")
-	}
-
-	var tp transmittedPayload
-	if err := protocol.Decode(data, &tp); err != nil {
+	var up unauthenticatedProposal
+	if err := protocol.Decode(hashed.Bytes(), &up); err != nil {
 		return unauthenticatedProposal{}, err
 	}
-	up := tp.unauthenticatedProposal
 	// The decoded fields must be the ones agreement read from the prefix.
 	if up.Round() != deferred.Round() || up.OriginalPeriod != deferred.OriginalPeriod || up.OriginalProposer != deferred.OriginalProposer {
 		return unauthenticatedProposal{}, errors.New("payload fields differ from its prefix")
 	}
 	if proposalCarriesInvalidTxn(up) {
 		return unauthenticatedProposal{}, errors.New("proposal payload carries a malformed transaction")
+	}
+	if !bytes.Equal(protocol.Encode(&up), hashed.Bytes()) {
+		return unauthenticatedProposal{}, errors.New("proposal payload is not canonically encoded")
 	}
 	up.receivedAt = deferred.receivedAt
 	return up, nil

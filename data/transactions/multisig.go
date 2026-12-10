@@ -19,6 +19,8 @@ package transactions
 import (
 	"errors"
 
+	"github.com/algorand/msgp/msgp"
+
 	"github.com/algorand/go-algorand/crypto"
 )
 
@@ -44,6 +46,23 @@ type MultisigSubsig struct {
 	Sig crypto.Signature `codec:"s"`  // may be either empty or a signature
 }
 
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message.
+// It is written by hand because the generated estimate counts Key and Sig in
+// full when they are empty and the encoding omits them, and MarshalMsg of
+// anything that holds subsigs allocates the estimate up front.
+//
+//msgp:size ignore MultisigSubsig
+func (z *MultisigSubsig) Msgsize() (s int) {
+	s = 1
+	if z.Key != (crypto.PublicKey{}) {
+		s += 3 + msgp.BytesPrefixSize + len(z.Key)
+	}
+	if z.Sig != (crypto.Signature{}) {
+		s += 2 + msgp.BytesPrefixSize + len(z.Sig)
+	}
+	return
+}
+
 // MultisigSig is the structure that holds multiple Subsigs
 type MultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
@@ -51,6 +70,20 @@ type MultisigSig struct {
 	Version   uint8            `codec:"v,required"`
 	Threshold uint8            `codec:"thr,required"`
 	Subsigs   []MultisigSubsig `codec:"subsig,allocbound=maxMultisig,required"`
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message.
+// It is written by hand so that each subsig is counted by MultisigSubsig.Msgsize: the generated
+// estimate counts every subsig's Key and Sig in full even when they are empty and omitted, and
+// MarshalMsg allocates the estimate up front.
+//
+//msgp:size ignore MultisigSig
+func (z *MultisigSig) Msgsize() (s int) {
+	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint8Size + 7 + msgp.ArrayHeaderSize
+	for i := range z.Subsigs {
+		s += z.Subsigs[i].Msgsize()
+	}
+	return
 }
 
 // MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
@@ -79,20 +112,20 @@ func (msig MultisigSig) Blank() bool {
 }
 
 // Preimage returns the version, threshold, and list of all public keys in a (partial) multisig address
-func (msig MultisigSig) Preimage() (version, threshold uint8, pks []crypto.PublicKey) {
-	pks = make([]crypto.PublicKey, len(msig.Subsigs))
-	for i, subsig := range msig.Subsigs {
+func (z MultisigSig) Preimage() (version, threshold uint8, pks []crypto.PublicKey) {
+	pks = make([]crypto.PublicKey, len(z.Subsigs))
+	for i, subsig := range z.Subsigs {
 		pks[i] = subsig.Key
 	}
-	return msig.Version, msig.Threshold, pks
+	return z.Version, z.Threshold, pks
 }
 
 // Signatures returns the actual number of signatures included in the
 // multisig. That is, the number of subsigs that are not blank.
-func (msig MultisigSig) Signatures() int {
+func (z MultisigSig) Signatures() int {
 	sigs := 0
-	for i := range msig.Subsigs {
-		if !msig.Subsigs[i].Sig.Blank() {
+	for i := range z.Subsigs {
+		if !z.Subsigs[i].Sig.Blank() {
 			sigs++
 		}
 	}
