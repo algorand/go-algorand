@@ -748,7 +748,7 @@ func newSaltedMultisig(proto config.ConsensusParams, threshold uint64, subsigs [
 	for salt := 0; salt <= math.MaxUint8; salt++ {
 		msig.Salt = basics.AddressSalt(salt)
 		// Only errSaltOnCurve depends on the salt.
-		err := checkSaltedMultisig(msig)
+		err := checkNewSaltedMultisig(msig)
 		if errors.Is(err, errSaltOnCurve) {
 			continue
 		}
@@ -784,9 +784,8 @@ func checkSaltedMultisigFits(proto config.ConsensusParams, msig transactions.Mul
 	return nil
 }
 
-// checkSaltedMultisig refuses a version 2 multisig that its members can never authorize with,
-// or whose address an Ed25519 key could sign for. Nodes see a multisig only when it spends,
-// so they cannot keep such an address from being funded.
+// checkSaltedMultisig refuses a version 2 multisig that nodes reject whoever signs it, or
+// whose members do not reach the threshold together.
 func checkSaltedMultisig(msig transactions.MultisigSig) error {
 	if msig.Version != 2 {
 		return fmt.Errorf("multisig version %d is not version 2", msig.Version)
@@ -797,14 +796,21 @@ func checkSaltedMultisig(msig transactions.MultisigSig) error {
 	if len(msig.Subsigs) > maxSaltedMultisigMembers {
 		return fmt.Errorf("%d members are more than the %d that a multisig can have", len(msig.Subsigs), maxSaltedMultisigMembers)
 	}
+	if weight := saltedMultisigWeight(msig.Subsigs); weight < msig.Threshold {
+		return fmt.Errorf("members weigh %d together, below the threshold %d", weight, msig.Threshold)
+	}
+	return nil
+}
+
+func checkNewSaltedMultisig(msig transactions.MultisigSig) error {
+	if err := checkSaltedMultisig(msig); err != nil {
+		return err
+	}
 	for i := range msig.Subsigs {
 		// No key has the zero address, so this member could never sign.
 		if msig.Subsigs[i].Key == (crypto.PublicKey{}) {
 			return fmt.Errorf("member %d has the zero address", i+1)
 		}
-	}
-	if weight := saltedMultisigWeight(msig.Subsigs); weight < msig.Threshold {
-		return fmt.Errorf("members weigh %d together, below the threshold %d", weight, msig.Threshold)
 	}
 
 	addr, err := msig.Address()

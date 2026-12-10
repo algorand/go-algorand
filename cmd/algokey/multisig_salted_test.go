@@ -98,7 +98,7 @@ func TestMultisigSaltedNew(t *testing.T) {
 	require.Equal(t, want, msig.Subsigs)
 	// With this threshold the address is a curve point for salts 0 and 1.
 	require.Equal(t, basics.AddressSalt(2), msig.Salt)
-	require.NoError(t, checkSaltedMultisig(msig))
+	require.NoError(t, checkNewSaltedMultisig(msig))
 
 	addr, err := msig.Address()
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func TestNewSaltedMultisigRefusals(t *testing.T) {
 	} {
 		msig, err := newSaltedMultisig(saltedMultisigProto(), tc.threshold, tc.subsigs)
 		require.NoError(t, err, tc.name)
-		require.NoError(t, checkSaltedMultisig(msig), tc.name)
+		require.NoError(t, checkNewSaltedMultisig(msig), tc.name)
 	}
 }
 
@@ -258,31 +258,133 @@ func TestNewSaltedMultisigSizeBound(t *testing.T) {
 	}
 }
 
-// TestCheckSaltedMultisig covers what newSaltedMultisig cannot produce: another version, and
-// a salt that puts the address on the Ed25519 curve.
+// saltedMultisigTestOnCurve returns msig with the lowest salt that puts its address on the
+// Ed25519 curve, which newSaltedMultisig never picks.
+func saltedMultisigTestOnCurve(t *testing.T, msig transactions.MultisigSig) transactions.MultisigSig {
+	t.Helper()
+	for msig.Salt = 0; ; msig.Salt++ {
+		addr, err := msig.Address()
+		require.NoError(t, err)
+		if !addr.IsOffEd25519Curve() {
+			return msig
+		}
+		require.Less(t, msig.Salt, basics.AddressSalt(math.MaxUint8), "no salt puts the address on the curve")
+	}
+}
+
+// TestCheckSaltedMultisig has the multisigs that newSaltedMultisig cannot produce. One that
+// nodes accept, with an empty subsig or an address on the Ed25519 curve, is refused when it is
+// created and not when it is read. One that nodes reject whoever signs is refused by both.
 func TestCheckSaltedMultisig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	msig, err := newSaltedMultisig(saltedMultisigProto(), 2, saltedMultisigTestSubsigs(3))
 	require.NoError(t, err)
+	require.NoError(t, checkNewSaltedMultisig(msig))
 	require.NoError(t, checkSaltedMultisig(msig))
 
-	onCurve := msig
-	for onCurve.Salt = 0; ; onCurve.Salt++ {
-		addr, err := onCurve.Address()
-		require.NoError(t, err)
-		if !addr.IsOffEd25519Curve() {
-			break
-		}
-		require.Less(t, onCurve.Salt, basics.AddressSalt(math.MaxUint8), "no salt puts the address on the curve")
-	}
-	require.ErrorIs(t, checkSaltedMultisig(onCurve), errSaltOnCurve)
+	onCurve := saltedMultisigTestOnCurve(t, msig)
+	require.ErrorIs(t, checkNewSaltedMultisig(onCurve), errSaltOnCurve)
+	require.NoError(t, checkSaltedMultisig(onCurve))
 
+	emptySubsig := msig
+	emptySubsig.Subsigs = slices.Clone(msig.Subsigs)
+	emptySubsig.Subsigs[1].Key = crypto.PublicKey{}
+	require.EqualError(t, checkNewSaltedMultisig(emptySubsig), "member 2 has the zero address")
+	require.NoError(t, checkSaltedMultisig(emptySubsig))
+
+	rejected := map[string]transactions.MultisigSig{}
 	for _, version := range []uint8{0, 1, 3} {
 		other := msig
 		other.Version = version
-		require.EqualError(t, checkSaltedMultisig(other), fmt.Sprintf("multisig version %d is not version 2", version))
+		rejected[fmt.Sprintf("multisig version %d is not version 2", version)] = other
+	}
+	noThreshold, highThreshold, manySubsigs := msig, msig, msig
+	noThreshold.Threshold = 0
+	highThreshold.Threshold = 4
+	manySubsigs.Subsigs = saltedMultisigTestSubsigs(256)
+	rejected["threshold is zero"] = noThreshold
+	rejected["members weigh 3 together, below the threshold 4"] = highThreshold
+	rejected["256 members are more than the 255 that a multisig can have"] = manySubsigs
+	for want, other := range rejected {
+		require.EqualError(t, checkSaltedMultisig(other), want)
+		require.EqualError(t, checkNewSaltedMultisig(other), want)
+	}
+}
+
+// TestMultisigSaltedReadsWhatNodesAccept takes two multisigs that new refuses and nodes
+// accept through the commands that read one: a 1-of-2 whose second subsig is empty, and a
+// 2-of-2 whose address is on the Ed25519 curve. A spend is how funds leave such an address.
+func TestMultisigSaltedReadsWhatNodesAccept(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	keyfiles, members := saltedMultisigTestMembers(t, dir, protocol.SigSchemeEd25519, protocol.SigSchemeMLDSA44)
+	var keys []crypto.PublicKey
+	for _, member := range members {
+		addr, err := basics.UnmarshalChecksumAddress(member)
+		require.NoError(t, err)
+		keys = append(keys, crypto.PublicKey(addr))
+	}
+
+	emptySubsig := transactions.MultisigSig{Version: 2, Threshold: 1, Subsigs: []transactions.MultisigSubsig{{Key: keys[0]}, {}}}
+	for {
+		addr, err := emptySubsig.Address()
+		require.NoError(t, err)
+		if addr.IsOffEd25519Curve() {
+			break
+		}
+		emptySubsig.Salt++
+	}
+	onCurve := saltedMultisigTestOnCurve(t, transactions.MultisigSig{Version: 2, Threshold: 2, Subsigs: []transactions.MultisigSubsig{{Key: keys[0]}, {Key: keys[1]}}})
+	programFile, _ := saltedMultisigTestProgram(t)
+
+	for _, tc := range []struct {
+		name     string
+		msig     transactions.MultisigSig
+		keyfiles []string
+		members  []string
+		schemes  []string
+		refusal  string
+	}{
+		{"empty subsig", emptySubsig, keyfiles[:1], members[:1], []string{"ed"}, "member 2 has the zero address"},
+		{"address on the curve", onCurve, keyfiles, members, []string{"ed", "m4"}, errSaltOnCurve.Error()},
+	} {
+		require.ErrorContains(t, checkNewSaltedMultisig(tc.msig), tc.refusal, tc.name)
+		addr, err := tc.msig.Address()
+		require.NoError(t, err, tc.name)
+		policy := filepath.Join(dir, tc.name+".msig")
+		require.NoError(t, os.WriteFile(policy, protocol.Encode(&tc.msig), 0600))
+
+		require.NoError(t, runMultisigSaltedPlan(policy, tc.schemes, io.Discard), tc.name)
+
+		// sign, merge and prune, and the verdict of nodes on what prune writes.
+		stxn := saltedTestTxn(addr)
+		stxn.Txn.Fee.Raw = 5000
+		copies := saltedMultisigTestSignCopies(t, policy, tc.keyfiles, stxn)
+		txfile := filepath.Join(dir, tc.name+".msgp")
+		require.NoError(t, runMultisigSaltedMerge(append(copies, copies[0]), txfile), tc.name)
+		require.NoError(t, runMultisigSaltedPrune(txfile, txfile, tc.members, io.Discard), tc.name)
+		stxns, err := readSignedTxns(txfile)
+		require.NoError(t, err, tc.name)
+		require.NoError(t, saltedMultisigTestVerify(stxns[0]), tc.name)
+
+		// sign-program, from the policy and then into the LogicSig.
+		lsigFile := filepath.Join(dir, tc.name+".lsig")
+		for i, keyfile := range tc.keyfiles {
+			opts := multisigSaltedSignProgramOptions{keyfile: keyfile, lsig: lsigFile, outfile: lsigFile}
+			if i == 0 {
+				opts = multisigSaltedSignProgramOptions{keyfile: keyfile, policy: policy, program: programFile, outfile: lsigFile}
+			}
+			require.NoError(t, runMultisigSaltedSignProgram(opts), tc.name)
+		}
+		// The member of the first signs again, which reads the LogicSig for every case.
+		require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: tc.keyfiles[0], lsig: lsigFile, outfile: lsigFile}), tc.name)
+		delegated := saltedTestTxn(addr)
+		delegated.Lsig = saltedMultisigTestReadLogicSig(t, lsigFile)
+		require.NoError(t, saltedMultisigTestVerify(delegated), tc.name)
 	}
 }
 
@@ -763,8 +865,8 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 	withVersion1.Msig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
 	withBoth.Sig[0] = 1
 
-	// A policy file that holds a signature, one that is no multisig, and one whose salt puts
-	// the address on the Ed25519 curve.
+	// A policy file that holds a signature, one that is no multisig, and one whose members
+	// do not reach its threshold.
 	policyWithSKsig := filepath.Join(dir, "signed.msig")
 	require.NoError(t, os.WriteFile(policyWithSKsig, protocol.Encode(&signed[0].Msig), 0600))
 	withSubsigSig, err := readSaltedMultisigPolicy(policy)
@@ -774,12 +876,11 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 	require.NoError(t, os.WriteFile(policyWithSig, protocol.Encode(&withSubsigSig), 0600))
 	policyGarbage := filepath.Join(dir, "garbage.msig")
 	require.NoError(t, os.WriteFile(policyGarbage, []byte("garbage"), 0600))
-	onCurve, err := readSaltedMultisigPolicy(policy)
+	unreachable, err := readSaltedMultisigPolicy(policy)
 	require.NoError(t, err)
-	for onCurve.Salt = 0; checkSaltedMultisig(onCurve) == nil; onCurve.Salt++ {
-	}
-	policyOnCurve := filepath.Join(dir, "oncurve.msig")
-	require.NoError(t, os.WriteFile(policyOnCurve, protocol.Encode(&onCurve), 0600))
+	unreachable.Threshold = 4
+	policyUnreachable := filepath.Join(dir, "unreachable.msig")
+	require.NoError(t, os.WriteFile(policyUnreachable, protocol.Encode(&unreachable), 0600))
 
 	for _, tc := range []struct {
 		name    string
@@ -805,7 +906,7 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 		{"policy with a Sig", keyfiles[0], policyWithSig, []transactions.SignedTxn{unsigned}, "multisig of " + policyWithSig + " holds a signature of member 3"},
 		{"policy that is no multisig", keyfiles[0], policyGarbage, []transactions.SignedTxn{unsigned}, "cannot decode multisig from " + policyGarbage},
 		{"policy that is no file", keyfiles[0], filepath.Join(dir, "none.msig"), []transactions.SignedTxn{unsigned}, "cannot read multisig from"},
-		{"policy with an on-curve address", keyfiles[0], policyOnCurve, []transactions.SignedTxn{unsigned}, "multisig of " + policyOnCurve + ": " + errSaltOnCurve.Error()},
+		{"policy below its threshold", keyfiles[0], policyUnreachable, []transactions.SignedTxn{unsigned}, "multisig of " + policyUnreachable + ": members weigh 3 together, below the threshold 4"},
 	} {
 		outfile := filepath.Join(dir, "refused.msgp")
 		err := runMultisigSaltedSign(multisigSaltedSignOptions{
@@ -977,15 +1078,14 @@ func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
 	require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policy, program: programFile, outfile: signedFile}))
 	signed := saltedMultisigTestReadLogicSig(t, signedFile)
 
-	withSig, withMsig, withSKsig, noProgram, noMultisig, version1, onCurve := signed, signed, signed, signed, signed, signed, signed
+	withSig, withMsig, withSKsig, noProgram, noMultisig, version1, unreachable := signed, signed, signed, signed, signed, signed, signed
 	withSig.Sig[0] = 1
 	withMsig.Msig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
 	withSKsig.SKsig = signed.LMsig.Subsigs[0].SKsig
 	noProgram.Logic = nil
 	noMultisig.LMsig = transactions.MultisigSig{}
 	version1.LMsig = transactions.MultisigPreimageFromPKs(1, 1, []crypto.PublicKey{saltedMultisigTestKey(0)})
-	for onCurve.LMsig.Salt = 0; checkSaltedMultisig(onCurve.LMsig) == nil; onCurve.LMsig.Salt++ {
-	}
+	unreachable.LMsig.Threshold = math.MaxUint64
 	garbage := filepath.Join(dir, "garbage.lsig")
 	require.NoError(t, os.WriteFile(garbage, []byte("garbage"), 0600))
 	none := filepath.Join(dir, "none")
@@ -1027,7 +1127,7 @@ func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
 		{"LogicSig with an SKsig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, withSKsig)}, otherSignature},
 		{"LogicSig without a multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, noMultisig)}, " holds no multisig in LMsig"},
 		{"LogicSig with a version 1 multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, version1)}, "multisig version 1 is not version 2"},
-		{"LogicSig with an on-curve multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, onCurve)}, errSaltOnCurve.Error()},
+		{"LogicSig with a multisig below its threshold", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, unreachable)}, ", below the threshold 18446744073709551615"},
 	} {
 		tc.opts.outfile = filepath.Join(dir, "refused.lsig")
 		require.ErrorContains(t, runMultisigSaltedSignProgram(tc.opts), tc.want, tc.name)
