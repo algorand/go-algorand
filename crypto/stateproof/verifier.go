@@ -90,40 +90,10 @@ func (v *Verifier) Verify(round basics.Round, data MessageHash, s *StateProof) e
 		}
 	}
 
-	sigs := make(map[uint64]crypto.Hashable)
-	parts := make(map[uint64]crypto.Hashable)
+	sigs := make(map[uint64]crypto.Hashable, len(s.Reveals))
+	parts := make(map[uint64]crypto.Hashable, len(s.Reveals))
 
-	for pos, r := range s.Reveals {
-		sig, err := buildCommittableSignature(r.SigSlot)
-		if err != nil {
-			return err
-		}
-
-		sigs[pos] = sig
-		parts[pos] = r.Part
-
-		// verify that the msg and the signature is valid under the given participant's Pk
-		err = r.Part.PK.VerifyBytes(
-			uint64(round),
-			data[:],
-			&r.SigSlot.Sig,
-		)
-
-		if err != nil {
-			return fmt.Errorf("signature in reveal pos %d does not verify. error is %w", pos, err)
-		}
-	}
-
-	// verify all the reveals proofs on the signature commitment.
-	if err := merklearray.VerifyVectorCommitment(s.SigCommit[:], sigs, &s.SigProofs); err != nil {
-		return err
-	}
-
-	// verify all the reveals proofs on the participant commitment.
-	if err := merklearray.VerifyVectorCommitment(v.participantsCommitment[:], parts, &s.PartProofs); err != nil {
-		return err
-	}
-
+	// Check coin selection before expensive Merkle and Falcon-1024 verification.
 	choice := coinChoiceSeed{
 		partCommitment: v.participantsCommitment,
 		lnProvenWeight: v.lnProvenWeight,
@@ -144,6 +114,40 @@ func (v *Verifier) Verify(round basics.Round, data MessageHash, s *StateProof) e
 		if !(reveal.SigSlot.L <= coin && coin < reveal.SigSlot.L+reveal.Part.Weight) {
 			return fmt.Errorf("%w: for reveal pos %d and coin %d, ", ErrCoinNotInRange, pos, coin)
 		}
+	}
+
+	// Authenticate revealed participants against the trusted participantsCommitment
+	// before trusting their public keys for Falcon-1024 signature verification.
+	for pos, r := range s.Reveals {
+		parts[pos] = r.Part
+	}
+	if err := merklearray.VerifyVectorCommitment(v.participantsCommitment[:], parts, &s.PartProofs); err != nil {
+		return err
+	}
+
+	for pos, r := range s.Reveals {
+		sig, err := buildCommittableSignature(r.SigSlot)
+		if err != nil {
+			return err
+		}
+
+		sigs[pos] = sig
+
+		// verify that the msg and the signature is valid under the given participant's Pk
+		err = r.Part.PK.VerifyBytes(
+			uint64(round),
+			data[:],
+			&r.SigSlot.Sig,
+		)
+
+		if err != nil {
+			return fmt.Errorf("signature in reveal pos %d does not verify. error is %w", pos, err)
+		}
+	}
+
+	// verify all the reveals proofs on the signature commitment.
+	if err := merklearray.VerifyVectorCommitment(s.SigCommit[:], sigs, &s.SigProofs); err != nil {
+		return err
 	}
 
 	return nil
