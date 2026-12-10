@@ -461,6 +461,16 @@ func saltedMultisigAddress(stxn transactions.SignedTxn) (basics.Address, error) 
 	return stxn.Msig.Address()
 }
 
+func checkSaltedMultisigAuthAddr(stxn transactions.SignedTxn, addr basics.Address) error {
+	switch {
+	case stxn.Txn.Sender == addr && !stxn.AuthAddr.IsZero():
+		return fmt.Errorf("sender is multisig %s, and AuthAddr is not empty", addr)
+	case stxn.Txn.Sender != addr && stxn.AuthAddr != addr:
+		return fmt.Errorf("sender %s is not multisig %s, which AuthAddr does not name", stxn.Txn.Sender, addr)
+	}
+	return nil
+}
+
 func runMultisigSaltedMerge(txfiles []string, outfile string) error {
 	merged, err := readSignedTxns(txfiles[0])
 	if err != nil {
@@ -500,6 +510,13 @@ func mergeSaltedMultisigTxn(dst *transactions.SignedTxn, src transactions.Signed
 	// Multisigs with one address have the same subsigs in the same order.
 	if srcAddr != dstAddr {
 		return fmt.Errorf("multisig %s is not multisig %s", srcAddr, dstAddr)
+	}
+	// dst gives the merged transaction its AuthAddr. src is checked as well, so that the order
+	// of the files does not decide what merge accepts.
+	for _, stxn := range []transactions.SignedTxn{*dst, src} {
+		if err = checkSaltedMultisigAuthAddr(stxn, dstAddr); err != nil {
+			return err
+		}
 	}
 	for i := range dst.Msig.Subsigs {
 		if dst.Msig.Subsigs[i].SKsig.Blank() {
@@ -555,6 +572,10 @@ func saltedMultisigProto() config.ConsensusParams {
 func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKey, stxn *transactions.SignedTxn) (string, error) {
 	addr, err := saltedMultisigAddress(*stxn)
 	if err != nil {
+		return "", err
+	}
+	// transactions.MultisigV2BatchPrep below is given the authorizer and not AuthAddr.
+	if err = checkSaltedMultisigAuthAddr(*stxn, addr); err != nil {
 		return "", err
 	}
 	subsigs := stxn.Msig.Subsigs

@@ -1348,7 +1348,7 @@ func TestMultisigSaltedPruneRefusals(t *testing.T) {
 		{"no address", signed[0], []string{members[0], "member"}, `cannot parse member address "member"`},
 		{"Ed25519 signature", badEd25519, members[:2], "with signed weight 2 (threshold 2): At least one signature didn't pass verification"},
 		{"Falcon signature", badFalcon, members[:2], "with signed weight 2 (threshold 2): "},
-		{"authorizer", badAuthAddr, members[:2], "with signed weight 2 (threshold 2): Invalid address"},
+		{"AuthAddr", badAuthAddr, members[:2], "cannot prune transaction 1: sender is multisig " + addr.String() + ", and AuthAddr is not empty"},
 		{"Sig beside the multisig", withSig, members[:2], "transaction holds a signature that is not a multisig"},
 		{"no multisig", stxn, members[:2], "transaction holds no multisig"},
 	} {
@@ -1365,6 +1365,77 @@ func TestMultisigSaltedPruneRefusals(t *testing.T) {
 	err = runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0], badFalcon), outfile, members[:2], io.Discard)
 	require.ErrorContains(t, err, "cannot prune transaction 2: ")
 	require.NoFileExists(t, outfile)
+}
+
+// TestMultisigSaltedAuthAddr checks that merge and prune refuse a transaction for its AuthAddr
+// when nodes do. AuthAddr is outside what the members sign, so a file that sign did not write
+// can hold a wrong one under valid signatures.
+func TestMultisigSaltedAuthAddr(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+	sender, other := basics.Address(saltedMultisigTestKey(0)), basics.Address(saltedMultisigTestKey(1))
+	fromMultisig, fromRekeyed := saltedTestTxn(addr), saltedTestTxn(sender)
+	fromMultisig.Txn.Fee.Raw, fromRekeyed.Txn.Fee.Raw = 5000, 5000
+
+	ofMultisig := "sender is multisig " + addr.String() + ", and AuthAddr is not empty"
+	ofRekeyed := "sender " + sender.String() + " is not multisig " + addr.String() + ", which AuthAddr does not name"
+	for _, tc := range []struct {
+		name     string
+		stxn     transactions.SignedTxn
+		authAddr basics.Address
+		want     string
+	}{
+		{"multisig, none", fromMultisig, basics.Address{}, ""},
+		{"multisig, itself", fromMultisig, addr, ofMultisig},
+		{"multisig, another account", fromMultisig, other, ofMultisig},
+		{"rekeyed, the multisig", fromRekeyed, addr, ""},
+		{"rekeyed, none", fromRekeyed, basics.Address{}, ofRekeyed},
+		{"rekeyed, itself", fromRekeyed, sender, ofRekeyed},
+		{"rekeyed, another account", fromRekeyed, other, ofRekeyed},
+	} {
+		dir := t.TempDir()
+		withAuthAddr := func(txfile string) transactions.SignedTxn {
+			stxns, err := readSignedTxns(txfile)
+			require.NoError(t, err, tc.name)
+			stxns[0].AuthAddr = tc.authAddr
+			return stxns[0]
+		}
+
+		// The verdict of nodes on the transaction that both members signed.
+		signed := withAuthAddr(saltedMultisigTestSignAll(t, policy, keyfiles, tc.stxn))
+		if tc.want == "" {
+			require.NoError(t, saltedMultisigTestVerify(signed), tc.name)
+		} else {
+			require.Error(t, saltedMultisigTestVerify(signed), tc.name)
+		}
+
+		pruned := filepath.Join(dir, "pruned.msgp")
+		err := runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed), pruned, members, io.Discard)
+		if tc.want == "" {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.EqualError(t, err, "cannot prune transaction 1: "+tc.want, tc.name)
+			require.NoFileExists(t, pruned, tc.name)
+		}
+
+		// Each member signs a copy, and the copy of the second gets the AuthAddr: merge
+		// refuses it in the file named first, whose AuthAddr it would keep, and in a later one.
+		copies := saltedMultisigTestSignCopies(t, policy, keyfiles, tc.stxn)
+		copies[1] = saltedMultisigTestTxnFile(t, withAuthAddr(copies[1]))
+		for _, txfiles := range [][]string{{copies[0], copies[1]}, {copies[1], copies[0]}} {
+			merged := filepath.Join(dir, "merged.msgp")
+			err = runMultisigSaltedMerge(txfiles, merged)
+			if tc.want == "" {
+				require.NoError(t, err, tc.name)
+				continue
+			}
+			require.EqualError(t, err, "cannot merge transaction 1 of "+txfiles[1]+" into the one of "+txfiles[0]+": "+tc.want, tc.name)
+			require.NoFileExists(t, merged, tc.name)
+		}
+	}
 }
 
 // TestMultisigSaltedPruneDropsOtherSKsigs checks that an SKsig of a member that is not named
