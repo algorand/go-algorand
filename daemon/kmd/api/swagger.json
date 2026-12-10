@@ -1291,19 +1291,22 @@
       "description": "MultisigSig is the structure that holds multiple Subsigs",
       "type": "object",
       "properties": {
-        "Subsigs": {
+        "subsig": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/MultisigSubsig"
-          }
+          },
+          "x-go-name": "Subsigs"
         },
-        "Threshold": {
+        "thr": {
           "type": "integer",
-          "format": "uint8"
+          "format": "uint8",
+          "x-go-name": "Threshold"
         },
-        "Version": {
+        "v": {
           "type": "integer",
-          "format": "uint8"
+          "format": "uint8",
+          "x-go-name": "Version"
         }
       },
       "x-go-package": "github.com/algorand/go-algorand/data/transactions"
@@ -1312,10 +1315,10 @@
       "description": "MultisigSubsig is a struct that holds a pair of public key and signatures\nsignatures may be empty",
       "type": "object",
       "properties": {
-        "Key": {
+        "pk": {
           "$ref": "#/definitions/PublicKey"
         },
-        "Sig": {
+        "s": {
           "$ref": "#/definitions/Signature"
         }
       },
