@@ -1680,10 +1680,8 @@ func TestMultisigV2Spend(t *testing.T) {
 			defer l.Close()
 
 			// payment returns a payment from the account that pays fee, signed by the first two
-			// keys. Each has another note, so no two are the same transaction.
-			var payments uint64
+			// keys.
 			payment := func(fee basics.MicroAlgos) transactions.SignedTxn {
-				payments++
 				txn := transactions.Transaction{
 					Type: protocol.PaymentTx,
 					Header: transactions.Header{
@@ -1692,7 +1690,6 @@ func TestMultisigV2Spend(t *testing.T) {
 						FirstValid:  l.Latest() + 1,
 						LastValid:   l.Latest() + 1,
 						GenesisHash: l.GenesisHash(),
-						Note:        binary.BigEndian.AppendUint64(nil, payments),
 					},
 					PaymentTxnFields: transactions.PaymentTxnFields{Receiver: sender},
 				}
@@ -1723,32 +1720,21 @@ func TestMultisigV2Spend(t *testing.T) {
 				return err
 			}
 
-			// feeNeeded is the least fee, in microAlgos, of a payment that msig authorizes. On top
-			// of the minimum fee, msig pays PerByteTxnSurcharge for each byte of its encoding, and
-			// no less than an SKsig of the scheme pays alone.
-			feeNeeded := func(msig transactions.MultisigSig) uint64 {
-				size, overflow := proto.PerByteTxnSurcharge.MulInt(len(protocol.Encode(&msig)))
-				require.False(t, overflow)
-				usage := basics.Micros(1e6) + max(size, transactions.SigSchemeFeeContribution(proto, tc.Scheme))
-				fee, _, overflow := minFee.FeeForUsage(usage, 1e6, 0)
-				require.False(t, overflow)
-				return fee.Raw
+			// A signature is charged at its scheme's maximum length, so the fee that a payment
+			// needs is known before signing. unsigned holds the SKsigs of the two signers
+			// without their signatures.
+			unsigned := policy
+			unsigned.Subsigs = slices.Clone(policy.Subsigs)
+			for i, acct := range accts[:policy.Threshold] {
+				unsigned.Subsigs[i].SKsig = transactions.SaltedKeySig{Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey}
 			}
+			needed, _, overflow := minFee.FeeForUsage(transactions.SignedTxn{Msig: unsigned}.FeeFactor(proto), 1e6, 0)
+			require.False(t, overflow)
+			require.Greater(t, needed.Raw, minFee.Raw)
 
-			// The fee pays for the bytes of the SKsigs, and the length of a Falcon signature
-			// depends on the transaction it signs, which holds the fee. shortBy signs payments
-			// until one pays the given microAlgos less than the fee it needs. Without the notes
-			// it could alternate forever between two fees, each signed into lengths that need
-			// the other.
-			shortBy := func(short uint64) transactions.SignedTxn {
-				stxn := payment(minFee)
-				for stxn.Txn.Fee.Raw+short != feeNeeded(stxn.Msig) {
-					stxn = payment(basics.MicroAlgos{Raw: feeNeeded(stxn.Msig) - short})
-				}
-				return stxn
-			}
-			require.NoError(t, tryBlock(shortBy(0)))
-			require.ErrorContains(t, tryBlock(shortBy(1)), "fees is less than")
+			require.NoError(t, tryBlock(payment(needed)))
+			short := basics.MicroAlgos{Raw: needed.Raw - 1}
+			require.ErrorContains(t, tryBlock(payment(short)), "fees is less than")
 		})
 	}
 }
