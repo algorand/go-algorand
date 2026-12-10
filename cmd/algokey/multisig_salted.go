@@ -91,7 +91,9 @@ weigh at least the threshold together. A member is the address of a salted-addre
 (see algokey salted) and weighs 1 unless ADDRESS:WEIGHT gives it another weight.
 
 The multisig is written without signatures, with the lowest salt that puts its address off the
-Ed25519 curve.`,
+Ed25519 curve. It is refused when the fewest members that reach the threshold could not sign
+within the size that nodes allow a multisig, whatever their signature schemes: algokey multisig
+salted plan tells the size with the schemes of the members.`,
 	Args: cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedNew(multisigSaltedNewThreshold, args, multisigSaltedNewOutfile, os.Stdout, os.Stderr))
@@ -238,7 +240,7 @@ func runMultisigSaltedNew(threshold uint64, members []string, outfile string, ou
 		subsigs[i] = subsig
 	}
 
-	msig, err := newSaltedMultisig(threshold, subsigs)
+	msig, err := newSaltedMultisig(saltedMultisigProto(), threshold, subsigs)
 	if err != nil {
 		return fmt.Errorf("cannot create multisig: %w", err)
 	}
@@ -651,10 +653,7 @@ func planSaltedMultisig(proto config.ConsensusParams, msig transactions.Multisig
 	}
 	// Neither the size nor the fee depends on which subsigs hold the SKsigs or on the order
 	// of the subsigs. The heaviest get them: no other members weigh more with as many SKsigs.
-	msig.Subsigs = slices.Clone(msig.Subsigs)
-	slices.SortStableFunc(msig.Subsigs, func(a, b transactions.MultisigSubsig) int {
-		return cmp.Compare(b.ExtraWeight, a.ExtraWeight)
-	})
+	msig.Subsigs = heaviestSubsigsFirst(msig.Subsigs)
 	for i := range sksigs {
 		msig.Subsigs[i].SKsig = sksigs[i]
 	}
@@ -679,6 +678,15 @@ func planSaltedMultisig(proto config.ConsensusParams, msig transactions.Multisig
 	return size, with.Raw, with.Raw - without.Raw, nil
 }
 
+// heaviestSubsigsFirst returns a copy of subsigs in the order of their weights, heaviest first.
+func heaviestSubsigsFirst(subsigs []transactions.MultisigSubsig) []transactions.MultisigSubsig {
+	sorted := slices.Clone(subsigs)
+	slices.SortStableFunc(sorted, func(a, b transactions.MultisigSubsig) int {
+		return cmp.Compare(b.ExtraWeight, a.ExtraWeight)
+	})
+	return sorted
+}
+
 // parseSaltedMultisigMember parses ADDRESS or ADDRESS:WEIGHT into a subsig without a signature.
 func parseSaltedMultisigMember(member string) (transactions.MultisigSubsig, error) {
 	address, weight, weighted := strings.Cut(member, ":")
@@ -701,17 +709,46 @@ func parseSaltedMultisigMember(member string) (transactions.MultisigSubsig, erro
 
 // newSaltedMultisig returns the version 2 multisig of threshold and subsigs, with the lowest
 // Salt that puts its address off the Ed25519 curve, as basics.CanonicalAddressSalt picks the
-// salt of a salted address.
-func newSaltedMultisig(threshold uint64, subsigs []transactions.MultisigSubsig) (transactions.MultisigSig, error) {
+// salt of a salted address. It refuses one that cannot authorize within the size of proto.
+func newSaltedMultisig(proto config.ConsensusParams, threshold uint64, subsigs []transactions.MultisigSubsig) (transactions.MultisigSig, error) {
 	msig := transactions.MultisigSig{Version: 2, Threshold: threshold, Subsigs: subsigs}
 	for salt := 0; salt <= math.MaxUint8; salt++ {
 		msig.Salt = basics.AddressSalt(salt)
 		// Only errSaltOnCurve depends on the salt.
-		if err := checkSaltedMultisig(msig); !errors.Is(err, errSaltOnCurve) {
-			return msig, err
+		err := checkSaltedMultisig(msig)
+		if errors.Is(err, errSaltOnCurve) {
+			continue
 		}
+		if err == nil {
+			err = checkSaltedMultisigFits(proto, msig)
+		}
+		return msig, err
 	}
 	return msig, errors.New("no salt puts the address off the Ed25519 curve")
+}
+
+// checkSaltedMultisigFits refuses a multisig that is larger than proto allows whoever signs:
+// with the smallest SKsig, an Ed25519 one without a salt, in each of the fewest subsigs that
+// reach the threshold. A multisig does not name the schemes of its members, which may take
+// more, so one that passes can still be too large to authorize. msig has passed
+// checkSaltedMultisig, so its subsigs reach the threshold.
+func checkSaltedMultisigFits(proto config.ConsensusParams, msig transactions.MultisigSig) error {
+	smallest := transactions.SaltedKeySig{
+		Scheme:    protocol.SigSchemeEd25519,
+		PublicKey: make([]byte, ed25519Ops{}.publicKeySize()),
+		Signature: make([]byte, ed25519Ops{}.maxSignatureSize()),
+	}
+	msig.Subsigs = heaviestSubsigsFirst(msig.Subsigs)
+	fewest := 0
+	for saltedMultisigWeight(msig.Subsigs[:fewest]) < msig.Threshold {
+		msig.Subsigs[fewest].SKsig = smallest
+		fewest++
+	}
+	if size := len(protocol.Encode(&msig)); uint64(size) > proto.MaxMultisigV2Size {
+		return fmt.Errorf("the threshold needs the signatures of at least %d members, which take at least %d bytes, and the protocol allows %d",
+			fewest, size, proto.MaxMultisigV2Size)
+	}
+	return nil
 }
 
 // checkSaltedMultisig refuses a version 2 multisig that its members can never authorize with,

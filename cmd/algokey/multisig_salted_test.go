@@ -23,6 +23,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,7 +117,7 @@ func TestNewSaltedMultisigPicksLowestOffCurveSalt(t *testing.T) {
 	for i := range 64 {
 		subsigs := saltedMultisigTestSubsigs(3)
 		subsigs[0].ExtraWeight = uint64(i)
-		msig, err := newSaltedMultisig(2, subsigs)
+		msig, err := newSaltedMultisig(saltedMultisigProto(), 2, subsigs)
 		require.NoError(t, err)
 
 		for salt := basics.AddressSalt(0); ; salt++ {
@@ -165,7 +166,7 @@ func TestNewSaltedMultisigRefusals(t *testing.T) {
 		{"256 members", 1, saltedMultisigTestSubsigs(256), "256 members are more than the 255 that a multisig can have"},
 		{"zero address", 1, withZeroKey(saltedMultisigTestSubsigs(3)), "member 2 has the zero address"},
 	} {
-		_, err := newSaltedMultisig(tc.threshold, tc.subsigs)
+		_, err := newSaltedMultisig(saltedMultisigProto(), tc.threshold, tc.subsigs)
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
@@ -177,13 +178,83 @@ func TestNewSaltedMultisigRefusals(t *testing.T) {
 	}{
 		{"threshold equal to the weight", 3, saltedMultisigTestSubsigs(3)},
 		{"threshold equal to the weights", 6, withWeight(saltedMultisigTestSubsigs(3), 3)},
-		{"255 members", 255, saltedMultisigTestSubsigs(255)},
+		{"255 members", 1, saltedMultisigTestSubsigs(255)},
 		// The weights sum to math.MaxUint64 and no further, as in verification.
 		{"largest weights", math.MaxUint64, withWeight(saltedMultisigTestSubsigs(2), math.MaxUint64)},
 	} {
-		msig, err := newSaltedMultisig(tc.threshold, tc.subsigs)
+		msig, err := newSaltedMultisig(saltedMultisigProto(), tc.threshold, tc.subsigs)
 		require.NoError(t, err, tc.name)
 		require.NoError(t, checkSaltedMultisig(msig), tc.name)
+	}
+}
+
+// TestNewSaltedMultisigSizeBound checks that newSaltedMultisig refuses a multisig that is
+// larger than nodes allow whoever signs. The bound is the multisig with the smallest SKsig in
+// the fewest subsigs that reach the threshold.
+func TestNewSaltedMultisigSizeBound(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.EqualValues(t, 27050, proto.MaxMultisigV2Size)
+
+	// The last member listed weighs 1 more than extraWeight, and the others 1.
+	heavyLast := func(n int, extraWeight uint64) []transactions.MultisigSubsig {
+		subsigs := saltedMultisigTestSubsigs(n)
+		subsigs[n-1].ExtraWeight = extraWeight
+		return subsigs
+	}
+	for _, tc := range []struct {
+		name      string
+		threshold uint64
+		subsigs   []transactions.MultisigSubsig
+		want      string
+	}{
+		{"168 of 168", 168, saltedMultisigTestSubsigs(168), ""},
+		{"169 of 169", 169, saltedMultisigTestSubsigs(169), "at least 169 members, which take at least 27065 bytes"},
+		{"142 of 255", 142, saltedMultisigTestSubsigs(255), ""},
+		{"143 of 255", 143, saltedMultisigTestSubsigs(255), "at least 143 members, which take at least 27161 bytes"},
+		{"255 of 255", 255, saltedMultisigTestSubsigs(255), "at least 255 members, which take at least 40820 bytes"},
+		// The heaviest member signs first wherever it is listed: with a weight of 114 it
+		// leaves 141 to the others, and with 113 it leaves 142.
+		{"a member of weight 114", 255, heavyLast(255, 113), ""},
+		{"a member of weight 113", 255, heavyLast(255, 112), "at least 143 members, which take at least 27159 bytes"},
+	} {
+		listed := slices.Clone(tc.subsigs)
+		msig, err := newSaltedMultisig(proto, tc.threshold, tc.subsigs)
+		if tc.want == "" {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.EqualError(t, err, "the threshold needs the signatures of "+tc.want+", and the protocol allows 27050", tc.name)
+		}
+		// The bound leaves the members as they were listed, without a signature.
+		require.Equal(t, listed, msig.Subsigs, tc.name)
+	}
+
+	// The bound is the size of the multisig with an Ed25519 SKsig without a salt in two of
+	// its three subsigs: a protocol that allows that size accepts it, and one byte less does not.
+	msig, err := newSaltedMultisig(proto, 2, saltedMultisigTestSubsigs(3))
+	require.NoError(t, err)
+	signed := msig
+	signed.Subsigs = slices.Clone(msig.Subsigs)
+	for i := range 2 {
+		signed.Subsigs[i].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeEd25519, PublicKey: make([]byte, 32), Signature: make([]byte, 64)}
+	}
+	size := len(protocol.Encode(&signed))
+	proto.MaxMultisigV2Size = uint64(size)
+	require.NoError(t, checkSaltedMultisigFits(proto, msig))
+	proto.MaxMultisigV2Size--
+	require.EqualError(t, checkSaltedMultisigFits(proto, msig),
+		fmt.Sprintf("the threshold needs the signatures of at least 2 members, which take at least %d bytes, and the protocol allows %d", size, size-1))
+
+	// No scheme has an SKsig smaller than the one of Ed25519, or the bound would refuse
+	// multisigs that can authorize: the public key of every other scheme is larger alone.
+	smallest := ed25519Ops{}.publicKeySize() + ed25519Ops{}.maxSignatureSize()
+	require.EqualValues(t, 96, smallest)
+	for scheme, ops := range sigSchemeOpsByScheme {
+		if scheme != protocol.SigSchemeEd25519 {
+			require.Greater(t, ops.publicKeySize(), smallest, scheme)
+		}
 	}
 }
 
@@ -193,7 +264,7 @@ func TestCheckSaltedMultisig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	msig, err := newSaltedMultisig(2, saltedMultisigTestSubsigs(3))
+	msig, err := newSaltedMultisig(saltedMultisigProto(), 2, saltedMultisigTestSubsigs(3))
 	require.NoError(t, err)
 	require.NoError(t, checkSaltedMultisig(msig))
 
@@ -314,6 +385,13 @@ func TestMultisigSaltedNewWritesNothingOnRefusal(t *testing.T) {
 	err := runMultisigSaltedNew(2, []string{a}, outfile, &out, &warnings)
 	require.EqualError(t, err, "cannot create multisig: members weigh 1 together, below the threshold 2")
 	require.ErrorContains(t, runMultisigSaltedNew(1, []string{a, "not-an-address"}, outfile, &out, &warnings), "cannot parse member address")
+
+	var members []string
+	for i := range 169 {
+		members = append(members, basics.Address(saltedMultisigTestKey(i)).String())
+	}
+	require.ErrorContains(t, runMultisigSaltedNew(169, members, outfile, &out, &warnings),
+		"cannot create multisig: the threshold needs the signatures of at least 169 members")
 
 	require.NoFileExists(t, outfile)
 	require.Empty(t, out.String())
