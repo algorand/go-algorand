@@ -45,7 +45,7 @@ var errSubsigLogicSig = errors.New("logic signature in a multisig subsig")
 var errMultisigWeight = errors.New("signed weight below the multisig threshold")
 var errMultisigTooLarge = errors.New("multisig larger than the protocol allows")
 
-// MultisigSubsig is a struct that holds a pair of public key and signatures.
+// MultisigSubsig is a pair of public key and signature, presented as a member of a Multisig signature.
 // signatures may be empty
 type MultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`

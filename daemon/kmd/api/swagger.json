@@ -1320,7 +1320,7 @@
     "MultisigSubsig": {
       "description": "signatures may be empty",
       "type": "object",
-      "title": "MultisigSubsig is a struct that holds a pair of public key and signatures.",
+      "title": "MultisigSubsig is a pair of public key and signature, presented as a member of a Multisig signature.",
       "properties": {
         "ExtraWeight": {
           "description": "ExtraWeight and SKsig are not part of version 1, which rejects them.",
