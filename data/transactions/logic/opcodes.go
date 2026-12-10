@@ -88,6 +88,7 @@ const foreignBoxVersion = 13 // app_params_set, foreign app box access
 const sumhashVersion = 14
 const f512Version = 14
 const mldsaVersion = 14
+const verifyTxnSigVersion = 14
 
 // fullByteMathVersion is the first version for which byte math operators are
 // unconstrained by maxByteMathSize, have length-dependent costs, and bmodexp
@@ -107,7 +108,9 @@ const LogicSigOffCurveVersion = 13
 // Unlimited Global Storage opcodes
 const boxVersion = 8 // box_*
 
-type costFn func(stack []stackValue) int
+// costFn computes a cost from the running context, such as the transaction
+// being evaluated, and the stack.
+type costFn func(cx *EvalContext, stack []stackValue) int
 
 // costDescriptor uses narrow fields to stay compact, since there is one in every
 // OpSpec, and 256 for each immediate with field-dependent costs.
@@ -165,20 +168,20 @@ func (cd costDescriptor) check() costDescriptor {
 
 // compute is called for every opcode executed, so it handles the common case,
 // a flat cost, in a way that is small enough to be inlined. pc locates the
-// opcode in program, so that its immediates can be found.
-func (cd *costDescriptor) compute(program []byte, pc int, stack []stackValue) int {
+// opcode in cx.program, so that its immediates can be found.
+func (cd *costDescriptor) compute(cx *EvalContext, pc int, stack []stackValue) int {
 	if !cd.dynamic {
 		return cd.baseCost
 	}
-	return cd.computeDynamic(program, pc, stack)
+	return cd.computeDynamic(cx, pc, stack)
 }
 
-func (cd *costDescriptor) computeDynamic(program []byte, pc int, stack []stackValue) int {
+func (cd *costDescriptor) computeDynamic(cx *EvalContext, pc int, stack []stackValue) int {
 	cost := cd.baseCost
 	// The count may be missing, because cost is computed before checking that
 	// the immediates fit in the program. The error will be reported then.
-	if cd.countCost != 0 && pc+1 < len(program) {
-		cost += int(cd.countCost) * int(program[pc+1])
+	if cd.countCost != 0 && pc+1 < len(cx.program) {
+		cost += int(cd.countCost) * int(cx.program[pc+1])
 	}
 	if cd.chunkCost != 0 && cd.chunkSize != 0 {
 		top := len(stack) - 1 - int(cd.depth)
@@ -190,7 +193,7 @@ func (cd *costDescriptor) computeDynamic(program []byte, pc int, stack []stackVa
 		cost += cd.chunkCost * basics.DivCeil(count, int(cd.chunkSize))
 	}
 	if cd.fn != nil {
-		cost += cd.fn(stack)
+		cost += cd.fn(cx, stack)
 	}
 	return cost
 }
@@ -303,10 +306,11 @@ func (d *OpDetails) docCost(argLen int, version uint64) string {
 // Cost computes the cost of the opcode, given details about how it is used,
 // both static (the program, which can be used to find the immediate values
 // supplied), and dynamic (the stack, which can be used to find the run-time
-// arguments supplied). Cost is used at run-time. docCost returns similar
-// information in human-readable form.
-func (d *OpDetails) Cost(program []byte, pc int, stack []stackValue) int {
-	cost := d.FullCost.compute(program, pc, stack)
+// arguments supplied, and the rest of cx, such as the transaction). Cost is
+// used at run-time. docCost returns similar information in human-readable form.
+func (d *OpDetails) Cost(cx *EvalContext, stack []stackValue) int {
+	program, pc := cx.program, cx.pc
+	cost := d.FullCost.compute(cx, pc, stack)
 	if cost != 0 {
 		return cost
 	}
@@ -316,7 +320,7 @@ func (d *OpDetails) Cost(program []byte, pc int, stack []stackValue) int {
 	for i := range d.Immediates {
 		if d.Immediates[i].fieldCosts != nil {
 			lc := d.Immediates[i].fieldCosts[program[pc+1+i]]
-			cost += lc.compute(program, pc, stack)
+			cost += lc.compute(cx, pc, stack)
 		}
 	}
 	return cost
@@ -386,7 +390,10 @@ func (d OpDetails) costDoc(doc string) OpDetails {
 }
 
 func costByFn(cost costFn, doc string) OpDetails {
-	d := detDefault()
+	return detDefault().costByFn(cost, doc)
+}
+
+func (d OpDetails) costByFn(cost costFn, doc string) OpDetails {
 	d.FullCost = costDescriptor{fn: cost, doc: doc}.check()
 	return d
 }
@@ -1077,6 +1084,8 @@ var OpSpecs = []OpSpec{
 				chunkSize: 64,
 				depth:     3,
 			}}).typed(typeMLDSAVerify)},
+	{0xe9, "verify_txn_sig", opVerifyTxnSig, proto(":T", "A, B, [P parts of C], [S parts of D], E", "").stackExplain(opVerifyTxnSigStackChange), verifyTxnSigVersion,
+		immediates("p", "s").typed(typeVerifyTxnSig).trust().costByFn(verifyTxnSigCost, verifyTxnSigCostDoc())},
 }
 
 // OpcodesByVersion returns list of opcodes available in a specific version of TEAL

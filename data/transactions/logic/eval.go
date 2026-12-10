@@ -1788,9 +1788,9 @@ func (cx *EvalContext) step() error {
 	// It's something like a 5-10% overhead on our simplest instructions to make
 	// the Cost() call without the FullCost.compute() short-circuit, even
 	// though Cost() tries to exit fast. Use BenchmarkUintMath to test changes.
-	opcost := deets.FullCost.compute(cx.program, cx.pc, cx.Stack)
+	opcost := deets.FullCost.compute(cx, cx.pc, cx.Stack)
 	if opcost <= 0 {
-		opcost = deets.Cost(cx.program, cx.pc, cx.Stack)
+		opcost = deets.Cost(cx, cx.Stack)
 		if opcost <= 0 {
 			return fmt.Errorf("%s returned 0 cost", spec.Name)
 		}
@@ -1916,7 +1916,7 @@ func (cx *EvalContext) checkStep() (cost int, err error) {
 	if deets.Size != 0 && (cx.pc+deets.Size > len(cx.program)) {
 		return 0, fmt.Errorf("program ends without immediate value(s)")
 	}
-	cost = deets.Cost(cx.program, cx.pc, blankStack)
+	cost = deets.Cost(cx, blankStack)
 	if cost <= 0 {
 		return 0, fmt.Errorf("%s reported non-positive cost %d", spec.Name, cost)
 	}
@@ -2679,7 +2679,7 @@ const bdivCostDoc = "10 + (1 + Q/16) * (8 + D/16) / 2 + 1 per 32 bytes of the lo
 // proportional to the length of the quotient times the length of the divisor,
 // so dividing equal-length numbers is cheap, and the worst case is a divisor
 // half as long as the dividend. The linear term covers parsing and allocation.
-func bdivCost(stack []stackValue) int {
+func bdivCost(_ *EvalContext, stack []stackValue) int {
 	last := len(stack) - 1
 	prev := last - 1
 	return divCost(stack[prev].Bytes, stack[last].Bytes)
@@ -2714,7 +2714,7 @@ func opBytesMul(cx *EvalContext) error {
 
 const bmulCostDoc = "(8 + len(A)/16) * (8 + len(B)/16) / 6. If both A and B are at least 512 bytes: 4 * max(len(A), len(B)) / 16 + (8 + len(A)/16) * (8 + len(B)/16) / 12"
 
-func bmulCost(stack []stackValue) int {
+func bmulCost(_ *EvalContext, stack []stackValue) int {
 	last := len(stack) - 1
 	prev := last - 1
 	return mulComplexity(len(stack[last].Bytes), len(stack[prev].Bytes))
@@ -2751,7 +2751,7 @@ func opBytesSqrt(cx *EvalContext) error {
 	return nil
 }
 
-func bsqrtCost(stack []stackValue) int {
+func bsqrtCost(_ *EvalContext, stack []stackValue) int {
 	last := len(stack) - 1
 	bytes := stack[last].Bytes
 	l := len(bytes)
@@ -2912,7 +2912,7 @@ const bmodexpCostDoc = "10 + 1 per 32 bytes of A, B, and C, plus a cost that dep
 // exponents, it reduces the base, then uses windowed Montgomery
 // multiplication, which processes every bit of each exponent word, after
 // precomputing 16 powers of the base.
-func bmodexpCost(stack []stackValue) int {
+func bmodexpCost(_ *EvalContext, stack []stackValue) int {
 	mod := len(stack) - 1
 	exp := mod - 1
 	base := mod - 2

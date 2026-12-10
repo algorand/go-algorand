@@ -1722,6 +1722,23 @@ func typeByte(pgm *ProgramKnowledge, args []token) (StackTypes, StackTypes, erro
 	return nil, StackTypes{NewStackType(avmBytes, static(l), fmt.Sprintf("[%d]byte", l))}, nil
 }
 
+// typeVerifyTxnSig types verify_txn_sig's arguments: scheme, salt, p public key
+// parts, s signature parts, and address.
+func typeVerifyTxnSig(pgm *ProgramKnowledge, args []token) (StackTypes, StackTypes, error) {
+	p, pok := getImm(args, 0, false)
+	s, sok := getImm(args, 1, false)
+	if !pok || !sok {
+		return nil, nil, nil
+	}
+	types := make(StackTypes, 0, 3+p+s)
+	types = append(types, NewStackType(avmBytes, static(2)), StackUint64)
+	for range p + s {
+		types = append(types, StackBytes)
+	}
+	types = append(types, StackAddress)
+	return types, nil, nil
+}
+
 func typeMatch(pgm *ProgramKnowledge, args []token) (StackTypes, StackTypes, error) {
 	// I'd sort of like to use `sameTypes` with the top type, but it is legal to
 	// mix types.

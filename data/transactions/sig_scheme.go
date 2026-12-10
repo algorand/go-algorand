@@ -70,6 +70,7 @@ func constSize(n int) func() int { return func() int { return n } }
 //   - add its config.ConsensusParams enable flag,
 //   - add the signing/private-key ops in cmd/algokey,
 //   - add it to basics_testing.SigSchemeTests.
+//   - add its verify_txn_sig cost to verifyTxnSigCosts in data/transactions/logic.
 var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeFalcon1024: {
 		verifier:         crypto.Falcon1024SchemeVerifier{},
@@ -141,6 +142,16 @@ func SigSchemeSupported(scheme protocol.SigScheme) bool {
 func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) bool {
 	s, ok := sigSchemes[scheme]
 	return ok && s.enabled(proto)
+}
+
+// SigSchemeMaxSizes returns the largest public key and signature that scheme
+// allows, or ok == false if scheme is unknown.
+func SigSchemeMaxSizes(scheme protocol.SigScheme) (publicKey, signature int, ok bool) {
+	s, ok := sigSchemes[scheme]
+	if !ok {
+		return 0, 0, false
+	}
+	return s.maxPublicKeySize(), s.maxSignatureSize(), true
 }
 
 // SigSchemeFeeContribution is the additional fee factor charged for a
