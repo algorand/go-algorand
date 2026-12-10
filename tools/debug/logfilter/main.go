@@ -136,7 +136,7 @@ func logFilter(inFile io.Reader, outFile io.Writer) int {
 		}
 		fmt.Fprintf(outFile, "logfilter: the following error received on the input stream : %v\r\n", scannerErr)
 	}
-	if incomingFails {
+	if incomingFails || scannerErr != nil {
 		return 1
 	}
 	return 0

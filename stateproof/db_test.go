@@ -105,6 +105,7 @@ func TestPendingSigDB(t *testing.T) {
 		err = dbs.Wdb.Atomic(func(ctx context.Context, tx *sql.Tx) error {
 			var psig pendingSig
 			crypto.RandBytes(psig.signer[:])
+			crypto.RandBytes(psig.sig.VerifyingKey.PublicKey[:])
 			return addPendingSig(tx, r, psig)
 		})
 		require.NoError(t, err)
@@ -112,6 +113,7 @@ func TestPendingSigDB(t *testing.T) {
 		err = dbs.Wdb.Atomic(func(ctx context.Context, tx *sql.Tx) error {
 			var psig pendingSig
 			crypto.RandBytes(psig.signer[:])
+			crypto.RandBytes(psig.sig.VerifyingKey.PublicKey[:])
 			// watermark signers from this node: 4th byte is zero
 			psig.signer[4] = 0
 			psig.fromThisNode = true

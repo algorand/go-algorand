@@ -113,6 +113,13 @@ type P2PNetwork struct {
 	pstore            *peerstore.PeerStore
 	httpServer        *p2p.HTTPServer
 
+	// phonebookPeerIDs holds the peer IDs of the configured phonebook addresses. It is not modified after NewP2PNetwork.
+	phonebookPeerIDs map[peer.ID]struct{}
+	// dnsRelayPeerIDs holds the peer IDs of the relays named by the DNS bootstrap records at the last
+	// refreshPeerStoreAddresses call that resolved any. Peers discovered through the DHT are not included.
+	dnsRelayPeerIDs   map[peer.ID]struct{}
+	dnsRelayPeerIDsMu deadlock.RWMutex
+
 	identityTracker identityTracker
 
 	// supportedProtocolVersions defines versions supported by this network.
@@ -283,6 +290,10 @@ func NewP2PNetwork(log logging.Logger, cfg config.Local, datadir string, phonebo
 			peerConnectionsUpdateInterval: time.Duration(cfg.PeerConnectionsUpdateInterval) * time.Second,
 			lastPeerConnectionsSent:       time.Now(),
 		},
+	}
+	net.phonebookPeerIDs = make(map[peer.ID]struct{}, len(addrInfo))
+	for _, info := range addrInfo {
+		net.phonebookPeerIDs[info.ID] = struct{}{}
 	}
 
 	net.handshakeTimeout = p2pHandshakeTimeout
@@ -556,6 +567,9 @@ func (n *P2PNetwork) refreshPeerStoreAddresses() {
 	// fetch peers from DNS
 	var dnsPeers, dhtPeers []peer.AddrInfo
 	dnsPeers = dnsLookupBootstrapPeers(n.log, n.config, n.genesisInfo.NetworkID, dnsaddr.NewMultiaddrDNSResolveController(n.config.DNSSecurityTXTEnforced(), ""))
+	if len(dnsPeers) > 0 {
+		n.setDNSRelayPeers(dnsPeers)
+	}
 
 	// discover peers from DHT
 	if n.capabilitiesDiscovery != nil {
@@ -591,6 +605,52 @@ func (n *P2PNetwork) refreshPeerStoreAddresses() {
 	if len(peers) > 0 {
 		n.pstore.ReplacePeerList(replace, string(n.genesisInfo.NetworkID), phonebook.RelayRole)
 	}
+}
+
+// setDNSRelayPeers replaces dnsRelayPeerIDs with the peer IDs of peers.
+func (n *P2PNetwork) setDNSRelayPeers(peers []peer.AddrInfo) {
+	ids := make(map[peer.ID]struct{}, len(peers))
+	for i := range peers {
+		ids[peers[i].ID] = struct{}{}
+	}
+	n.dnsRelayPeerIDsMu.Lock()
+	n.dnsRelayPeerIDs = ids
+	n.dnsRelayPeerIDsMu.Unlock()
+}
+
+// isListedRelay reports whether id is in the configured phonebook or in the DNS bootstrap records.
+func (n *P2PNetwork) isListedRelay(id peer.ID) bool {
+	if _, ok := n.phonebookPeerIDs[id]; ok {
+		return true
+	}
+	n.dnsRelayPeerIDsMu.RLock()
+	defer n.dnsRelayPeerIDsMu.RUnlock()
+	_, ok := n.dnsRelayPeerIDs[id]
+	return ok
+}
+
+// IsUnlistedPeer reports whether p is a peer of this network whose peer ID is in neither the configured
+// phonebook nor the DNS bootstrap records. It returns false for a peer of another network.
+func (n *P2PNetwork) IsUnlistedPeer(p Peer) bool {
+	var id peer.ID
+	switch p := p.(type) {
+	case *gsPeer:
+		if p.net != n {
+			return false
+		}
+		id = p.peerID
+	case *wsPeer:
+		if p.peerType != peerTypeP2P || p.net != n {
+			return false
+		}
+		// a peer that has been removed since its message arrived has no ID here and counts as unlisted
+		n.wsPeersLock.RLock()
+		id = n.wsPeersToIDs[p]
+		n.wsPeersLock.RUnlock()
+	default:
+		return false
+	}
+	return !n.isListedRelay(id)
 }
 
 // meshThreadInner fetches nodes from DHT and attempts to connect to them.
@@ -672,8 +732,18 @@ func (n *P2PNetwork) Relay(ctx context.Context, tag protocol.Tag, data []byte, w
 }
 
 // Disconnect from a peer, probably due to protocol errors.
+// The callers are message processing goroutines shared by all peers (agreement, txHandler), and closing a peer
+// waits on that peer's connection, so the disconnection is performed on its own goroutine, as in WebsocketNetwork.Disconnect.
 func (n *P2PNetwork) Disconnect(badpeer DisconnectablePeer) {
-	n.disconnect(badpeer, disconnectReasonNone)
+	// Checking wsPeersClosed under wsPeersLock orders this wg.Add before the n.wg.Wait in Stop, as in addPeer.
+	// Once innerStop has set wsPeersClosed it has already closed every peer.
+	n.wsPeersLock.RLock()
+	defer n.wsPeersLock.RUnlock()
+	if n.wsPeersClosed {
+		return
+	}
+	n.wg.Add(1)
+	go n.disconnectThread(badpeer, disconnectReasonNone)
 }
 
 func (n *P2PNetwork) disconnect(badpeer Peer, reason disconnectReason) {
@@ -703,7 +773,7 @@ func (n *P2PNetwork) disconnect(badpeer Peer, reason disconnectReason) {
 
 func (n *P2PNetwork) disconnectThread(badnode DisconnectablePeer, reason disconnectReason) {
 	defer n.wg.Done()
-	n.Disconnect(badnode) // ignores reason
+	n.disconnect(badnode, disconnectReasonNone) // ignores reason
 }
 
 // DisconnectPeers is used by testing
@@ -1163,6 +1233,18 @@ func (n *P2PNetwork) unregisterPeerLocked(peer *wsPeer) {
 	}
 }
 
+// openPeerLocked returns a registered wsPeer of remotePeerID that has not started to close,
+// or nil. wsPeersToIDs holds every registered wsPeer, also one that a newer stream from the
+// same peer replaced in wsPeers. Call it under wsPeersLock.
+func (n *P2PNetwork) openPeerLocked(remotePeerID peer.ID) *wsPeer {
+	for wsp, id := range n.wsPeersToIDs {
+		if id == remotePeerID && wsp.didSignalClose.Load() == 0 {
+			return wsp
+		}
+	}
+	return nil
+}
+
 // peerRemoteClose called from wsPeer to report that it has closed
 func (n *P2PNetwork) peerRemoteClose(peer *wsPeer, reason disconnectReason) {
 	remotePeerID := peer.conn.(*wsPeerConnP2P).stream.Conn().RemotePeer()
@@ -1179,11 +1261,17 @@ func (n *P2PNetwork) removePeer(peer *wsPeer, remotePeerID peer.ID, reason disco
 	}
 	n.unregisterPeerLocked(peer)
 
-	// Unprotect while still holding wsPeersLock so we can't race with a new
-	// wsPeer insertion for the same remotePeerID between map deletion and
-	// unprotect.
 	if removed {
-		n.service.UnprotectPeer(remotePeerID)
+		if other := n.openPeerLocked(remotePeerID); other != nil {
+			// addPeer replaced other in wsPeers with peer and left it open. The remote
+			// peer still has that gossip stream, so other takes the entry back.
+			n.wsPeers[remotePeerID] = other
+		} else {
+			// Unprotect while still holding wsPeersLock so we can't race with a new
+			// wsPeer insertion for the same remotePeerID between map deletion and
+			// unprotect.
+			n.service.UnprotectPeer(remotePeerID)
+		}
 	}
 	n.wsPeersLock.Unlock()
 
@@ -1310,8 +1398,10 @@ func (p *gsPeer) RoutingAddr() []byte {
 func (n *P2PNetwork) txTopicValidator(ctx context.Context, peerID peer.ID, msg *pubsub.Message) pubsub.ValidationResult {
 	n.wsPeersLock.Lock()
 	var sender DisconnectableAddressablePeer
+	var dialed bool
 	if wsp, ok := n.wsPeers[peerID]; ok {
 		sender = wsp
+		dialed = wsp.outgoing
 	} else {
 		// otherwise use the peerID to handle the case where this peer is not in the wsPeers map yet
 		// this can happen when pubsub receives new peer notifications before the wsStreamHandler is called:
@@ -1326,6 +1416,9 @@ func (n *P2PNetwork) txTopicValidator(ctx context.Context, peerID peer.ID, msg *
 		Data:     msg.Data,
 		Net:      n,
 		Received: time.Now().UnixNano(),
+		// the node also dials peers discovered through the DHT, so a dialed peer counts as outgoing
+		// only if it is in the relay list
+		Outgoing: dialed && n.isListedRelay(peerID),
 	}
 
 	// if we sent the message, don't validate it

@@ -304,21 +304,22 @@ func TestP2PPubSubOptions(t *testing.T) {
 
 type mockRawTracer struct{}
 
-func (m *mockRawTracer) AddPeer(p peer.ID, proto protocol.ID)             {}
-func (m *mockRawTracer) RemovePeer(p peer.ID)                             {}
-func (m *mockRawTracer) Join(topic string)                                {}
-func (m *mockRawTracer) Leave(topic string)                               {}
-func (m *mockRawTracer) Graft(p peer.ID, topic string)                    {}
-func (m *mockRawTracer) Prune(p peer.ID, topic string)                    {}
-func (m *mockRawTracer) ValidateMessage(msg *pubsub.Message)              {}
-func (m *mockRawTracer) DeliverMessage(msg *pubsub.Message)               {}
-func (m *mockRawTracer) RejectMessage(msg *pubsub.Message, reason string) {}
-func (m *mockRawTracer) DuplicateMessage(msg *pubsub.Message)             {}
-func (m *mockRawTracer) ThrottlePeer(p peer.ID)                           {}
-func (m *mockRawTracer) RecvRPC(rpc *pubsub.RPC)                          {}
-func (m *mockRawTracer) SendRPC(rpc *pubsub.RPC, p peer.ID)               {}
-func (m *mockRawTracer) DropRPC(rpc *pubsub.RPC, p peer.ID)               {}
-func (m *mockRawTracer) UndeliverableMessage(msg *pubsub.Message)         {}
+func (m *mockRawTracer) OnNewOutboundStream(p peer.ID, proto protocol.ID)     {}
+func (m *mockRawTracer) OnClosedOutboundStream(p peer.ID)                     {}
+func (m *mockRawTracer) Join(topic string)                                    {}
+func (m *mockRawTracer) Leave(topic string)                                   {}
+func (m *mockRawTracer) Graft(p peer.ID, topic string)                        {}
+func (m *mockRawTracer) Prune(p peer.ID, topic string)                        {}
+func (m *mockRawTracer) ValidateMessage(msg *pubsub.Message)                  {}
+func (m *mockRawTracer) DeliverMessage(msg *pubsub.Message)                   {}
+func (m *mockRawTracer) RejectMessage(msg *pubsub.Message, reason string)     {}
+func (m *mockRawTracer) DuplicateMessage(msg *pubsub.Message)                 {}
+func (m *mockRawTracer) ThrottlePeer(p peer.ID)                               {}
+func (m *mockRawTracer) RecvRPC(rpc *pubsub.RPC)                              {}
+func (m *mockRawTracer) SendRPC(rpc *pubsub.RPC, p peer.ID)                   {}
+func (m *mockRawTracer) SendRPCCompleted(*pubsub.RPC, peer.ID, time.Duration) {}
+func (m *mockRawTracer) DropRPC(rpc *pubsub.RPC, p peer.ID)                   {}
+func (m *mockRawTracer) UndeliverableMessage(msg *pubsub.Message)             {}
 
 type mockRoleChecker struct{}
 
