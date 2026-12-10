@@ -47,8 +47,9 @@ type inspectMultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Version   uint8                   `codec:"v"`
-	Threshold uint8                   `codec:"thr"`
+	Threshold uint64                  `codec:"thr"`
 	Subsigs   []inspectMultisigSubsig `codec:"subsig"`
+	Salt      basics.AddressSalt      `codec:"slt"`
 }
 
 // inspectMultisigSubsig is isomorphic to MultisigSig but uses different
@@ -56,8 +57,10 @@ type inspectMultisigSig struct {
 type inspectMultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Key basics.Address   `codec:"pk"`
-	Sig crypto.Signature `codec:"s"`
+	Key         basics.Address            `codec:"pk"`
+	Sig         crypto.Signature          `codec:"s"`
+	ExtraWeight uint64                    `codec:"w"`
+	SKsig       transactions.SaltedKeySig `codec:"sksig"`
 }
 
 // similar to data/transactions/logicsig.go LogicSig but uses types
@@ -143,13 +146,16 @@ func stxnFromInspect(sti inspectSignedTxn) transactions.SignedTxn {
 func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 	res := inspectMultisigSig{
 		Version:   msig.Version,
+		Salt:      msig.Salt,
 		Threshold: msig.Threshold,
 	}
 
 	for _, subsig := range msig.Subsigs {
 		res.Subsigs = append(res.Subsigs, inspectMultisigSubsig{
-			Sig: subsig.Sig,
-			Key: basics.Address(subsig.Key),
+			Sig:         subsig.Sig,
+			Key:         basics.Address(subsig.Key),
+			ExtraWeight: subsig.ExtraWeight,
+			SKsig:       subsig.SKsig,
 		})
 	}
 
@@ -159,13 +165,16 @@ func msigToInspect(msig transactions.MultisigSig) inspectMultisigSig {
 func msigFromInspect(msi inspectMultisigSig) transactions.MultisigSig {
 	res := transactions.MultisigSig{
 		Version:   msi.Version,
+		Salt:      msi.Salt,
 		Threshold: msi.Threshold,
 	}
 
 	for _, subsig := range msi.Subsigs {
 		res.Subsigs = append(res.Subsigs, transactions.MultisigSubsig{
-			Sig: subsig.Sig,
-			Key: crypto.PublicKey(subsig.Key),
+			Sig:         subsig.Sig,
+			Key:         crypto.PublicKey(subsig.Key),
+			ExtraWeight: subsig.ExtraWeight,
+			SKsig:       subsig.SKsig,
 		})
 	}
 

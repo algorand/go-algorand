@@ -217,6 +217,12 @@ func TestMultisigSign(t *testing.T) {
 	err = protocol.Decode(resp2.Multisig, &msig)
 	a.NoError(err)
 
+	// A partial multisig that holds only a salt is not an empty one: kmd does not sign it
+	// with the preimage it stores.
+	req2.PartialMsig = transactions.MultisigSig{Salt: 1}
+	err = f.Client.DoV1Request(req2, &kmdapi.APIV1POSTMultisigTransactionSignResponse{})
+	a.ErrorContains(err, "unknown version")
+
 	// Try to add another signature
 	req3 := kmdapi.APIV1POSTMultisigTransactionSignRequest{
 		WalletHandleToken: walletHandleToken,
@@ -425,6 +431,12 @@ func TestMultisigSignProgram(t *testing.T) {
 		var msig transactions.MultisigSig
 		err = protocol.Decode(resp2.Multisig, &msig)
 		a.NoError(err)
+
+		// A partial multisig that holds only a salt is not an empty one: kmd does not sign it
+		// with the preimage it stores.
+		req2.PartialMsig = transactions.MultisigSig{Salt: 1}
+		err = f.Client.DoV1Request(req2, &kmdapi.APIV1POSTMultisigProgramSignResponse{})
+		a.ErrorContains(err, "unknown version")
 
 		// Try to add another signature
 		req3 := kmdapi.APIV1POSTMultisigProgramSignRequest{
