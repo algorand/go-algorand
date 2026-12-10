@@ -254,8 +254,12 @@ func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error)
 		return transactions.MultisigSig{}, fmt.Errorf("cannot read multisig from %s: %w", filename, err)
 	}
 	var msig transactions.MultisigSig
-	if err = protocol.Decode(data, &msig); err != nil {
+	dec := protocol.NewMsgpDecoderBytes(data)
+	if err = dec.Decode(&msig); err != nil {
 		return transactions.MultisigSig{}, fmt.Errorf("cannot decode multisig from %s: %w", filename, err)
+	}
+	if dec.Remaining() > 0 {
+		return transactions.MultisigSig{}, fmt.Errorf("%s holds %d bytes after its multisig", filename, dec.Remaining())
 	}
 	if err = checkSaltedMultisig(msig); err != nil {
 		return transactions.MultisigSig{}, fmt.Errorf("multisig of %s: %w", filename, err)
@@ -375,8 +379,12 @@ func readSaltedMultisigLogicSig(filename string) (transactions.LogicSig, error) 
 		return transactions.LogicSig{}, fmt.Errorf("cannot read LogicSig from %s: %w", filename, err)
 	}
 	var lsig transactions.LogicSig
-	if err = protocol.Decode(data, &lsig); err != nil {
+	dec := protocol.NewMsgpDecoderBytes(data)
+	if err = dec.Decode(&lsig); err != nil {
 		return transactions.LogicSig{}, fmt.Errorf("cannot decode LogicSig from %s: %w", filename, err)
+	}
+	if dec.Remaining() > 0 {
+		return transactions.LogicSig{}, fmt.Errorf("%s holds %d bytes after its LogicSig", filename, dec.Remaining())
 	}
 	if len(lsig.Logic) == 0 {
 		return transactions.LogicSig{}, fmt.Errorf("LogicSig of %s holds no program", filename)

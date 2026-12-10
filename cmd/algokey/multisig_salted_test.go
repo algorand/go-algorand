@@ -881,6 +881,15 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 	unreachable.Threshold = 4
 	policyUnreachable := filepath.Join(dir, "unreachable.msig")
 	require.NoError(t, os.WriteFile(policyUnreachable, protocol.Encode(&unreachable), 0600))
+	// A policy file that holds another policy after the first, and one that holds a byte more.
+	policyBytes, err := os.ReadFile(policy)
+	require.NoError(t, err)
+	otherPolicyBytes, err := os.ReadFile(otherPolicy)
+	require.NoError(t, err)
+	policyTwo := filepath.Join(dir, "two.msig")
+	require.NoError(t, os.WriteFile(policyTwo, slices.Concat(policyBytes, otherPolicyBytes), 0600))
+	policyOneMore := filepath.Join(dir, "onemore.msig")
+	require.NoError(t, os.WriteFile(policyOneMore, append(policyBytes, 0), 0600))
 
 	for _, tc := range []struct {
 		name    string
@@ -907,6 +916,8 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 		{"policy that is no multisig", keyfiles[0], policyGarbage, []transactions.SignedTxn{unsigned}, "cannot decode multisig from " + policyGarbage},
 		{"policy that is no file", keyfiles[0], filepath.Join(dir, "none.msig"), []transactions.SignedTxn{unsigned}, "cannot read multisig from"},
 		{"policy below its threshold", keyfiles[0], policyUnreachable, []transactions.SignedTxn{unsigned}, "multisig of " + policyUnreachable + ": members weigh 3 together, below the threshold 4"},
+		{"two policies in a file", keyfiles[0], policyTwo, []transactions.SignedTxn{unsigned}, fmt.Sprintf("%s holds %d bytes after its multisig", policyTwo, len(otherPolicyBytes))},
+		{"policy and a byte more", keyfiles[0], policyOneMore, []transactions.SignedTxn{unsigned}, policyOneMore + " holds 1 bytes after its multisig"},
 	} {
 		outfile := filepath.Join(dir, "refused.msgp")
 		err := runMultisigSaltedSign(multisigSaltedSignOptions{
@@ -1096,6 +1107,16 @@ func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
 	require.NoError(t, os.WriteFile(empty, nil, 0600))
 	policyWithSKsig := filepath.Join(dir, "signed.msig")
 	require.NoError(t, os.WriteFile(policyWithSKsig, protocol.Encode(&signed.LMsig), 0600))
+	// Files that hold the policy twice, the LogicSig twice, and the LogicSig and a byte more.
+	policyBytes, err := os.ReadFile(policy)
+	require.NoError(t, err)
+	policyTwice := filepath.Join(dir, "twice.msig")
+	require.NoError(t, os.WriteFile(policyTwice, slices.Concat(policyBytes, policyBytes), 0600))
+	signedBytes := protocol.Encode(&signed)
+	twice := filepath.Join(dir, "twice.lsig")
+	require.NoError(t, os.WriteFile(twice, slices.Concat(signedBytes, signedBytes), 0600))
+	oneMore := filepath.Join(dir, "onemore.lsig")
+	require.NoError(t, os.WriteFile(oneMore, append(slices.Clone(signedBytes), 0), 0600))
 
 	const usage = "give --program with --policy to sign first, or --lsig alone to add a signature"
 	notMember := "cannot sign program: the key has address " + members[2] + ", which is not a member of multisig " + addr.String()
@@ -1128,11 +1149,20 @@ func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
 		{"LogicSig without a multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, noMultisig)}, " holds no multisig in LMsig"},
 		{"LogicSig with a version 1 multisig", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, version1)}, "multisig version 1 is not version 2"},
 		{"LogicSig with a multisig below its threshold", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: saltedMultisigTestLogicSigFile(t, unreachable)}, ", below the threshold 18446744073709551615"},
+		{"policy twice in a file", multisigSaltedSignProgramOptions{keyfile: keyfiles[0], policy: policyTwice, program: programFile}, fmt.Sprintf("%s holds %d bytes after its multisig", policyTwice, len(policyBytes))},
+		{"LogicSig twice in a file", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: twice}, fmt.Sprintf("%s holds %d bytes after its LogicSig", twice, len(signedBytes))},
+		{"LogicSig and a byte more", multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: oneMore}, oneMore + " holds 1 bytes after its LogicSig"},
 	} {
 		tc.opts.outfile = filepath.Join(dir, "refused.lsig")
 		require.ErrorContains(t, runMultisigSaltedSignProgram(tc.opts), tc.want, tc.name)
 		require.NoFileExists(t, tc.opts.outfile, tc.name)
 	}
+
+	// A refused file that is also the output keeps both of its LogicSigs.
+	require.Error(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: twice, outfile: twice}))
+	kept, err := os.ReadFile(twice)
+	require.NoError(t, err)
+	require.Equal(t, slices.Concat(signedBytes, signedBytes), kept)
 
 	// The second member completes the LogicSig of the first.
 	require.NoError(t, runMultisigSaltedSignProgram(multisigSaltedSignProgramOptions{keyfile: keyfiles[1], lsig: signedFile, outfile: signedFile}))
