@@ -206,7 +206,7 @@ func (c *CapabilitiesDiscovery) RoutingTable() Sizer {
 
 // MakeCapabilitiesDiscovery creates a new CapabilitiesDiscovery object which exposes peer discovery and capabilities advertisement
 func MakeCapabilitiesDiscovery(ctx context.Context, cfg config.Local, h host.Host, networkID protocol.NetworkID, log logging.Logger, bootstrapFunc func() []peer.AddrInfo) (*CapabilitiesDiscovery, error) {
-	discDht, err := algoDht.MakeDHT(ctx, h, networkID, cfg, bootstrapFunc, allCaps...)
+	discDht, err := algoDht.MakeDHT(h, networkID, cfg, bootstrapFunc, allCaps...)
 	if err != nil {
 		return nil, err
 	}
