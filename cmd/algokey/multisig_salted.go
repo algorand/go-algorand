@@ -87,15 +87,7 @@ var multisigSaltedCmd = &cobra.Command{
 var multisigSaltedNewCmd = &cobra.Command{
 	Use:   "new ADDRESS[:WEIGHT]...",
 	Short: "Create a version 2 multisig from the addresses and weights of its members",
-	Long: `Create a version 2 multisig, which authorizes a transaction when the members that sign it
-weigh at least the threshold together. A member is the address of a salted-address account key
-(see algokey salted) and weighs 1 unless ADDRESS:WEIGHT gives it another weight.
-
-The multisig is written without signatures, with the lowest salt that puts its address off the
-Ed25519 curve. It is refused when the fewest members that reach the threshold could not sign
-within the size that nodes allow a multisig, whatever their signature schemes: algokey multisig
-salted plan tells the size with the schemes of the members.`,
-	Args: cobra.MinimumNArgs(1),
+	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedNew(multisigSaltedNewThreshold, args, multisigSaltedNewOutfile, os.Stdout, os.Stderr))
 	},
@@ -104,17 +96,7 @@ salted plan tells the size with the schemes of the members.`,
 var multisigSaltedSignCmd = &cobra.Command{
 	Use:   "sign",
 	Short: "Sign transactions as a member of a version 2 multisig",
-	Long: `Sign the transactions of a file with the key of a member, and add the signature to the
-version 2 multisig of each, beside the signatures of the members that signed before.
-
-A transaction that no member has signed holds no multisig: --policy gives it the one that
-algokey multisig salted new created.
-
-A transaction whose sender is not the multisig is refused, unless --rekeyed says that its
-sender is an account rekeyed to the multisig. A member signs the transaction and not the
-multisig: for a sender that is the member's own account, or an account rekeyed to the member,
-that signature authorizes the transaction without the other members.`,
-	Args: cobra.NoArgs,
+	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedSign(multisigSaltedSign))
 	},
@@ -123,14 +105,7 @@ that signature authorizes the transaction without the other members.`,
 var multisigSaltedSignProgramCmd = &cobra.Command{
 	Use:   "sign-program",
 	Short: "Sign a LogicSig program as a member of a version 2 multisig",
-	Long: `Sign a compiled LogicSig program with the key of a member of a version 2 multisig, to
-delegate the multisig's authorization to the program. The members sign in turn: the first signs
-the program of --program for the multisig of --policy, and each of the others adds its signature
-to the LogicSig that the member before wrote, given with --lsig.
-
-Every transaction that the LogicSig authorizes carries the multisig and pays for its bytes, so
-only the members that the threshold needs should sign.`,
-	Args: cobra.NoArgs,
+	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedSignProgram(multisigSaltedSignProgram))
 	},
@@ -139,12 +114,7 @@ only the members that the threshold needs should sign.`,
 var multisigSaltedMergeCmd = &cobra.Command{
 	Use:   "merge TXFILE TXFILE...",
 	Short: "Merge the signatures that members of a version 2 multisig added to copies of a file",
-	Long: `Merge transaction files that members of a version 2 multisig signed apart: the output
-holds each transaction once, with the signatures of all the files. The files hold the same
-transactions in the same order, under the same multisig.
-
-Where two files hold a signature of the same member, the one of the file named first is kept.`,
-	Args: cobra.MinimumNArgs(2),
+	Args:  cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedMerge(args, multisigSaltedMergeOutfile))
 	},
@@ -153,17 +123,7 @@ Where two files hold a signature of the same member, the one of the file named f
 var multisigSaltedPruneCmd = &cobra.Command{
 	Use:   "prune ADDRESS...",
 	Short: "Keep the signatures of the named members of a version 2 multisig, and check what is left",
-	Long: `Remove the signatures of the members that are not named from the version 2 multisig of
-each transaction of a file. Nodes charge a fee for every byte of a multisig and reject one above
-a size, so a transaction should hold the signatures of no more members than its threshold needs.
-
-A member that the multisig lists more than once has signed each of its listings. It keeps its
-signature in those that the threshold needs, the heaviest first, and in one at least.
-
-What is left is refused if nodes would reject it, and so is a transaction outside a group whose
-fee is below what its size needs. Sizes and fees are those of the current consensus protocol, or
-of the future one while the current one has no version 2 multisig.`,
-	Args: cobra.MinimumNArgs(1),
+	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		// The report leaves standard output to the transactions that are written there.
 		report := io.Writer(os.Stdout)
@@ -176,21 +136,8 @@ of the future one while the current one has no version 2 multisig.`,
 
 var multisigSaltedPlanCmd = &cobra.Command{
 	Use:   "plan SCHEME...",
-	Short: "Tell the largest size and fee of a version 2 multisig before its members sign",
-	Long: `Tell how large the version 2 multisig of a transaction can get, and the fee it then needs,
-when members with keys of the named signature schemes sign it. Name the scheme of each member
-that signs, and again for each further listing that the threshold needs of a member that the
-multisig lists more than once:
-` + saltedSchemeNames + `.
-
-The size and the fee do not depend on which members sign. The weight does, and a multisig does
-not name the schemes of its members, so plan refuses a number of signatures only when not even
-the heaviest members reach the threshold with it.
-
-The signatures of some schemes vary in size: algokey multisig salted prune tells the size and
-the fee of the signed transaction. Sizes and fees are those of the current consensus protocol,
-or of the future one while the current one has no version 2 multisig.`,
-	Args: cobra.MinimumNArgs(1),
+	Short: "Tell the largest size and fee of a version 2 multisig before its members sign. Name the scheme of each signing member: " + saltedSchemeNames,
+	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedPlan(multisigSaltedPlanPolicy, args, os.Stdout))
 	},
@@ -300,8 +247,7 @@ func runMultisigSaltedSign(opts multisigSaltedSignOptions) error {
 	return writeSignedTxns(opts.outfile, stxns)
 }
 
-// readSaltedMultisigPolicy reads a version 2 multisig without signatures, as algokey multisig
-// salted new writes it.
+// readSaltedMultisigPolicy reads a version 2 multisig without signatures.
 func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error) {
 	data, err := readFile(filename)
 	if err != nil {
@@ -323,9 +269,8 @@ func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error)
 	return msig, nil
 }
 
-// signSaltedMultisigTxn signs stxn.Txn with the key of hctx and puts the SKsig in every subsig
-// of stxn.Msig that holds the address of the key. A transaction without a signature gets policy
-// as its multisig first. A sender that is not the multisig is signed for only if rekeyed.
+// signSaltedMultisigTxn signs stxn as a member of its multisig, which is policy when stxn holds
+// none. A sender that is not the multisig is signed for only if rekeyed.
 func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.MultisigSig, rekeyed bool, stxn *transactions.SignedTxn) error {
 	if !stxn.HasSignature() {
 		if policy.Blank() {
@@ -364,8 +309,7 @@ func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.Multis
 	return nil
 }
 
-// signSaltedMultisig signs message with the key of hctx and puts the SKsig in every subsig of
-// msig that holds the address of the key. addr is the address of msig.
+// signSaltedMultisig signs message and puts the SKsig in every subsig of msig with its address.
 func signSaltedMultisig(hctx saltedSigningContext, msig *transactions.MultisigSig, addr basics.Address, message crypto.Hashable) error {
 	member := crypto.PublicKey(hctx.signing.Public.address())
 	if !slices.ContainsFunc(msig.Subsigs, func(subsig transactions.MultisigSubsig) bool { return subsig.Key == member }) {
@@ -424,8 +368,7 @@ func runMultisigSaltedSignProgram(opts multisigSaltedSignProgramOptions) error {
 	return nil
 }
 
-// readSaltedMultisigLogicSig reads a LogicSig whose program a version 2 multisig delegates
-// to, in LMsig, and nothing else does.
+// readSaltedMultisigLogicSig reads a LogicSig whose only signature is a version 2 LMsig.
 func readSaltedMultisigLogicSig(filename string) (transactions.LogicSig, error) {
 	data, err := readFile(filename)
 	if err != nil {
@@ -450,8 +393,7 @@ func readSaltedMultisigLogicSig(filename string) (transactions.LogicSig, error) 
 	return lsig, nil
 }
 
-// saltedMultisigAddress returns the address of the version 2 multisig that stxn holds as its
-// only signature.
+// saltedMultisigAddress returns the address of the version 2 multisig that alone signs stxn.
 func saltedMultisigAddress(stxn transactions.SignedTxn) (basics.Address, error) {
 	if !stxn.Sig.Blank() || !stxn.Lsig.Blank() || !stxn.SKsig.Blank() {
 		return basics.Address{}, errors.New("transaction holds a signature that is not a multisig")
@@ -497,8 +439,7 @@ func runMultisigSaltedMerge(txfiles []string, outfile string) error {
 	return writeSignedTxns(outfile, merged)
 }
 
-// mergeSaltedMultisigTxn gives dst the SKsigs of src in the subsigs where dst has none. Both
-// hold the same transaction under the same version 2 multisig.
+// mergeSaltedMultisigTxn gives dst the SKsigs of src in the subsigs where dst has none.
 func mergeSaltedMultisigTxn(dst *transactions.SignedTxn, src transactions.SignedTxn) error {
 	dstAddr, err := saltedMultisigAddress(*dst)
 	if err != nil {
@@ -560,9 +501,8 @@ func runMultisigSaltedPrune(txfile, outfile string, members []string, report io.
 	return err
 }
 
-// saltedMultisigProto returns the consensus parameters that bound and price a version 2
-// multisig: those of the current protocol once it has one, and of the future protocol until
-// then.
+// saltedMultisigProto returns the current consensus parameters, or the future ones while the
+// current protocol has no version 2 multisig.
 func saltedMultisigProto() config.ConsensusParams {
 	if proto := config.Consensus[protocol.ConsensusCurrentVersion]; proto.MultisigV2Enabled() {
 		return proto
@@ -570,10 +510,8 @@ func saltedMultisigProto() config.ConsensusParams {
 	return config.Consensus[protocol.ConsensusFuture]
 }
 
-// pruneSaltedMultisigTxn removes from stxn.Msig the SKsigs of the members that keep does not
-// name and those that pruneRepeatedMembers finds, and refuses what is left if nodes would
-// reject it, or if stxn alone pays less than its size needs. It returns a line that tells the
-// size, the signed weight and the fee.
+// pruneSaltedMultisigTxn leaves in stxn.Msig only SKsigs of the members in keep, and refuses
+// what nodes would reject or a fee below what stxn needs alone. It returns the report line.
 func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKey, stxn *transactions.SignedTxn) (string, error) {
 	addr, err := saltedMultisigAddress(*stxn)
 	if err != nil {
@@ -607,8 +545,7 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 	pruneRepeatedMembers(stxn.Msig.Threshold, subsigs)
 	size, weight := len(protocol.Encode(&stxn.Msig)), saltedMultisigSignedWeight(subsigs)
 
-	// The multisig code of nodes gives the verdict, and their batch verifier the one on the
-	// Ed25519 signatures that the code leaves to it.
+	// The verdict is the one of nodes' multisig code, which leaves Ed25519 signatures to batch.
 	batch := crypto.MakeBatchVerifier()
 	if err = transactions.MultisigV2BatchPrep(proto, stxn.Txn, stxn.Authorizer(), stxn.Msig, batch); err == nil {
 		err = batch.Verify()
@@ -633,10 +570,8 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 		stxn.Txn.ID(), size, weight, stxn.Msig.Threshold, fee.Raw, needed.Raw, grouped), nil
 }
 
-// pruneRepeatedMembers removes the SKsigs that threshold does not need from the subsigs of a
-// member that signed more than one, which sign does for a member that the multisig lists more
-// than once. The lightest subsigs lose theirs first, the last listed among equals, and each
-// member keeps one.
+// pruneRepeatedMembers removes the SKsigs that threshold does not need from a member that
+// signed several subsigs: the lightest first, the last listed among equals, keeping one.
 func pruneRepeatedMembers(threshold uint64, subsigs []transactions.MultisigSubsig) {
 	signed := make(map[crypto.PublicKey]int)
 	var lightestFirst []int
@@ -663,8 +598,7 @@ func pruneRepeatedMembers(threshold uint64, subsigs []transactions.MultisigSubsi
 	}
 }
 
-// saltedMultisigTxnFee returns the fee that stxn pays and the fee that nodes ask of it when it
-// is in no group.
+// saltedMultisigTxnFee returns the fee of stxn and the fee nodes ask of it outside a group.
 func saltedMultisigTxnFee(proto config.ConsensusParams, stxn transactions.SignedTxn) (fee, needed basics.MicroAlgos, err error) {
 	usage, fee := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD([]transactions.SignedTxn{stxn}), proto)
 	needed, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
@@ -689,8 +623,7 @@ func runMultisigSaltedPlan(policy string, schemes []string, out io.Writer) error
 		if !ok {
 			return fmt.Errorf("%w: %q", transactions.ErrSigSchemeNotSupported, name)
 		}
-		// The largest SKsig of the scheme. Its salt is not known before the member is, and
-		// the largest salt has the longest encoding.
+		// The largest SKsig of the scheme: the salt is unknown, and the largest encodes longest.
 		sksigs[i] = transactions.SaltedKeySig{
 			Scheme:    scheme,
 			Salt:      math.MaxUint8,
@@ -709,15 +642,13 @@ func runMultisigSaltedPlan(policy string, schemes []string, out io.Writer) error
 	return err
 }
 
-// planSaltedMultisig returns the size of msig when its members sign with sksigs, the fee
-// that a payment then needs, and the part of that fee that the multisig adds. It refuses
-// sksigs that cannot authorize: too few for the threshold, or too large for proto.
+// planSaltedMultisig returns the size of msig signed with sksigs, the fee of a payment with
+// it, and the part that the multisig adds. It refuses sksigs that cannot authorize.
 func planSaltedMultisig(proto config.ConsensusParams, msig transactions.MultisigSig, sksigs []transactions.SaltedKeySig) (size int, fee, multisigFee uint64, err error) {
 	if len(sksigs) > len(msig.Subsigs) {
 		return 0, 0, 0, fmt.Errorf("%d signatures are more than the %d members of the multisig", len(sksigs), len(msig.Subsigs))
 	}
-	// Neither the size nor the fee depends on which subsigs hold the SKsigs or on the order
-	// of the subsigs. The heaviest get them: no other members weigh more with as many SKsigs.
+	// Size and fee do not depend on which subsigs sign, so the heaviest do: none weigh more.
 	msig.Subsigs = heaviestSubsigsFirst(msig.Subsigs)
 	for i := range sksigs {
 		msig.Subsigs[i].SKsig = sksigs[i]
@@ -773,8 +704,7 @@ func parseSaltedMultisigMember(member string) (transactions.MultisigSubsig, erro
 }
 
 // newSaltedMultisig returns the version 2 multisig of threshold and subsigs, with the lowest
-// Salt that puts its address off the Ed25519 curve, as basics.CanonicalAddressSalt picks the
-// salt of a salted address. It refuses one that cannot authorize within the size of proto.
+// Salt that puts its address off the Ed25519 curve.
 func newSaltedMultisig(proto config.ConsensusParams, threshold uint64, subsigs []transactions.MultisigSubsig) (transactions.MultisigSig, error) {
 	msig := transactions.MultisigSig{Version: 2, Threshold: threshold, Subsigs: subsigs}
 	for salt := 0; salt <= math.MaxUint8; salt++ {
@@ -792,11 +722,9 @@ func newSaltedMultisig(proto config.ConsensusParams, threshold uint64, subsigs [
 	return msig, errors.New("no salt puts the address off the Ed25519 curve")
 }
 
-// checkSaltedMultisigFits refuses a multisig that is larger than proto allows whoever signs:
-// with the smallest SKsig, an Ed25519 one without a salt, in each of the fewest subsigs that
-// reach the threshold. A multisig does not name the schemes of its members, which may take
-// more, so one that passes can still be too large to authorize. msig has passed
-// checkSaltedMultisig, so its subsigs reach the threshold.
+// checkSaltedMultisigFits refuses a multisig too large for proto even with the smallest SKsig,
+// an Ed25519 one without a salt, in the fewest subsigs that reach the threshold. msig has
+// passed checkSaltedMultisig.
 func checkSaltedMultisigFits(proto config.ConsensusParams, msig transactions.MultisigSig) error {
 	smallest := transactions.SaltedKeySig{
 		Scheme:    protocol.SigSchemeEd25519,
@@ -855,8 +783,7 @@ func checkNewSaltedMultisig(msig transactions.MultisigSig) error {
 	return nil
 }
 
-// saltedMultisigWeight returns the weight of subsigs together, summed as nodes sum the weight
-// of the subsigs that sign: the sums stop at math.MaxUint64.
+// saltedMultisigWeight returns the weight of subsigs, stopping at math.MaxUint64 as nodes do.
 func saltedMultisigWeight(subsigs []transactions.MultisigSubsig) uint64 {
 	var weight uint64
 	for i := range subsigs {
@@ -865,8 +792,7 @@ func saltedMultisigWeight(subsigs []transactions.MultisigSubsig) uint64 {
 	return weight
 }
 
-// saltedMultisigSignedWeight returns the weight of the subsigs that hold an SKsig, which is
-// what nodes compare with the threshold.
+// saltedMultisigSignedWeight returns the weight of the subsigs that hold an SKsig.
 func saltedMultisigSignedWeight(subsigs []transactions.MultisigSubsig) uint64 {
 	var weight uint64
 	for i := range subsigs {
@@ -877,8 +803,7 @@ func saltedMultisigSignedWeight(subsigs []transactions.MultisigSubsig) uint64 {
 	return weight
 }
 
-// saltedMultisigWarnings returns what nodes accept in msig and its creator may not have meant,
-// once for each member address.
+// saltedMultisigWarnings returns what nodes accept in msig and its creator may not have meant.
 func saltedMultisigWarnings(msig transactions.MultisigSig) []string {
 	var warnings []string
 	listings := make(map[crypto.PublicKey]int, len(msig.Subsigs))

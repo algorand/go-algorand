@@ -553,7 +553,7 @@ func TestMultisigSaltedCommands(t *testing.T) {
 	require.Same(t, multisigSaltedPlanCmd, cmd)
 	require.Equal(t, "P", multisigSaltedPlanCmd.Flags().Lookup("policy").Shorthand)
 	require.Error(t, multisigSaltedPlanCmd.Args(multisigSaltedPlanCmd, nil))
-	require.Contains(t, multisigSaltedPlanCmd.Long, "ml-dsa-87 (m8)")
+	require.Contains(t, multisigSaltedPlanCmd.Short, "ml-dsa-87 (m8)")
 
 	// The bare command is still the version 1 signer.
 	cmd, _, err = rootCmd.Find([]string{"multisig"})
