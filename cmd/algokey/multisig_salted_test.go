@@ -1564,7 +1564,7 @@ func TestMultisigSaltedPruneDropsOtherSKsigs(t *testing.T) {
 }
 
 // TestMultisigSaltedPruneRepeatedMember names once a member that the multisig lists twice:
-// both its subsigs keep their SKsig, and it has the weight of both.
+// the threshold needs both its subsigs, which keep their SKsig, and it has the weight of both.
 func TestMultisigSaltedPruneRepeatedMember(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -1596,6 +1596,102 @@ func TestMultisigSaltedPruneRepeatedMember(t *testing.T) {
 	require.NoError(t, runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0]), outfile, members, &report))
 	require.Contains(t, report.String(), "signed weight 2 (threshold 2)")
 	require.ErrorContains(t, runMultisigSaltedPrune(saltedMultisigTestTxnFile(t, signed[0]), outfile, members[:1], &report), "with signed weight 1 (threshold 2)")
+}
+
+// TestPruneRepeatedMembers has one case for each rule of pruneRepeatedMembers. A subsig is
+// given by its member, its weight and whether it holds an SKsig.
+func TestPruneRepeatedMembers(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	type subsig struct {
+		member int
+		weight uint64
+		signed bool
+	}
+	for _, tc := range []struct {
+		name      string
+		threshold uint64
+		subsigs   []subsig
+		want      []int
+	}{
+		{"four listings, one needed", 1, []subsig{{0, 1, true}, {0, 1, true}, {0, 1, true}, {0, 1, true}}, []int{0}},
+		{"four listings, two needed", 2, []subsig{{0, 1, true}, {0, 1, true}, {0, 1, true}, {0, 1, true}}, []int{0, 1}},
+		{"the heaviest is kept", 3, []subsig{{0, 1, true}, {0, 3, true}, {0, 2, true}}, []int{1}},
+		{"the two heaviest are kept", 4, []subsig{{0, 1, true}, {0, 3, true}, {0, 2, true}}, []int{1, 2}},
+		{"a member listed once stays, needed or not", 1, []subsig{{0, 1, true}, {1, 1, true}, {0, 1, true}}, []int{0, 1}},
+		{"a member keeps one beside a heavier member", 1, []subsig{{0, 1, true}, {0, 1, true}, {1, 5, true}}, []int{0, 2}},
+		{"two members listed twice", 2, []subsig{{0, 1, true}, {1, 1, true}, {0, 1, true}, {1, 1, true}}, []int{0, 1}},
+		{"below the threshold nothing is removed", 3, []subsig{{0, 1, true}, {0, 1, true}}, []int{0, 1}},
+		{"a listing without an SKsig is not counted", 1, []subsig{{0, 1, false}, {0, 1, true}, {1, 1, true}}, []int{1, 2}},
+		{"no SKsig at all", 1, []subsig{{0, 1, false}, {0, 1, false}}, nil},
+		// The sums of nodes stop at math.MaxUint64, which the heaviest listing reaches alone:
+		// a sum that wrapped around would keep the two others.
+		{"largest weights", math.MaxUint64, []subsig{{0, 2, true}, {0, 2, true}, {0, math.MaxUint64, true}}, []int{2}},
+	} {
+		subsigs := make([]transactions.MultisigSubsig, len(tc.subsigs))
+		for i, sub := range tc.subsigs {
+			subsigs[i] = transactions.MultisigSubsig{Key: saltedMultisigTestKey(sub.member), ExtraWeight: sub.weight - 1}
+			if sub.signed {
+				subsigs[i].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeEd25519, Signature: []byte{byte(i)}}
+			}
+		}
+		before := slices.Clone(subsigs)
+		pruneRepeatedMembers(tc.threshold, subsigs)
+
+		var got []int
+		for i := range subsigs {
+			if !subsigs[i].SKsig.Blank() {
+				// A subsig that keeps its SKsig is as it was, and so is every key and weight.
+				require.True(t, before[i].Equal(subsigs[i]), tc.name)
+				got = append(got, i)
+			}
+			require.Equal(t, before[i].Key, subsigs[i].Key, tc.name)
+			require.Equal(t, before[i].ExtraWeight, subsigs[i].ExtraWeight, tc.name)
+		}
+		require.Equal(t, tc.want, got, tc.name)
+	}
+}
+
+// TestMultisigSaltedPruneRepeatedMemberToSizeCap has a member of the largest scheme sign a
+// multisig that lists it four times and needs it once. The four SKsigs that sign writes are
+// more than nodes allow, and prune takes the transaction to the one that the threshold needs.
+func TestMultisigSaltedPruneRepeatedMemberToSizeCap(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeMLDSA87)
+	policy, addr := saltedMultisigTestPolicy(t, 1, members[0], members[0], members[0], members[0])
+	stxn := saltedTestTxn(addr)
+	stxn.Txn.Fee.Raw = 5000
+	txfile := saltedMultisigTestSignAll(t, policy, keyfiles, stxn)
+
+	signed, err := readSignedTxns(txfile)
+	require.NoError(t, err)
+	require.Equal(t, 4, signed[0].Msig.Signatures())
+	require.ErrorContains(t, saltedMultisigTestVerify(signed[0]), "multisig larger than the protocol allows")
+
+	outfile := filepath.Join(t.TempDir(), "pruned.msgp")
+	var report bytes.Buffer
+	require.NoError(t, runMultisigSaltedPrune(txfile, outfile, members, &report))
+	pruned, err := readSignedTxns(outfile)
+	require.NoError(t, err)
+	require.Equal(t, 1, pruned[0].Msig.Signatures())
+	require.True(t, pruned[0].Msig.Subsigs[0].SKsig.Equal(signed[0].Msig.Subsigs[0].SKsig))
+	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
+
+	size := len(protocol.Encode(&pruned[0].Msig))
+	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 1 (threshold 1), fee 5000 microAlgos (needs 5000)\n", stxn.Txn.ID(), size), report.String())
+
+	// plan with the scheme named once, for the one listing that the threshold needs, tells
+	// no less than that size and that fee.
+	var planned bytes.Buffer
+	require.NoError(t, runMultisigSaltedPlan(policy, []string{"ml-dsa-87"}, &planned))
+	var plannedSize, plannedFee int
+	_, err = fmt.Sscanf(planned.String(), "Multisig: at most %d bytes (the protocol allows 27050)\nFee: at most %d microAlgos", &plannedSize, &plannedFee)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, plannedSize, size)
+	require.Equal(t, 5000, plannedFee)
 }
 
 // TestMultisigSaltedPruneGroupedTxn checks that a transaction of a group is not refused for

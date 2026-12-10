@@ -157,6 +157,9 @@ var multisigSaltedPruneCmd = &cobra.Command{
 each transaction of a file. Nodes charge a fee for every byte of a multisig and reject one above
 a size, so a transaction should hold the signatures of no more members than its threshold needs.
 
+A member that the multisig lists more than once has signed each of its listings. It keeps its
+signature in those that the threshold needs, the heaviest first, and in one at least.
+
 What is left is refused if nodes would reject it, and so is a transaction outside a group whose
 fee is below what its size needs. Sizes and fees are those of the current consensus protocol, or
 of the future one while the current one has no version 2 multisig.`,
@@ -175,8 +178,9 @@ var multisigSaltedPlanCmd = &cobra.Command{
 	Use:   "plan SCHEME...",
 	Short: "Tell the largest size and fee of a version 2 multisig before its members sign",
 	Long: `Tell how large the version 2 multisig of a transaction can get, and the fee it then needs,
-when members with keys of the named signature schemes sign it. Name one scheme for each member
-that signs, and twice for a member that the multisig lists twice:
+when members with keys of the named signature schemes sign it. Name the scheme of each member
+that signs, and again for each further listing that the threshold needs of a member that the
+multisig lists more than once:
 ` + saltedSchemeNames + `.
 
 The size and the fee do not depend on which members sign. The weight does, and a multisig does
@@ -567,8 +571,9 @@ func saltedMultisigProto() config.ConsensusParams {
 }
 
 // pruneSaltedMultisigTxn removes from stxn.Msig the SKsigs of the members that keep does not
-// name, and refuses what is left if nodes would reject it, or if stxn alone pays less than its
-// size needs. It returns a line that tells the size, the signed weight and the fee.
+// name and those that pruneRepeatedMembers finds, and refuses what is left if nodes would
+// reject it, or if stxn alone pays less than its size needs. It returns a line that tells the
+// size, the signed weight and the fee.
 func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKey, stxn *transactions.SignedTxn) (string, error) {
 	addr, err := saltedMultisigAddress(*stxn)
 	if err != nil {
@@ -594,16 +599,13 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 			return "", fmt.Errorf("member %s has not signed", basics.Address(key))
 		}
 	}
-	var signing []transactions.MultisigSubsig
 	for i := range subsigs {
 		if !slices.Contains(keep, subsigs[i].Key) {
 			subsigs[i].SKsig = transactions.SaltedKeySig{}
 		}
-		if !subsigs[i].SKsig.Blank() {
-			signing = append(signing, subsigs[i])
-		}
 	}
-	size, weight := len(protocol.Encode(&stxn.Msig)), saltedMultisigWeight(signing)
+	pruneRepeatedMembers(stxn.Msig.Threshold, subsigs)
+	size, weight := len(protocol.Encode(&stxn.Msig)), saltedMultisigSignedWeight(subsigs)
 
 	// The multisig code of nodes gives the verdict, and their batch verifier the one on the
 	// Ed25519 signatures that the code leaves to it.
@@ -629,6 +631,36 @@ func pruneSaltedMultisigTxn(proto config.ConsensusParams, keep []crypto.PublicKe
 	}
 	return fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight %d (threshold %d), fee %d microAlgos (needs %d%s)\n",
 		stxn.Txn.ID(), size, weight, stxn.Msig.Threshold, fee.Raw, needed.Raw, grouped), nil
+}
+
+// pruneRepeatedMembers removes the SKsigs that threshold does not need from the subsigs of a
+// member that signed more than one, which sign does for a member that the multisig lists more
+// than once. The lightest subsigs lose theirs first, the last listed among equals, and each
+// member keeps one.
+func pruneRepeatedMembers(threshold uint64, subsigs []transactions.MultisigSubsig) {
+	signed := make(map[crypto.PublicKey]int)
+	var lightestFirst []int
+	for i := range subsigs {
+		if !subsigs[i].SKsig.Blank() {
+			signed[subsigs[i].Key]++
+			lightestFirst = append(lightestFirst, i)
+		}
+	}
+	slices.SortFunc(lightestFirst, func(a, b int) int {
+		return cmp.Or(cmp.Compare(subsigs[a].ExtraWeight, subsigs[b].ExtraWeight), cmp.Compare(b, a))
+	})
+	for _, i := range lightestFirst {
+		if signed[subsigs[i].Key] < 2 {
+			continue
+		}
+		sksig := subsigs[i].SKsig
+		subsigs[i].SKsig = transactions.SaltedKeySig{}
+		if saltedMultisigSignedWeight(subsigs) < threshold {
+			subsigs[i].SKsig = sksig
+			continue
+		}
+		signed[subsigs[i].Key]--
+	}
 }
 
 // saltedMultisigTxnFee returns the fee that stxn pays and the fee that nodes ask of it when it
@@ -829,6 +861,18 @@ func saltedMultisigWeight(subsigs []transactions.MultisigSubsig) uint64 {
 	var weight uint64
 	for i := range subsigs {
 		weight = basics.AddSaturate(weight, basics.AddSaturate(subsigs[i].ExtraWeight, 1))
+	}
+	return weight
+}
+
+// saltedMultisigSignedWeight returns the weight of the subsigs that hold an SKsig, which is
+// what nodes compare with the threshold.
+func saltedMultisigSignedWeight(subsigs []transactions.MultisigSubsig) uint64 {
+	var weight uint64
+	for i := range subsigs {
+		if !subsigs[i].SKsig.Blank() {
+			weight = basics.AddSaturate(weight, basics.AddSaturate(subsigs[i].ExtraWeight, 1))
+		}
 	}
 	return weight
 }
