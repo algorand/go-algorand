@@ -17,6 +17,7 @@
 package stateproof
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -224,4 +225,90 @@ func TestVerifyStateProofAlgorithms(t *testing.T) {
 	s.Reveals[7] = reveal
 	require.ErrorIs(t, verifyStateProofAlgorithms(s), ErrInvalidHashType)
 	require.ErrorIs(t, (&Verifier{}).Verify(0, MessageHash{}, s), ErrInvalidHashType)
+}
+
+// TestVerifyRejectsCheapChecksBeforeSignatures verifies that coin-selection
+// and participant-commitment checks reject invalid proofs before performing
+// expensive Falcon-1024 signature verifications.
+func TestVerifyRejectsCheapChecksBeforeSignatures(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	a := require.New(t)
+
+	p := generateProofForTesting(a, false)
+	verifier, err := MkVerifier(p.partCommitment, p.provenWeight, stateProofStrengthTargetForTests)
+	a.NoError(err)
+
+	// Corrupt a signature at a reveal position, then also break coin range:
+	// coin-range check must reject first with ErrCoinNotInRange.
+	sBadCoin := p.sp
+	sBadCoin.Reveals = make(map[uint64]Reveal, len(p.sp.Reveals))
+	for k, v := range p.sp.Reveals {
+		sBadCoin.Reveals[k] = v
+	}
+	firstPos := sBadCoin.PositionsToReveal[0]
+	rev := sBadCoin.Reveals[firstPos]
+	badSig := slices.Clone(rev.SigSlot.Sig.Signature)
+	badSig[len(badSig)-1] ^= 0xff
+	rev.SigSlot.Sig.Signature = badSig
+	rev.SigSlot.L = sBadCoin.SignedWeight // out of [0, SignedWeight)
+	sBadCoin.Reveals[firstPos] = rev
+	a.ErrorIs(verifier.Verify(stateProofIntervalForTests, p.data, &sBadCoin), ErrCoinNotInRange)
+
+	// Corrupt a signature and replace the participant key (without updating PartProofs):
+	// PartProofs check must reject with merklearray.ErrRootMismatch before signature verification.
+	sBadPart := p.sp
+	sBadPart.Reveals = make(map[uint64]Reveal, len(p.sp.Reveals))
+	for k, v := range p.sp.Reveals {
+		sBadPart.Reveals[k] = v
+	}
+	rev = sBadPart.Reveals[firstPos]
+	rev.SigSlot.Sig.Signature = badSig
+	rev.Part.PK.Commitment[0] ^= 0xff
+	sBadPart.Reveals[firstPos] = rev
+	a.ErrorIs(verifier.Verify(stateProofIntervalForTests, p.data, &sBadPart), merklearray.ErrRootMismatch)
+}
+
+func BenchmarkVerifyRejectInvalid(b *testing.B) {
+	a := require.New(b)
+	p := generateProofForTesting(a, false)
+	verifier, err := MkVerifier(p.partCommitment, p.provenWeight, stateProofStrengthTargetForTests)
+	a.NoError(err)
+
+	firstPos := p.sp.PositionsToReveal[0]
+
+	b.Run("BadCoinSlot", func(b *testing.B) {
+		s := p.sp
+		s.Reveals = make(map[uint64]Reveal, len(p.sp.Reveals))
+		for k, v := range p.sp.Reveals {
+			s.Reveals[k] = v
+		}
+		rev := s.Reveals[firstPos]
+		rev.SigSlot.L = s.SignedWeight
+		s.Reveals[firstPos] = rev
+
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := verifier.Verify(stateProofIntervalForTests, p.data, &s); err == nil {
+				b.Fatal("expected error")
+			}
+		}
+	})
+
+	b.Run("ForgedParticipant", func(b *testing.B) {
+		s := p.sp
+		s.Reveals = make(map[uint64]Reveal, len(p.sp.Reveals))
+		for k, v := range p.sp.Reveals {
+			s.Reveals[k] = v
+		}
+		rev := s.Reveals[firstPos]
+		rev.Part.PK.Commitment[0] ^= 0xff
+		s.Reveals[firstPos] = rev
+
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := verifier.Verify(stateProofIntervalForTests, p.data, &s); err == nil {
+				b.Fatal("expected error")
+			}
+		}
+	})
 }
