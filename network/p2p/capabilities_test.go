@@ -19,7 +19,9 @@ package p2p
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +31,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/discovery"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/multiformats/go-multiaddr"
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/config"
@@ -59,7 +63,7 @@ func setupDHTHosts(t *testing.T, numHosts int) []*dht.IpfsDHT {
 		bootstrapPeers = append(bootstrapPeers, peer.AddrInfo{ID: h.ID(), Addrs: h.Addrs()})
 	}
 	for _, h := range hosts {
-		ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return bootstrapPeers })
+		ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return bootstrapPeers })
 		require.NoError(t, err)
 		// this is a workaround for the following issue
 		// "failed to negotiate security protocol: error reading handshake message: noise: message is too short"
@@ -120,7 +124,7 @@ func setupCapDiscovery(t *testing.T, numHosts int, numBootstrapPeers int) []*Cap
 			})
 			bp = bp[:numBootstrapPeers]
 		}
-		ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return bp })
+		ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return bp })
 		require.NoError(t, err)
 		// this is a workaround for the following issue
 		// "failed to negotiate security protocol: error reading handshake message: noise: message is too short"
@@ -337,7 +341,7 @@ func TestCapabilities_NoPeers(t *testing.T) {
 	require.NoError(t, err)
 	defer h.Close()
 
-	ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
+	ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
 	require.NoError(t, err)
 	err = ht.Bootstrap(context.Background())
 	require.NoError(t, err)
@@ -367,4 +371,82 @@ func TestCapabilities_NoPeers(t *testing.T) {
 	require.NotContains(t, logData, "advertised capability")
 	require.NotContains(t, logData, "failed to advertise for capability")
 	require.NotContains(t, logData, "failed to find any peer in table")
+}
+
+// TestCapabilities_PeersForCapabilityFiltersAddrs checks that PeersForCapability drops
+// addresses that a DHT server without an address filter returns in a GET_PROVIDERS reply.
+func TestCapabilities_PeersForCapabilityFiltersAddrs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ctx := context.Background()
+	const networkID = "devtestnet"
+	prefix := protocol.ID("/algorand/kad/" + networkID)
+	listen := libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0")
+
+	// a DHT server that keeps and returns any provider address
+	server, err := libp2p.New(listen)
+	require.NoError(t, err)
+	defer server.Close()
+	serverDHT, err := dht.New(server, dht.Mode(dht.ModeServer), dht.ProtocolPrefix(prefix))
+	require.NoError(t, err)
+	defer serverDHT.Close()
+	serverInfo := peer.AddrInfo{ID: server.ID(), Addrs: server.Addrs()}
+
+	// a provider that announces more addresses than it listens on
+	extra := []multiaddr.Multiaddr{
+		multiaddr.StringCast("/ip4/1.2.3.4/udp/4160/quic-v1"),
+	}
+	for i := range 32 {
+		extra = append(extra, multiaddr.StringCast(fmt.Sprintf("/ip4/1.2.3.4/tcp/%d", 5000+i)))
+	}
+	// The long address is last: kad-dht cuts the record it sends at the first address that
+	// takes it over pb.MaxPeerRecordSize.
+	extra = append(extra, multiaddr.StringCast("/dns4/"+strings.Repeat("a", 200_000)+"/tcp/4160"))
+	provider, err := libp2p.New(listen)
+	require.NoError(t, err)
+	defer provider.Close()
+	providerDHT, err := dht.New(provider,
+		dht.Mode(dht.ModeClient),
+		dht.ProtocolPrefix(prefix),
+		dht.AddressFilter(func(addrs []multiaddr.Multiaddr) []multiaddr.Multiaddr {
+			return append(append([]multiaddr.Multiaddr{}, extra...), addrs...)
+		}),
+	)
+	require.NoError(t, err)
+	defer providerDHT.Close()
+	require.NoError(t, provider.Connect(ctx, serverInfo))
+	providerDisc, err := algodht.MakeDiscovery(providerDHT)
+	require.NoError(t, err)
+	// Advertise fails until the server is in the provider's routing table.
+	require.Eventually(t, func() bool {
+		_, err := providerDisc.Advertise(ctx, string(Gossip))
+		return err == nil
+	}, 20*time.Second, 100*time.Millisecond)
+
+	client, err := libp2p.New(listen)
+	require.NoError(t, err)
+	defer client.Close()
+	cfg := config.GetDefaultLocal()
+	cfg.DHTMode = "client"
+	disc, err := MakeCapabilitiesDiscovery(ctx, cfg, client, networkID, logging.TestingLog(t), func() []peer.AddrInfo { return nil })
+	require.NoError(t, err)
+	defer disc.Close()
+	require.NoError(t, client.Connect(ctx, serverInfo))
+	// a lookup with an empty routing table finds nothing, and the discovery backoff delays the next one
+	require.Eventually(t, func() bool { return disc.RoutingTable().Size() > 0 }, 20*time.Second, 10*time.Millisecond)
+
+	var peers []peer.AddrInfo
+	require.Eventually(t, func() bool {
+		peers, err = disc.PeersForCapability(Gossip, 2)
+		return err == nil && len(peers) == 1 && len(peers[0].Addrs) > 0
+	}, 20*time.Second, 100*time.Millisecond)
+
+	require.Equal(t, provider.ID(), peers[0].ID)
+	// The reply has more than 16 acceptable addresses, in the order the server's peerstore returns them.
+	require.Len(t, peers[0].Addrs, 16)
+	for _, a := range peers[0].Addrs {
+		require.LessOrEqual(t, len(a.Bytes()), 16, "unexpected address of %d bytes", len(a.Bytes()))
+		_, err := a.ValueForProtocol(multiaddr.P_TCP)
+		require.NoError(t, err)
+	}
 }

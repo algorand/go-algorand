@@ -760,7 +760,7 @@ func TestCheckCanonicalEncoding(t *testing.T) {
 		stxns, _ := makeRandomTransactions(1)
 		stxn := transactions.SignedTxn{Txn: stxns[0].Txn}
 		stxn.Msig.Version, stxn.Msig.Threshold = 1, 1
-		stxn.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
+		stxn.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Key[:])
 		crypto.RandBytes(stxn.Msig.Subsigs[0].Sig[:])
 		emptySubsigs := msgp.AppendArrayHeader(nil, 255)
@@ -827,6 +827,7 @@ func TestCheckCanonicalEncoding(t *testing.T) {
 		for pos := range uint64(3) {
 			var reveal stateproof.Reveal
 			reveal.Part.PK.KeyLifetime = 1 // Part is required, and the encoding omits it when it is empty
+			reveal.SigSlot.Sig.VerifyingKey.PublicKey[0] = 1
 			reveal.SigSlot.Sig.Proof.Path = make([]crypto.GenericDigest, 2)
 			sp.Reveals[pos] = reveal
 		}
@@ -1587,7 +1588,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			for x := 0; x < msigSize; x++ {
 				pks[x] = secrets[(i+x)%numUsers].SignatureVerifier
 			}
-			multiSigAddr, err := crypto.MultisigAddrGen(msigVer, msigTHld, pks)
+			multiSigAddr, err := transactions.MultisigAddrGen(msigVer, msigTHld, pks)
 			if err != nil {
 				select {
 				case errChan <- err:
@@ -1598,12 +1599,12 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			}
 			grpSize := len(txnGroups[i])
 			signedTxGroup := make([]transactions.SignedTxn, grpSize)
-			sigsForTxn := make([]crypto.MultisigSig, msigTHld)
+			sigsForTxn := make([]transactions.MultisigSig, msigTHld)
 
 			for t := range txnGroups[i] {
 				txnGroups[i][t].Sender = basics.Address(multiSigAddr)
 				for s := range sigsForTxn {
-					sig, err := crypto.MultisigSign(txnGroups[i][t], crypto.Digest(multiSigAddr), msigVer, msigTHld, pks, *secrets[(i+s)%numUsers])
+					sig, err := transactions.MultisigSign(txnGroups[i][t], crypto.Digest(multiSigAddr), msigVer, msigTHld, pks, *secrets[(i+s)%numUsers])
 					if err != nil {
 						select {
 						case errChan <- err:
@@ -1614,7 +1615,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 					}
 					sigsForTxn[s] = sig
 				}
-				msig, err := crypto.MultisigAssemble(sigsForTxn)
+				msig, err := transactions.MultisigAssemble(sigsForTxn)
 				if err != nil {
 					select {
 					case errChan <- err:
@@ -3481,6 +3482,39 @@ func TestTxHandlerAppLimiter_NotPenalizeOutgoing(t *testing.T) {
 	handler.postProcessCheckedTxn(&wi)
 	// appLimiter should have entries after incoming message with error
 	require.Greater(t, handler.appLimiter.len(), 0)
+}
+
+// TestTxHandlerAppLimiterP2PBacklogThreshold checks the backlog lengths above which processIncomingTxn and
+// validateIncomingTxMessage consult the app rate limiter.
+func TestTxHandlerAppLimiterP2PBacklogThreshold(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	log := logging.TestingLog(t)
+	log.SetLevel(logging.Warn)
+	_, _, genesis := makeTestGenesisAccounts(t, 1)
+	genBal := bookkeeping.MakeGenesisBalances(genesis, sinkAddr, poolAddr)
+	ledgerName := fmt.Sprintf("%s-mem-%d", t.Name(), rand.Int())
+	ledger, err := LoadLedger(log, ledgerName, true, protocol.ConsensusCurrentVersion, genBal, genesisID, genesisHash, config.GetDefaultLocal())
+	require.NoError(t, err)
+	defer ledger.Close()
+	backlogPool := execpool.MakeBacklog(nil, 0, execpool.LowPriority, nil)
+	defer backlogPool.Shutdown()
+
+	for _, pct := range []int{10, 0} {
+		cfg := config.GetDefaultLocal()
+		cfg.TxBacklogAppRateLimitingCongestionPct = pct
+		handler, err := MakeTxHandler(TxHandlerOpts{&mockTxPool{}, backlogPool, ledger, &mocks.MockNetwork{}, cfg})
+		require.NoError(t, err)
+		close(handler.streamVerifierDropped)
+
+		wsThreshold := cfg.TxBacklogSize * pct / 100
+		require.Equal(t, wsThreshold, handler.appLimiterBacklogThreshold)
+		require.Equal(t, min(wsThreshold, cfg.TxBacklogSize/100), handler.appLimiterP2PBacklogThreshold)
+		// go-libp2p-pubsub validates at most 1024 messages at once by default, so messages received over
+		// pubsub can exceed the threshold only if it is below that
+		require.Less(t, handler.appLimiterP2PBacklogThreshold, 1024)
+	}
 }
 
 func TestTxHandlerNilTxPool(t *testing.T) {

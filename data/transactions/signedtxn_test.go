@@ -105,7 +105,7 @@ func TestSignedTxnHasSignature(t *testing.T) {
 	}{
 		{name: "unsigned"},
 		{name: "sig", stxn: SignedTxn{Sig: nonblankSig}, hasSignature: true},
-		{name: "msig", stxn: SignedTxn{Msig: crypto.MultisigSig{Version: 1}}, hasSignature: true},
+		{name: "msig", stxn: SignedTxn{Msig: MultisigSig{Version: 1}}, hasSignature: true},
 		{name: "pqsig", stxn: SignedTxn{SKsig: fixture.sksig}, hasSignature: true},
 		{name: "lsig program", stxn: SignedTxn{Lsig: LogicSig{Logic: []byte{1}}}, hasSignature: true},
 		{name: "lsig nested sksig only", stxn: SignedTxn{Lsig: LogicSig{SKsig: fixture.sksig}}, hasSignature: true},
@@ -128,7 +128,7 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	regularSigned := baseTxn
 	regularSigned.Sig[0] = 1
 	msigSigned := baseTxn
-	msigSigned.Msig = crypto.MultisigSig{Version: 1}
+	msigSigned.Msig = MultisigSig{Version: 1}
 	lsigSigned := baseTxn
 	lsigSigned.Lsig = LogicSig{Logic: []byte{1}}
 	unknownSKsigSigned := baseTxn
@@ -186,6 +186,16 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024))
 	require.Equal(t, basics.Micros(1e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon512))
 	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeEd25519))
+	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA44))
+	require.Equal(t, basics.Micros(3e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA65))
+	require.Equal(t, basics.Micros(4e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA87))
+	// Every scheme's surcharge applies alike to direct and delegated authorization.
+	for scheme, ss := range sigSchemes {
+		direct := SignedTxn{Txn: fixture.txn, SKsig: SaltedKeySig{Scheme: scheme}}
+		delegated := SignedTxn{Txn: fixture.txn, Lsig: LogicSig{Logic: []byte{1}, SKsig: SaltedKeySig{Scheme: scheme}}}
+		require.Equal(t, 1e6+ss.fee, direct.FeeFactor(proto), scheme)
+		require.Equal(t, 1e6+ss.fee, delegated.FeeFactor(proto), scheme)
+	}
 	require.Equal(t, basics.Micros(1e6), unknownSKsigSigned.FeeFactor(proto))
 	require.Equal(t, basics.Micros(1e6), unknownDelegatedSKsigSigned.FeeFactor(proto))
 	require.Equal(t, basics.Micros(1e6), edSKsigSigned.FeeFactor(proto))

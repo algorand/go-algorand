@@ -17,6 +17,7 @@
 package verify
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -266,9 +267,10 @@ func (tbp *txnSigBatchProcessor) preProcessUnverifiedTxns(jobs []execpool.InputJ
 		// txnGroupBatchPrep stages this group's signatures into bl as it walks the group.
 		groupCtx, err := txnGroupBatchPrep(ut.TxnGroup, blockHeader, tbp.ledger, bl, nil)
 		if err != nil {
-			// the group failed checks partway; discard any sigs it already staged and report the error
+			// the group failed checks partway; discard any sigs it already staged and report the error,
+			// without the evaluation state of a failed LogicSig
 			bl.resetGroup()
-			tbp.sendResult(ut.TxnGroup, ut.BacklogMessage, err)
+			tbp.sendResult(ut.TxnGroup, ut.BacklogMessage, detachLogicSigError(err))
 			reported[i] = true
 			continue
 		}
@@ -276,6 +278,20 @@ func (tbp *txnSigBatchProcessor) preProcessUnverifiedTxns(jobs []execpool.InputJ
 		bl.commitGroup(ut.TxnGroup, groupCtx, ut.BacklogMessage, i)
 	}
 	return bl
+}
+
+// detachLogicSigError returns the error to queue for a group that failed txnGroupBatchPrep.
+// A failed LogicSig evaluation is annotated with the stack and scratch space of the group's
+// programs (see logic.EvalError), megabytes that a group of a few kilobytes would keep alive
+// for as long as its result waits in resultChan. The receiver needs only the message, the
+// reason and the group index, so such an error is replaced with a TxGroupError holding just
+// those. Any other error is returned as is.
+func detachLogicSigError(err error) error {
+	var groupErr *TxGroupError
+	if errors.As(err, &groupErr) && groupErr.Reason == TxGroupErrorReasonLogicSigFailed {
+		return &TxGroupError{err: errors.New(err.Error()), GroupIndex: groupErr.GroupIndex, Reason: groupErr.Reason}
+	}
+	return err
 }
 
 // GetNumberOfBatchableItems returns the number of batchable signatures in the txn group
