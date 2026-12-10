@@ -1343,9 +1343,9 @@ func saltedMultisigTestSignAll(t *testing.T, policy string, keyfiles []string, s
 	return txfile
 }
 
-// saltedMultisigTestFee returns what a transaction with a multisig of size bytes needs when
-// its signatures are all Ed25519: the minimum fee of 1,000 microAlgos, and 0.0001 of it for
-// each byte of the multisig, rounded up.
+// saltedMultisigTestFee returns what a transaction needs with a multisig that the fee counts
+// as size bytes, its encoded size when its signatures are all Ed25519: the minimum fee of
+// 1,000 microAlgos, and 0.0001 of it for each byte of the multisig, rounded up.
 func saltedMultisigTestFee(size int) uint64 {
 	return 1000 + uint64(size+9)/10
 }
@@ -1434,11 +1434,17 @@ func TestMultisigSaltedPruneToSizeCap(t *testing.T) {
 	require.True(t, pruned[0].Msig.Subsigs[0].SKsig.Blank())
 	require.NoError(t, saltedMultisigTestVerify(pruned[0]))
 
-	// The multisig costs more by the byte than the largest surcharge of its signatures.
+	// The multisig costs more by the byte than the largest surcharge of its signatures, and
+	// the fee counts each Falcon signature at the largest size of its scheme.
 	size := len(protocol.Encode(&pruned[0].Msig))
 	require.Less(t, uint64(size), proto.MaxMultisigV2Size)
 	require.Greater(t, size, 24000)
-	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 8 (threshold 8), fee 4000 microAlgos (needs %d)\n", stxn.Txn.ID(), size, saltedMultisigTestFee(size)), report.String())
+	counted := size
+	for _, subsig := range pruned[0].Msig.Subsigs[1:] {
+		counted += crypto.Falcon1024MaxSignatureSize - len(subsig.SKsig.Signature)
+	}
+	require.Greater(t, counted, size)
+	require.Equal(t, fmt.Sprintf("Transaction %s: multisig of %d bytes, signed weight 8 (threshold 8), fee 4000 microAlgos (needs %d)\n", stxn.Txn.ID(), size, saltedMultisigTestFee(counted)), report.String())
 }
 
 // TestMultisigSaltedPruneRefusals has one case for each reason prune refuses a file besides
