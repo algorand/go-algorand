@@ -231,6 +231,9 @@ const (
 	// RejectVersion uint64
 	RejectVersion
 
+	// OpBudget uint64
+	OpBudget
+
 	invalidTxnField // compile-time constant for number of fields
 )
 
@@ -380,6 +383,8 @@ var txnFieldSpecs = [...]txnFieldSpec{
 	{NumClearStateProgramPages, StackUint64, false, 7, 0, false, "Number of ClearState Program pages"},
 
 	{RejectVersion, StackUint64, false, 12, 12, false, "Application version for which the txn must reject"},
+
+	{OpBudget, StackUint64, false, 14, 14, false, "Opcode budget this app call contributes to the group's pooled budget. 0 requests the default grant. Asking for more costs a fee surcharge."},
 }
 
 // TxnFields contains info on the arguments to the txn* family of opcodes

@@ -439,6 +439,7 @@ Fields (see [transaction reference](https://developer.algorand.org/docs/referenc
 | 65 | NumApprovalProgramPages | uint64 | v7  | Number of Approval Program pages |
 | 67 | NumClearStateProgramPages | uint64 | v7  | Number of ClearState Program pages |
 | 68 | RejectVersion | uint64 | v12  | Application version for which the txn must reject |
+| 69 | OpBudget | uint64 | v14  | Opcode budget this app call contributes to the group's pooled budget. 0 requests the default grant. Asking for more costs a fee surcharge. |
 
 ## global
 

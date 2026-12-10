@@ -1154,12 +1154,21 @@ func (eval *BlockEvaluator) TestTransactionGroup(txgroup []transactions.SignedTx
 		}
 	}
 
+	var opBudget uint64
 	for _, txn := range txgroup {
 		wfErr := txn.Txn.WellFormed(eval.specials, eval.proto)
 		if wfErr != nil {
 			txnErr := ledgercore.TxnNotWellFormedError(fmt.Sprintf("transaction %v: malformed: %v", txn.ID(), wfErr))
 			return &txnErr
 		}
+		if txn.Txn.Type == protocol.ApplicationCallTx {
+			opBudget = basics.AddSaturate(opBudget, txn.Txn.RequestedOpBudget(eval.proto))
+		}
+	}
+	// The opcode budget request, unlike the fee, depends only on the group, so it
+	// is worth rejecting here rather than waiting for block assembly.
+	if err := checkOpBudgetRequest(opBudget, eval.proto); err != nil {
+		return err
 	}
 
 	var group transactions.TxGroup
@@ -1206,7 +1215,8 @@ func (eval *BlockEvaluator) TestTransactionGroup(txgroup []transactions.SignedTx
 	// in TransactionGroup anyway. At this stage, it's a fairly pointless check:
 	// The accounts might not have the fees they claim and we don't know about
 	// inners anyway.  No point in re-implementing SummarizeFees for []SignedTxn
-	// (without AD).
+	// (without AD). The opcode budget request, in contrast, is checked above: it
+	// depends only on the group. If it's too high, error.
 	return nil
 }
 
@@ -1235,6 +1245,39 @@ func CheckGroupFees(feesPaid basics.MicroAlgos, usage basics.Micros, minFee basi
 				"txgroup with %s fees is less than %s (usage=%s * base=%s)",
 				feesPaid, feeNeeded, usage, minFee),
 			Reason: ledgercore.TxGroupErrorReasonInvalidFee,
+		}
+	}
+	return nil
+}
+
+// CheckGroupOpBudget validates that a transaction group's app calls do not ask
+// for more opcode budget than a group is allowed to accumulate. Unlike the fee
+// check, this one is exact: the budget a group starts with depends only on the
+// group itself. Inner app calls still add budget, but the top-level + inner
+// total added can never exceed MaxGroupOpBudget.
+func CheckGroupOpBudget(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) error {
+	// Sum what the transactions claim, not the clamped budgets they would be
+	// granted, so that a single oversized request is caught here too, rather than
+	// only by the per-transaction check in WellFormed.
+	var requested uint64
+	for i := range txgroup {
+		if txgroup[i].Txn.Type == protocol.ApplicationCallTx {
+			requested = basics.AddSaturate(requested, txgroup[i].Txn.RequestedOpBudget(proto))
+		}
+	}
+	return checkOpBudgetRequest(requested, proto)
+}
+
+// checkOpBudgetRequest compares a group's total requested opcode budget against
+// what a group is allowed to accumulate. It takes the sum rather than the group
+// so that callers holding a []SignedTxn can accumulate it in a loop they already
+// run, instead of copying the group to add ApplyData they do not have.
+func checkOpBudgetRequest(requested uint64, proto config.ConsensusParams) error {
+	if requested > uint64(proto.MaxGroupOpBudget()) {
+		return &ledgercore.TxGroupMalformedError{
+			Msg: fmt.Sprintf("txgroup requests %d opcode budget, more than the %d allowed",
+				requested, proto.MaxGroupOpBudget()),
+			Reason: ledgercore.TxGroupMalformedErrorReasonGeneric,
 		}
 	}
 	return nil
@@ -1296,6 +1339,12 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 
 	cow := eval.state.child(len(txgroup))
 	defer cow.recycle()
+
+	// Must precede NewAppEvalParams, which sizes the group's budget pool from
+	// what the app calls request.
+	if err := CheckGroupOpBudget(txgroup, eval.proto); err != nil {
+		return err
+	}
 
 	evalParams := logic.NewAppEvalParams(txgroup, &eval.proto, &eval.specials)
 	evalParams.Tracer = eval.Tracer

@@ -2530,6 +2530,79 @@ itxn_submit
 	})
 }
 
+// TestOpBudgetPurchase ensures that an app call can buy the opcode budget it
+// needs instead of padding its group with inner app calls, that it must pay the
+// surcharge to get it, and that a group cannot buy more than MaxGroupOpBudget.
+func TestOpBudgetPurchase(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genBalances, addrs, _ := ledgertesting.NewTestGenesis()
+	ledgertesting.TestConsensusRange(t, 44, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, genBalances, cv, cfg)
+		defer dl.Close()
+
+		proto := config.Consensus[cv]
+		minFee := proto.MinTxnFee
+
+		// When called (not created), this burns ~800 units, beyond the 700 default
+		// grant but under the 1000 bought below.
+		hungry := dl.createApp(addrs[0], `
+ txn ApplicationID
+ bz end
+ int 200
+top:
+ int 1
+ -
+ dup
+ bnz top
+ pop
+end:
+ int 1
+`)
+
+		// Without extra budget the call runs out
+		dl.txn(&txntest.Txn{
+			Type: "appl", Sender: addrs[0], ApplicationID: hungry,
+		}, "dynamic cost budget exceeded")
+
+		// Asking for the budget without paying for it fails the group fee check.
+		// 300 extra units cost 300*500 Micros == 0.15 of a min fee, so a bare
+		// min fee is not enough.
+		dl.txn(&txntest.Txn{
+			Type: "appl", Sender: addrs[0], ApplicationID: hungry,
+			OpBudget: 1000,
+			Fee:      minFee,
+		}, "fees is less than")
+
+		// Paying the surcharge buys the budget. txntest computes the fee from
+		// FeeFactor when it is left unset, so this pays exactly what is owed.
+		vb := dl.fullBlock(&txntest.Txn{
+			Type: "appl", Sender: addrs[0], ApplicationID: hungry,
+			OpBudget: 1000,
+		})
+		// 300 extra units at 500 Micros each owes 0.15 of a min fee on top of the
+		// base one, so 1000 becomes 1150.
+		require.EqualValues(t, 1000, minFee)
+		require.EqualValues(t, 1150, vb.Block().Payset[0].Txn.Fee.Raw)
+
+		// A group may not buy more than it could obtain with inner app calls
+		ceiling := uint64(proto.MaxGroupOpBudget())
+		dl.txn(&txntest.Txn{
+			Type: "appl", Sender: addrs[0], ApplicationID: hungry,
+			OpBudget: ceiling + 1,
+		}, "exceeds MaxGroupOpBudget")
+		dl.txgroup("opcode budget, more than the",
+			&txntest.Txn{
+				Type: "appl", Sender: addrs[0], ApplicationID: hungry,
+				OpBudget: ceiling,
+			},
+			&txntest.Txn{
+				Type: "appl", Sender: addrs[1], ApplicationID: hungry,
+			})
+	})
+}
+
 // TestInnerClearStateBadCallee ensures that inner clear state programs are not
 // allowed to use more than 700 (MaxAppProgramCost)
 func TestInnerClearStateBadCallee(t *testing.T) {

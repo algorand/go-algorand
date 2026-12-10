@@ -90,6 +90,7 @@ type Txn struct {
 	ApprovalProgram   any // string, nil, or []bytes if already compiled
 	ClearStateProgram any // string, nil or []bytes if already compiled
 	ExtraProgramPages uint32
+	OpBudget          uint64
 
 	StateProofType protocol.StateProofType
 	StateProof     stateproof.StateProof
@@ -342,6 +343,7 @@ func (tx Txn) Txn() transactions.Transaction {
 			ApprovalProgram:   assemble(tx.ApprovalProgram),
 			ClearStateProgram: assemble(tx.ClearStateProgram),
 			ExtraProgramPages: tx.ExtraProgramPages,
+			OpBudget:          tx.OpBudget,
 		},
 		StateProofTxnFields: transactions.StateProofTxnFields{
 			StateProofType: tx.StateProofType,

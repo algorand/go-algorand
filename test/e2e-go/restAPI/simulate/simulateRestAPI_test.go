@@ -281,8 +281,7 @@ int 1`
 
 	txn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		approval, clearState, basics.StateSchema{}, basics.StateSchema{}, 0, 0,
-	)
+		approval, clearState, basics.StateSchema{}, basics.StateSchema{}, 0, 0, 0)
 	a.NoError(err)
 	txn, err = testClient.FillUnsignedTxTemplate(senderAddress, 1, 1001, 0, txn)
 	a.NoError(err)
@@ -496,8 +495,7 @@ int 1`
 	// create app
 	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		approval, clearState, gl, lc, 0, 0,
-	)
+		approval, clearState, gl, lc, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -524,8 +522,7 @@ int 1`
 
 	// construct app call
 	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		createdAppID, [][]byte{[]byte("first-arg")}, libgoal.RefBundle{}, 0,
-	)
+		createdAppID, [][]byte{[]byte("first-arg")}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCallTxn)
 	a.NoError(err)
@@ -630,8 +627,7 @@ int 1`
 	// create app
 	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		approval, clearState, gl, lc, 0, 0,
-	)
+		approval, clearState, gl, lc, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -658,8 +654,7 @@ int 1`
 
 	// construct app call
 	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		createdAppID, nil, libgoal.RefBundle{}, 0,
-	)
+		createdAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCallTxn)
 	a.NoError(err)
@@ -905,7 +900,7 @@ func TestMaxDepthAppWithPCandStackTrace(t *testing.T) {
 	// create app and get the application ID
 	appCreateTxn, err := testClient.MakeUnsignedAppCreateTx(
 		transactions.NoOpOC, approval, clearState, gl,
-		lc, nil, libgoal.RefBundle{}, 0)
+		lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -931,8 +926,7 @@ func TestMaxDepthAppWithPCandStackTrace(t *testing.T) {
 
 	// construct app calls
 	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{uint64ToBytes(uint64(MaxDepth))}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{uint64ToBytes(uint64(MaxDepth))}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee*uint64(3*MaxDepth+2), appCallTxn)
 	a.NoError(err)
@@ -1753,7 +1747,7 @@ func TestSimulateScratchSlotChange(t *testing.T) {
 	// create app and get the application ID
 	appCreateTxn, err := testClient.MakeUnsignedAppCreateTx(
 		transactions.NoOpOC, approval, clearState, gl,
-		lc, nil, libgoal.RefBundle{}, 0)
+		lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -1773,8 +1767,7 @@ func TestSimulateScratchSlotChange(t *testing.T) {
 
 	// construct app calls
 	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appCallTxn)
 	a.NoError(err)
@@ -1947,7 +1940,7 @@ end:
 	// create app and get the application ID
 	appCreateTxn, err := testClient.MakeUnsignedAppCreateTx(
 		transactions.NoOpOC, approval, clearState, gl,
-		lc, nil, libgoal.RefBundle{}, 0)
+		lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -1967,19 +1960,17 @@ end:
 
 	// construct app call "global"
 	appCallGlobalTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{[]byte("global")}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{[]byte("global")}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallGlobalTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appCallGlobalTxn)
 	a.NoError(err)
 	// construct app optin
-	appOptInTxn, err := testClient.MakeUnsignedAppOptInTx(futureAppID, nil, libgoal.RefBundle{}, 0)
+	appOptInTxn, err := testClient.MakeUnsignedAppOptInTx(futureAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appOptInTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appOptInTxn)
 	// construct app call "global"
 	appCallLocalTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{[]byte("local")}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{[]byte("local")}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallLocalTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appCallLocalTxn)
 	a.NoError(err)
@@ -2229,7 +2220,7 @@ end:
 	// create app and get the application ID
 	appCreateTxn, err := testClient.MakeUnsignedAppCreateTx(
 		transactions.NoOpOC, approval, clearState, gl,
-		lc, nil, libgoal.RefBundle{}, 0)
+		lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -2249,19 +2240,17 @@ end:
 
 	// construct app call "global"
 	appCallGlobalTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{[]byte("global")}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{[]byte("global")}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallGlobalTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appCallGlobalTxn)
 	a.NoError(err)
 	// construct app optin
-	appOptInTxn, err := testClient.MakeUnsignedAppOptInTx(futureAppID, nil, libgoal.RefBundle{}, 0)
+	appOptInTxn, err := testClient.MakeUnsignedAppOptInTx(futureAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appOptInTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appOptInTxn)
 	// construct app call "local"
 	appCallLocalTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		futureAppID, [][]byte{[]byte("local")}, libgoal.RefBundle{}, 0,
-	)
+		futureAppID, [][]byte{[]byte("local")}, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallLocalTxn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, MinFee, appCallLocalTxn)
 	a.NoError(err)
@@ -2557,7 +2546,7 @@ func TestSimulateWithUnnamedResources(t *testing.T) {
 	lc := basics.StateSchema{}
 
 	// create app
-	txn, err = testClient.MakeUnsignedAppCreateTx(transactions.OptInOC, alwaysApprove, alwaysApprove, gl, lc, nil, libgoal.RefBundle{}, 0)
+	txn, err = testClient.MakeUnsignedAppCreateTx(transactions.OptInOC, alwaysApprove, alwaysApprove, gl, lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	txn, err = testClient.FillUnsignedTxTemplate(otherAddress, 0, 0, 0, txn)
 	a.NoError(err)
@@ -2635,7 +2624,7 @@ int 1
 	approval := ops.Program
 
 	// create app
-	txn, err = testClient.MakeUnsignedAppCreateTx(transactions.NoOpOC, approval, alwaysApprove, gl, lc, nil, libgoal.RefBundle{}, 0)
+	txn, err = testClient.MakeUnsignedAppCreateTx(transactions.NoOpOC, approval, alwaysApprove, gl, lc, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	txn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, txn)
 	a.NoError(err)
@@ -2661,8 +2650,7 @@ int 1
 
 	// construct app call
 	txn, err = testClient.MakeUnsignedAppNoOpTx(
-		testAppID, nil, libgoal.RefBundle{}, 0,
-	)
+		testAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	txn, err = testClient.FillUnsignedTxTemplate(senderAddress, 0, 0, 0, txn)
 	a.NoError(err)

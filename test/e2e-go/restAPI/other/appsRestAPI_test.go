@@ -96,7 +96,7 @@ return
 	lc := basics.StateSchema{}
 
 	// create app
-	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(0, nil, libgoal.RefBundle{}, transactions.NoOpOC, approv, clst, gl, lc, 0, 0)
+	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(0, nil, libgoal.RefBundle{}, transactions.NoOpOC, approv, clst, gl, lc, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -120,7 +120,7 @@ return
 	a.NoError(err)
 
 	// call app, which will issue an ASA create inner txn
-	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(createdAppID, nil, libgoal.RefBundle{}, 0)
+	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(createdAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCallTxn)
 	a.NoError(err)
@@ -233,8 +233,7 @@ end:
 	// create app
 	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		approval, clearState, gl, lc, 0, 0,
-	)
+		approval, clearState, gl, lc, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -277,8 +276,7 @@ end:
 			refs := libgoal.RefBundle{Boxes: []basics.BoxRef{{App: 0, Name: boxNames[i]}}}
 
 			txns[i], err = testClient.MakeUnsignedAppNoOpTx(
-				createdAppID, appArgs, refs, 0,
-			)
+				createdAppID, appArgs, refs, 0, 0)
 			a.NoError(err)
 			txns[i], err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, txns[i])
 			a.NoError(err)
@@ -531,7 +529,7 @@ end:
 	a.Equal(uint64(30), appAccountData.TotalBoxBytes)
 
 	// delete the app
-	appDeleteTxn, err := testClient.MakeUnsignedAppDeleteTx(createdAppID, nil, libgoal.RefBundle{}, 0)
+	appDeleteTxn, err := testClient.MakeUnsignedAppDeleteTx(createdAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appDeleteTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appDeleteTxn)
 	a.NoError(err)
@@ -591,8 +589,7 @@ end:
 	// Create app
 	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		approval, clearState, basics.StateSchema{}, basics.StateSchema{}, 0, 0,
-	)
+		approval, clearState, basics.StateSchema{}, basics.StateSchema{}, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -620,7 +617,7 @@ end:
 	for _, name := range boxNames {
 		appArgs := [][]byte{[]byte("create"), []byte(name)}
 		refs := libgoal.RefBundle{Boxes: []basics.BoxRef{{App: 0, Name: name}}}
-		tx, err := testClient.MakeUnsignedAppNoOpTx(createdAppID, appArgs, refs, 0)
+		tx, err := testClient.MakeUnsignedAppNoOpTx(createdAppID, appArgs, refs, 0, 0)
 		a.NoError(err)
 		tx, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, tx)
 		a.NoError(err)
@@ -757,8 +754,7 @@ func TestBlockLogs(t *testing.T) {
 	// create app
 	appCreateTxn, err := testClient.MakeUnsignedApplicationCallTx(
 		0, nil, libgoal.RefBundle{}, transactions.NoOpOC,
-		outerApproval, clearState, gl, lc, 0, 0,
-	)
+		outerApproval, clearState, gl, lc, 0, 0, 0)
 	a.NoError(err)
 	appCreateTxn, err = testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCreateTxn)
 	a.NoError(err)
@@ -786,8 +782,7 @@ func TestBlockLogs(t *testing.T) {
 
 	// call app twice
 	appCallTxn, err := testClient.MakeUnsignedAppNoOpTx(
-		createdAppID, nil, libgoal.RefBundle{}, 0,
-	)
+		createdAppID, nil, libgoal.RefBundle{}, 0, 0)
 	a.NoError(err)
 	appCallTxn0, err := testClient.FillUnsignedTxTemplate(someAddress, 0, 0, 0, appCallTxn)
 	a.NoError(err)

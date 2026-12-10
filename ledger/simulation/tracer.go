@@ -158,7 +158,7 @@ func (tracer *evalTracer) BeforeTxnGroup(ep *logic.EvalParams) {
 		// while a group of several app calls adds several grants.
 		for i := range ep.TxnGroup {
 			if ep.TxnGroup[i].Txn.Type == protocol.ApplicationCallTx {
-				tracer.result.TxnGroups[0].AppBudgetAdded += ep.Proto.MaxAppProgramCost
+				tracer.result.TxnGroups[0].AppBudgetAdded += int(ep.TxnGroup[i].Txn.RequestedOpBudget(*ep.Proto))
 			}
 		}
 	}

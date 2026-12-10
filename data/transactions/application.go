@@ -178,6 +178,12 @@ type ApplicationCallTxnFields struct {
 	// transaction should immediately fail. 0 indicates that no version check should be performed.
 	RejectVersion uint64 `codec:"aprv"`
 
+	// OpBudget is the AVM opcode budget this app call contributes to its
+	// group's pooled budget. 0 indicates that the default grant,
+	// MaxAppProgramCost, should be contributed. Asking for more than the
+	// default costs a fee surcharge. Asking for less is not discounted.
+	OpBudget uint64 `codec:"ob"`
+
 	// If you add any fields here, remember you MUST modify the Empty
 	// method below!
 }
@@ -414,7 +420,19 @@ func (ac *ApplicationCallTxnFields) Empty() bool {
 	if ac.RejectVersion != 0 {
 		return false
 	}
+	if ac.OpBudget != 0 {
+		return false
+	}
 	return true
+}
+
+// RequestedOpBudget returns the opcode budget this app call asks to contribute to
+// its group's pooled budget. An unset OpBudget asks for the default grant.
+func (ac ApplicationCallTxnFields) RequestedOpBudget(proto config.ConsensusParams) uint64 {
+	if ac.OpBudget == 0 {
+		return uint64(proto.MaxAppProgramCost)
+	}
+	return ac.OpBudget
 }
 
 // wellFormed performs some stateless checks on the ApplicationCall transaction
@@ -434,6 +452,18 @@ func (ac ApplicationCallTxnFields) wellFormed(proto config.ConsensusParams) erro
 
 	if ac.RejectVersion > 0 && ac.ApplicationID == 0 {
 		return fmt.Errorf("tx.RejectVersion cannot be set during creation")
+	}
+
+	if !proto.OpBudgetPricingEnabled() && ac.OpBudget > 0 {
+		return fmt.Errorf("tx.OpBudget is not supported")
+	}
+
+	// No single app call may ask for more than its whole group is allowed. The
+	// group's total is checked where the group is known, but this bound keeps
+	// the request in range for the fee factor and the budget pool.
+	if ac.OpBudget > uint64(proto.MaxGroupOpBudget()) {
+		return fmt.Errorf("tx.OpBudget %d exceeds MaxGroupOpBudget = %d",
+			ac.OpBudget, proto.MaxGroupOpBudget())
 	}
 
 	// Programs may only be set for creation or update
@@ -605,10 +635,10 @@ func LargeProgramExtraBytes(proto config.ConsensusParams, totalProgramSize int) 
 }
 
 // feeContribution returns the amount an app call's basic fee factor should be
-// increased due to oversized app call data beyond standard limits.
+// increased due to oversized app call data beyond standard limits, or opcode
+// budget beyond the default grant.
 func (ac ApplicationCallTxnFields) feeContribution(proto config.ConsensusParams) basics.Micros {
 	var cost basics.Micros
-
 	// Add extra cost for program bytes beyond standard size.
 	totalProgramBytes := len(ac.ApprovalProgram) + len(ac.ClearStateProgram)
 	surcharge, _ := proto.PerByteTxnSurcharge.MulInt(LargeProgramExtraBytes(proto, totalProgramBytes))
@@ -620,6 +650,12 @@ func (ac ApplicationCallTxnFields) feeContribution(proto config.ConsensusParams)
 		totalArgBytes += len(arg)
 	}
 	surcharge, _ = proto.PerByteTxnSurcharge.MulInt(totalArgBytes - proto.MaxAppTotalArgLen)
+	cost = basics.AddSaturate(cost, surcharge)
+
+	// The base fee covers the default grant, so only budget beyond it is
+	// charged. A smaller request earns no discount: MulInt reports 0 for a
+	// negative count.
+	surcharge, _ = proto.PerOpBudgetSurcharge.MulInt(int(ac.RequestedOpBudget(proto)) - proto.MaxAppProgramCost)
 	cost = basics.AddSaturate(cost, surcharge)
 
 	return cost
