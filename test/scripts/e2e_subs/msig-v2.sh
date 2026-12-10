@@ -99,12 +99,17 @@ if [ "$BALANCE" -ne "$EXPECT" ]; then
     false
 fi
 
-## Show that the multisig can authorize a txn of an account rekeyed to it
+## Show that the multisig can authorize a txn of an account rekeyed to it, and
+## that a member signs for a sender that is not the multisig only when it asks
+## to with --rekeyed
 REKEYED=$(${gcmd} account new|awk '{ print $6 }')
 ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${REKEYED}"
 ${gcmd} clerk send -a 0 -f "${REKEYED}" -t "${REKEYED}" --fee 1000 --rekey-to "${MSIG}"
 ${gcmd} clerk send -a 8888 -f "${REKEYED}" -t "${ACCOUNT}" --fee "${FEE_HEAVY}" -o rekeyed.tx
-algokey multisig salted sign -k falcon-1024.sk -P treasury.msig -t rekeyed.tx -o rekeyed.tx
+set +o pipefail
+algokey multisig salted sign -k falcon-1024.sk -P treasury.msig -t rekeyed.tx -o rekeyed-refused.tx 2>&1 | grep "sender ${REKEYED} is not multisig ${MSIG}" || exit 1
+set -o pipefail
+algokey multisig salted sign --rekeyed -k falcon-1024.sk -P treasury.msig -t rekeyed.tx -o rekeyed.tx
 ${gcmd} clerk rawsend -f rekeyed.tx
 
 BALANCEREKEYED=$(${gcmd} account balance -a "${REKEYED}" | awk '{ print $1 }')

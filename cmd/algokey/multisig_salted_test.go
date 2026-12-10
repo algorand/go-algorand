@@ -417,6 +417,10 @@ func TestMultisigSaltedCommands(t *testing.T) {
 		require.Equal(t, shorthand, flag.Shorthand, name)
 		require.Empty(t, flag.DefValue, name)
 	}
+	// A choice that the member spells out: no letter, and off unless given.
+	rekeyed := multisigSaltedSignCmd.Flags().Lookup("rekeyed")
+	require.Empty(t, rekeyed.Shorthand)
+	require.Equal(t, "false", rekeyed.DefValue)
 
 	cmd, _, err = rootCmd.Find([]string{"multisig", "salted", "sign-program"})
 	require.NoError(t, err)
@@ -559,8 +563,8 @@ func TestMultisigSaltedSign(t *testing.T) {
 	}
 }
 
-// TestMultisigSaltedSignRekeyedSender signs for a sender that is not the multisig: the
-// transaction names the multisig as its authorizer.
+// TestMultisigSaltedSignRekeyedSender signs for a sender that is not the multisig, which each
+// member has to ask for with --rekeyed: the transaction names the multisig as its authorizer.
 func TestMultisigSaltedSignRekeyedSender(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -568,16 +572,72 @@ func TestMultisigSaltedSignRekeyedSender(t *testing.T) {
 	keyfiles, members := saltedMultisigTestMembers(t, t.TempDir(), protocol.SigSchemeEd25519, protocol.SigSchemeFalcon512)
 	policy, addr := saltedMultisigTestPolicy(t, 2, members...)
 	sender := basics.Address(saltedMultisigTestKey(0))
-	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(sender))
+	// The second transaction is of the multisig itself, which --rekeyed still signs for.
+	txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(sender), saltedTestTxn(addr))
+	refusal := "cannot sign transaction 1: sender " + sender.String() + " is not multisig " + addr.String() +
+		": --rekeyed signs for an account that is rekeyed to the multisig"
 
-	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: txfile, outfile: txfile}))
-	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[1], txfile: txfile, outfile: txfile}))
+	unsigned, err := os.ReadFile(txfile)
+	require.NoError(t, err)
+	require.EqualError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: txfile, outfile: txfile}), refusal)
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, rekeyed: true, txfile: txfile, outfile: txfile}))
+
+	// The choice of the first member is not the choice of the second.
+	once, err := os.ReadFile(txfile)
+	require.NoError(t, err)
+	require.NotEqual(t, unsigned, once)
+	require.EqualError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[1], txfile: txfile, outfile: txfile}), refusal)
+	unchanged, err := os.ReadFile(txfile)
+	require.NoError(t, err)
+	require.Equal(t, once, unchanged)
+	require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfiles[1], rekeyed: true, txfile: txfile, outfile: txfile}))
 
 	stxns, err := readSignedTxns(txfile)
 	require.NoError(t, err)
+	require.Len(t, stxns, 2)
 	require.Equal(t, sender, stxns[0].Txn.Sender)
 	require.Equal(t, addr, stxns[0].AuthAddr)
-	require.NoError(t, saltedMultisigTestVerify(stxns[0]))
+	require.Equal(t, addr, stxns[1].Txn.Sender)
+	require.True(t, stxns[1].AuthAddr.IsZero())
+	for i := range stxns {
+		require.NoError(t, saltedMultisigTestVerify(stxns[i]), "transaction %d", i)
+	}
+}
+
+// TestMultisigSaltedSignOwnAccount has a member sign a file of payments of the multisig that
+// ends with a payment from the member's own account. The member's SKsig is over the
+// transaction alone, so a node takes it as the authorization of that account, without the
+// other members: sign refuses the file unless the member asks for such senders.
+func TestMultisigSaltedSignOwnAccount(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, n := range sigSchemeNames {
+		dir := t.TempDir()
+		keyfiles, members := saltedMultisigTestMembers(t, dir, n.scheme, protocol.SigSchemeEd25519, protocol.SigSchemeEd25519)
+		policy, addr := saltedMultisigTestPolicy(t, 2, members...)
+		own, err := basics.UnmarshalChecksumAddress(members[0])
+		require.NoError(t, err)
+		txfile := saltedMultisigTestTxnFile(t, saltedTestTxn(addr), saltedTestTxn(addr), saltedTestTxn(own))
+		outfile := filepath.Join(dir, "signed.msgp")
+
+		opts := multisigSaltedSignOptions{keyfile: keyfiles[0], policy: policy, txfile: txfile, outfile: outfile}
+		require.EqualError(t, runMultisigSaltedSign(opts), "cannot sign transaction 3: sender "+members[0]+" is not multisig "+addr.String()+
+			": --rekeyed signs for an account that is rekeyed to the multisig", n.name)
+		require.NoFileExists(t, outfile, n.name)
+
+		// What the refusal keeps from the file: one approval of the three that the threshold
+		// needs two of, which is the whole authorization of the member's account.
+		opts.rekeyed = true
+		require.NoError(t, runMultisigSaltedSign(opts), n.name)
+		stxns, err := readSignedTxns(outfile)
+		require.NoError(t, err)
+		require.ErrorContains(t, saltedMultisigTestVerify(stxns[2]), "signed weight below the multisig threshold", n.name)
+		lifted := transactions.SignedTxn{Txn: stxns[2].Txn, SKsig: stxns[2].Msig.Subsigs[0].SKsig}
+		require.NoError(t, saltedMultisigTestVerify(lifted), n.name)
+		// The same SKsig authorizes nothing of the multisig alone.
+		require.ErrorContains(t, saltedMultisigTestVerify(stxns[0]), "signed weight below the multisig threshold", n.name)
+	}
 }
 
 // TestMultisigSaltedSignSeveralTxns signs a file of two transactions: each gets the policy and
@@ -740,6 +800,7 @@ func TestMultisigSaltedSignRefusals(t *testing.T) {
 		{"version 1 multisig", keyfiles[0], "", []transactions.SignedTxn{withVersion1}, "multisig version 1 is not version 2"},
 		{"version 1 multisig and a policy", keyfiles[0], policy, []transactions.SignedTxn{withVersion1}, "multisig version 1 is not version 2"},
 		{"second transaction", keyfiles[0], policy, []transactions.SignedTxn{unsigned, withSig}, "cannot sign transaction 2: transaction holds a signature that is not a multisig"},
+		{"sender that is not the multisig", keyfiles[0], policy, []transactions.SignedTxn{unsigned, saltedTestTxn(otherAddr)}, "cannot sign transaction 2: sender " + otherAddr.String() + " is not multisig " + addr.String()},
 		{"policy with an SKsig", keyfiles[0], policyWithSKsig, []transactions.SignedTxn{unsigned}, "multisig of " + policyWithSKsig + " holds a signature of member 1"},
 		{"policy with a Sig", keyfiles[0], policyWithSig, []transactions.SignedTxn{unsigned}, "multisig of " + policyWithSig + " holds a signature of member 3"},
 		{"policy that is no multisig", keyfiles[0], policyGarbage, []transactions.SignedTxn{unsigned}, "cannot decode multisig from " + policyGarbage},
@@ -980,15 +1041,27 @@ func TestMultisigSaltedSignProgramRefusals(t *testing.T) {
 	require.NoError(t, saltedMultisigTestVerify(stxn))
 }
 
+// saltedMultisigTestRekeyed tells whether a sender of stxns is not the multisig of policy, as a
+// member that signs them has to tell sign.
+func saltedMultisigTestRekeyed(t *testing.T, policy string, stxns []transactions.SignedTxn) bool {
+	t.Helper()
+	msig, err := readSaltedMultisigPolicy(policy)
+	require.NoError(t, err)
+	addr, err := msig.Address()
+	require.NoError(t, err)
+	return slices.ContainsFunc(stxns, func(stxn transactions.SignedTxn) bool { return stxn.Txn.Sender != addr })
+}
+
 // saltedMultisigTestSignCopies has each member sign its own copy of the unsigned stxns, and
 // returns the files in the order of keyfiles.
 func saltedMultisigTestSignCopies(t *testing.T, policy string, keyfiles []string, stxns ...transactions.SignedTxn) []string {
 	t.Helper()
 	unsigned := saltedMultisigTestTxnFile(t, stxns...)
+	rekeyed := saltedMultisigTestRekeyed(t, policy, stxns)
 	var copies []string
 	for i, keyfile := range keyfiles {
 		signed := filepath.Join(t.TempDir(), fmt.Sprintf("signed%d.msgp", i))
-		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: unsigned, outfile: signed}))
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, rekeyed: rekeyed, txfile: unsigned, outfile: signed}))
 		copies = append(copies, signed)
 	}
 	return copies
@@ -1133,8 +1206,9 @@ func TestMultisigSaltedMergeRefusals(t *testing.T) {
 func saltedMultisigTestSignAll(t *testing.T, policy string, keyfiles []string, stxns ...transactions.SignedTxn) string {
 	t.Helper()
 	txfile := saltedMultisigTestTxnFile(t, stxns...)
+	rekeyed := saltedMultisigTestRekeyed(t, policy, stxns)
 	for _, keyfile := range keyfiles {
-		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, txfile: txfile, outfile: txfile}))
+		require.NoError(t, runMultisigSaltedSign(multisigSaltedSignOptions{keyfile: keyfile, policy: policy, rekeyed: rekeyed, txfile: txfile, outfile: txfile}))
 	}
 	return txfile
 }

@@ -60,6 +60,7 @@ type multisigSaltedSignOptions struct {
 	mnemonic string
 	scheme   string
 	policy   string
+	rekeyed  bool
 	txfile   string
 	outfile  string
 }
@@ -107,7 +108,12 @@ var multisigSaltedSignCmd = &cobra.Command{
 version 2 multisig of each, beside the signatures of the members that signed before.
 
 A transaction that no member has signed holds no multisig: --policy gives it the one that
-algokey multisig salted new created.`,
+algokey multisig salted new created.
+
+A transaction whose sender is not the multisig is refused, unless --rekeyed says that its
+sender is an account rekeyed to the multisig. A member signs the transaction and not the
+multisig: for a sender that is the member's own account, or an account rekeyed to the member,
+that signature authorizes the transaction without the other members.`,
 	Args: cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		exitOnError(runMultisigSaltedSign(multisigSaltedSign))
@@ -204,6 +210,7 @@ func init() {
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.scheme, "scheme", "S", "", schemeUsage+"; required with --mnemonic, not allowed with --keyfile")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.policy, "policy", "P", "", "Multisig input filename, for transactions that hold no multisig")
+	multisigSaltedSignCmd.Flags().BoolVar(&multisigSaltedSign.rekeyed, "rekeyed", false, "Sign also for senders that are not the multisig, as accounts rekeyed to it")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.txfile, "txfile", "t", "", "Transaction input filename")
 	multisigSaltedSignCmd.Flags().StringVarP(&multisigSaltedSign.outfile, "outfile", "o", "", "Transaction output filename")
 	mustMarkFlagRequired(multisigSaltedSignCmd, "txfile")
@@ -282,7 +289,7 @@ func runMultisigSaltedSign(opts multisigSaltedSignOptions) error {
 		return err
 	}
 	for i := range stxns {
-		if err = signSaltedMultisigTxn(hctx, policy, &stxns[i]); err != nil {
+		if err = signSaltedMultisigTxn(hctx, policy, opts.rekeyed, &stxns[i]); err != nil {
 			return fmt.Errorf("cannot sign transaction %d: %w", i+1, err)
 		}
 	}
@@ -314,8 +321,8 @@ func readSaltedMultisigPolicy(filename string) (transactions.MultisigSig, error)
 
 // signSaltedMultisigTxn signs stxn.Txn with the key of hctx and puts the SKsig in every subsig
 // of stxn.Msig that holds the address of the key. A transaction without a signature gets policy
-// as its multisig first.
-func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.MultisigSig, stxn *transactions.SignedTxn) error {
+// as its multisig first. A sender that is not the multisig is signed for only if rekeyed.
+func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.MultisigSig, rekeyed bool, stxn *transactions.SignedTxn) error {
 	if !stxn.HasSignature() {
 		if policy.Blank() {
 			return errors.New("transaction holds no multisig, give one with --policy")
@@ -337,6 +344,11 @@ func signSaltedMultisigTxn(hctx saltedSigningContext, policy transactions.Multis
 		}
 	}
 
+	// The SKsig of a member is over the transaction alone, so it also authorizes, without
+	// the multisig, a transaction whose sender is the member or is rekeyed to the member.
+	if stxn.Txn.Sender != addr && !rekeyed {
+		return fmt.Errorf("sender %s is not multisig %s: --rekeyed signs for an account that is rekeyed to the multisig", stxn.Txn.Sender, addr)
+	}
 	if err = signSaltedMultisig(hctx, &stxn.Msig, addr, stxn.Txn); err != nil {
 		return err
 	}
