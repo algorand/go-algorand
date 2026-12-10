@@ -37,10 +37,9 @@ algokey salted check-address "$MSIG"
 FUNDING=900000
 ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${MSIG}"
 
-# plan tells, before anyone signs, the most that a payment can need with the
-# signatures of the named schemes. The payments below pay what it says, so
-# that they do not depend on what each scheme costs. Both signing paths hold a
-# post-quantum signature and cost more than the usual min fee.
+# The payments take their fee from plan, so that the script does not hardcode
+# what each scheme costs. Both signing paths hold a post-quantum signature and
+# cost more than the min fee.
 plan_fee() {
     algokey multisig salted plan -P treasury.msig "$@" | sed -n 's/^Fee: at most \([0-9]*\) microAlgos.*/\1/p'
 }

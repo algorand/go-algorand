@@ -645,7 +645,7 @@ func runMultisigSaltedPlan(policy string, schemes []string, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Multisig: at most %d bytes (the protocol allows %d)\nFee: at most %d microAlgos for a payment (%d for the multisig)\n",
+	_, err = fmt.Fprintf(out, "Multisig: at most %d bytes (the protocol allows %d)\nFee: at most %d microAlgos (the minimum fee and %d for the multisig)\n",
 		size, proto.MaxMultisigV2Size, fee, multisigFee)
 	return err
 }

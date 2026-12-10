@@ -1765,10 +1765,10 @@ func TestMultisigSaltedPlan(t *testing.T) {
 	// 7 bytes more than the 380 of the multisig that the two Ed25519 members sign in
 	// TestMultisigSaltedPrune: the plan counts 6 bytes for the salt of each SKsig, and the
 	// salts of these two members take 5 bytes together.
-	require.Equal(t, "Multisig: at most 387 bytes (the protocol allows 27050)\nFee: at most 1039 microAlgos for a payment (39 for the multisig)\n", plan(policy, "ed", "ed"))
+	require.Equal(t, "Multisig: at most 387 bytes (the protocol allows 27050)\nFee: at most 1039 microAlgos (the minimum fee and 39 for the multisig)\n", plan(policy, "ed", "ed"))
 
 	// A Falcon-1024 signature costs two minimum fees, more than the bytes of the multisig.
-	want := "Multisig: at most 3509 bytes (the protocol allows 27050)\nFee: at most 3000 microAlgos for a payment (2000 for the multisig)\n"
+	want := "Multisig: at most 3509 bytes (the protocol allows 27050)\nFee: at most 3000 microAlgos (the minimum fee and 2000 for the multisig)\n"
 	require.Equal(t, want, plan(policy, "ed", "f1"))
 	// A scheme goes by its name in any case or by its tag, and the order does not matter.
 	require.Equal(t, want, plan(policy, "falcon-1024", "ed25519"))
@@ -1785,7 +1785,7 @@ func TestMultisigSaltedPlan(t *testing.T) {
 	_, members = saltedMultisigTestMembers(t, t.TempDir(), schemes...)
 	policy, _ = saltedMultisigTestPolicy(t, 8, members...)
 	// The bytes cost more than the two minimum fees of a Falcon-1024 signature.
-	require.Equal(t, "Multisig: at most 26364 bytes (the protocol allows 27050)\nFee: at most 3637 microAlgos for a payment (2637 for the multisig)\n", plan(policy, eight...))
+	require.Equal(t, "Multisig: at most 26364 bytes (the protocol allows 27050)\nFee: at most 3637 microAlgos (the minimum fee and 2637 for the multisig)\n", plan(policy, eight...))
 
 	var out bytes.Buffer
 	err := runMultisigSaltedPlan(policy, append(eight, "f1"), &out)
@@ -1813,7 +1813,7 @@ func TestMultisigSaltedPlanBoundsSigned(t *testing.T) {
 		require.NoError(t, err)
 		ops := sigSchemeOpsByScheme[n.scheme]
 		planned := transactions.SaltedKeySig{Scheme: n.scheme, Salt: math.MaxUint8, PublicKey: make([]byte, ops.publicKeySize()), Signature: make([]byte, ops.maxSignatureSize())}
-		size, fee, _, err := planSaltedMultisig(proto, msig, []transactions.SaltedKeySig{planned})
+		size, fee, multisigFee, err := planSaltedMultisig(proto, msig, []transactions.SaltedKeySig{planned})
 		require.NoError(t, err)
 		// The plan leaves the multisig it is given without signatures.
 		require.True(t, msig.Subsigs[0].SKsig.Blank())
@@ -1821,6 +1821,20 @@ func TestMultisigSaltedPlanBoundsSigned(t *testing.T) {
 		_, needed, err := saltedMultisigTxnFee(proto, signed[0])
 		require.NoError(t, err)
 		require.GreaterOrEqual(t, fee, needed.Raw, n.name)
+		require.Equal(t, proto.MinFee().Raw, fee-multisigFee, n.name)
+
+		// A transaction that needs more than the minimum fee, here for its note, needs more
+		// than the planned fee: what it needs without the multisig and at most the planned
+		// part of the multisig.
+		withNote := signed[0]
+		withNote.Txn.Note = make([]byte, proto.MaxAbsoluteTxnNoteBytes)
+		_, needed, err = saltedMultisigTxnFee(proto, withNote)
+		require.NoError(t, err)
+		withNote.Msig = transactions.MultisigSig{}
+		_, without, err := saltedMultisigTxnFee(proto, withNote)
+		require.NoError(t, err)
+		require.Greater(t, needed.Raw, fee, n.name)
+		require.LessOrEqual(t, needed.Raw, without.Raw+multisigFee, n.name)
 
 		// The encoding of a salt takes no byte for 0, and 5 or 6 with its name otherwise.
 		saltBytes := len(protocol.Encode(&planned)) - len(protocol.Encode(&transactions.SaltedKeySig{Scheme: n.scheme, Salt: sksig.Salt, PublicKey: planned.PublicKey, Signature: planned.Signature}))
