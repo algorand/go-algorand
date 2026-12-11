@@ -40,7 +40,8 @@ var (
 )
 
 const (
-	schemeUsage         = "Signature scheme: falcon-1024 (f1), falcon-512 (f5), ed25519 (ed), ml-dsa-44 (m4), ml-dsa-65 (m6), ml-dsa-87 (m8)"
+	saltedSchemeNames   = "falcon-1024 (f1), falcon-512 (f5), ed25519 (ed), ml-dsa-44 (m4), ml-dsa-65 (m6), ml-dsa-87 (m8)"
+	schemeUsage         = "Signature scheme: " + saltedSchemeNames
 	schemeMnemonicUsage = "Scheme key mnemonic"
 )
 
@@ -276,30 +277,17 @@ func runSaltedSignWithOptions(opts saltedSignOptions) error {
 	}
 	public := hctx.signing.Public
 
-	txdata, err := readFile(opts.txfile)
+	stxns, err := readSignedTxns(opts.txfile)
 	if err != nil {
-		return fmt.Errorf("cannot read transactions from %s: %w", opts.txfile, err)
+		return err
 	}
-
-	var outBytes []byte
-	decodedTxns := 0
-	dec := protocol.NewMsgpDecoderBytes(txdata)
-	for {
-		var stxn transactions.SignedTxn
-		err = dec.Decode(&stxn)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("cannot decode transaction: %w", err)
-		}
-		decodedTxns++
-
+	for i := range stxns {
+		stxn := &stxns[i]
 		if stxn.HasSignature() {
 			if !opts.overwrite {
 				return errSaltedTxnAlreadySigned
 			}
-			clearSignedTxnAuthorization(&stxn)
+			clearSignedTxnAuthorization(stxn)
 		}
 
 		sksig, signErr := signSalted(hctx, stxn.Txn)
@@ -311,15 +299,43 @@ func runSaltedSignWithOptions(opts saltedSignOptions) error {
 		if stxn.Txn.Sender != public.address() {
 			stxn.AuthAddr = public.address()
 		}
+	}
+	return writeSignedTxns(opts.outfile, stxns)
+}
 
-		outBytes = append(outBytes, protocol.Encode(&stxn)...)
+// readSignedTxns decodes the transactions of filename, which holds at least one.
+func readSignedTxns(filename string) ([]transactions.SignedTxn, error) {
+	txdata, err := readFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read transactions from %s: %w", filename, err)
 	}
 
-	if decodedTxns == 0 {
-		return fmt.Errorf("no transactions found in %s", opts.txfile)
+	var stxns []transactions.SignedTxn
+	dec := protocol.NewMsgpDecoderBytes(txdata)
+	for {
+		var stxn transactions.SignedTxn
+		err = dec.Decode(&stxn)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot decode transaction: %w", err)
+		}
+		stxns = append(stxns, stxn)
 	}
-	if err = writeFile(opts.outfile, outBytes, 0600); err != nil {
-		return fmt.Errorf("cannot write signed transactions to %s: %w", opts.outfile, err)
+	if len(stxns) == 0 {
+		return nil, fmt.Errorf("no transactions found in %s", filename)
+	}
+	return stxns, nil
+}
+
+func writeSignedTxns(filename string, stxns []transactions.SignedTxn) error {
+	var outBytes []byte
+	for i := range stxns {
+		outBytes = append(outBytes, protocol.Encode(&stxns[i])...)
+	}
+	if err := writeFile(filename, outBytes, 0600); err != nil {
+		return fmt.Errorf("cannot write signed transactions to %s: %w", filename, err)
 	}
 	return nil
 }
@@ -396,18 +412,9 @@ func runSaltedSignProgramWithOptions(opts saltedSignProgramOptions) error {
 		return err
 	}
 
-	program, err := readFile(opts.program)
+	program, err := readCompiledProgram(opts.program)
 	if err != nil {
-		return fmt.Errorf("cannot read program from %s: %w", opts.program, err)
-	}
-	if len(program) == 0 {
-		return errors.New("program is empty")
-	}
-	if strings.HasSuffix(opts.program, ".teal") {
-		return fmt.Errorf("%s looks like TEAL source; compile it first (e.g. goal clerk compile) and don't use the .teal extension", opts.program)
-	}
-	if looksLikeTealSource(program) {
-		return errors.New("program is not compiled bytecode; compile it first (e.g. goal clerk compile) and don't use the .teal extension")
+		return err
 	}
 	sksig, err := signSalted(hctx, logic.SKsigDelegatedProgram{Addr: hctx.signing.Public.address(), Program: program})
 	if err != nil {
@@ -422,6 +429,24 @@ func runSaltedSignProgramWithOptions(opts saltedSignProgramOptions) error {
 		return fmt.Errorf("cannot write LogicSig to %s: %w", opts.outfile, err)
 	}
 	return nil
+}
+
+// readCompiledProgram reads the bytecode of a LogicSig program, and refuses TEAL source.
+func readCompiledProgram(filename string) ([]byte, error) {
+	program, err := readFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read program from %s: %w", filename, err)
+	}
+	if len(program) == 0 {
+		return nil, errors.New("program is empty")
+	}
+	if strings.HasSuffix(filename, ".teal") {
+		return nil, fmt.Errorf("%s looks like TEAL source; compile it first (e.g. goal clerk compile) and don't use the .teal extension", filename)
+	}
+	if looksLikeTealSource(program) {
+		return nil, errors.New("program is not compiled bytecode; compile it first (e.g. goal clerk compile) and don't use the .teal extension")
+	}
+	return program, nil
 }
 
 // looksLikeTealSource reports whether data is entirely printable ASCII and

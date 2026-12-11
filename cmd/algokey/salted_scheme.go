@@ -58,6 +58,7 @@ type sigSchemeOps interface {
 	sign(privateKey []byte, message crypto.Hashable) ([]byte, error)
 	publicKeySize() uint64
 	privateKeySize() uint64
+	maxSignatureSize() uint64
 }
 
 var sigSchemeOpsByScheme = map[protocol.SigScheme]sigSchemeOps{
@@ -154,6 +155,8 @@ func (falcon1024Ops) publicKeySize() uint64 { return crypto.Falcon1024PublicKeyS
 
 func (falcon1024Ops) privateKeySize() uint64 { return crypto.Falcon1024PrivateKeySize }
 
+func (falcon1024Ops) maxSignatureSize() uint64 { return crypto.Falcon1024MaxSignatureSize }
+
 func (falcon1024Ops) sign(privateKey []byte, message crypto.Hashable) ([]byte, error) {
 	var sk crypto.Falcon1024PrivateKey
 	if len(privateKey) != len(sk) {
@@ -192,6 +195,8 @@ func (falcon512Ops) publicKeySize() uint64 { return crypto.Falcon512PublicKeySiz
 
 func (falcon512Ops) privateKeySize() uint64 { return crypto.Falcon512PrivateKeySize }
 
+func (falcon512Ops) maxSignatureSize() uint64 { return crypto.Falcon512MaxSignatureSize }
+
 func (falcon512Ops) sign(privateKey []byte, message crypto.Hashable) ([]byte, error) {
 	var sk crypto.Falcon512PrivateKey
 	if len(privateKey) != len(sk) {
@@ -225,6 +230,8 @@ func (ed25519Ops) deriveSigning(seed crypto.Digest) (saltedSigningMaterial, erro
 func (ed25519Ops) publicKeySize() uint64 { return uint64(len(crypto.PublicKey{})) }
 
 func (ed25519Ops) privateKeySize() uint64 { return uint64(len(crypto.PrivateKey{})) }
+
+func (ed25519Ops) maxSignatureSize() uint64 { return uint64(len(crypto.Signature{})) }
 
 func (ed25519Ops) sign(privateKey []byte, message crypto.Hashable) ([]byte, error) {
 	if len(privateKey) != len(crypto.PrivateKey{}) {
@@ -270,6 +277,8 @@ func (o mldsaOps) deriveSigning(seed crypto.Digest) (saltedSigningMaterial, erro
 func (o mldsaOps) publicKeySize() uint64 { return uint64(o.params.PublicKeySize()) }
 
 func (mldsaOps) privateKeySize() uint64 { return mldsa.PrivateKeySize }
+
+func (o mldsaOps) maxSignatureSize() uint64 { return uint64(o.params.SignatureSize()) }
 
 // sign makes a hedged signature, FIPS 204's default: crypto/mldsa mixes fresh
 // randomness into each one, so signing the same message twice gives two
