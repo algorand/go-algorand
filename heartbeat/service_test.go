@@ -287,6 +287,7 @@ func testHeartbeatOnlyWhenChallenged(t *testing.T, cv protocol.ConsensusVersion,
 
 	// now they are online, but not challenged, so no heartbeat
 	acct.Status = basics.Online
+	acct.MicroAlgos = basics.MicroAlgos{Raw: 1_000_000}
 	acct.VoteKeyDilution = kd
 	acct.VoteID = otss1.OneTimeSignatureVerifier
 	a.NoError(ledger.addBlock(table{joe: acct, mary: acct})) // in effect, "keyreg" with otss1
@@ -306,7 +307,15 @@ func testHeartbeatOnlyWhenChallenged(t *testing.T, cv protocol.ConsensusVersion,
 		a.True(sink.empty())
 	}
 
-	if !suspendIneligible {
+	if suspendIneligible {
+		// joe is challenged, but an account with no algos is never
+		// suspended, so it gets no heartbeat
+		broke := acct
+		broke.MicroAlgos = basics.MicroAlgos{}
+		a.NoError(ledger.addBlock(table{joe: broke}))
+		time.Sleep(time.Second)
+		a.True(sink.empty())
+	} else {
 		a.NoError(ledger.addBlock(table{joe: acct}))
 		time.Sleep(time.Second)
 		a.True(sink.empty()) // Just kidding, no heartbeat yet, joe isn't eligible

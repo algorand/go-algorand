@@ -705,9 +705,7 @@ type ProposerPayoutRules struct {
 	// SuspendIneligible makes every online account subject to suspension for
 	// absenteeism or a failed challenge, and lets a challenged account
 	// heartbeat without a fee, whether or not it is IncentiveEligible. Without
-	// it, only IncentiveEligible accounts are. Because apply.FindChallenge
-	// ignores a challenge issued under different ProposerPayoutRules, the
-	// challenge in progress when this takes effect suspends no one.
+	// it, only IncentiveEligible accounts are.
 	SuspendIneligible bool
 }
 

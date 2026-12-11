@@ -101,6 +101,14 @@ func (s *Service) findChallenged(rules config.ProposerPayoutRules, current basic
 		// don't need to check Online status because we obtained records from
 		// LookupAgreement, which only returns Online accounts (or empty, which
 		// has no VoteID, so it was skipped above).
+		//
+		// This check should be unnecessary because an empty record was skipped
+		// above and an Online account must hold its MinBalance. It matches
+		// generateKnockOfflineAccountsList, which never suspends an account
+		// with no algos.
+		if acct.MicroAlgosWithRewards.IsZero() {
+			continue
+		}
 		if acct.IncentiveEligible || rules.SuspendIneligible {
 			if ch.Failed(pr.Account, max(acct.LastHeartbeat, acct.LastProposed)) {
 				s.log.Infof(" %v needs a heartbeat\n", pr.Account)
