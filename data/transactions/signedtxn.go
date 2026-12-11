@@ -184,12 +184,21 @@ func (s SignedTxn) HasSignature() bool {
 }
 
 // signatureFeeContribution dispatches the fee contribution of the signature type.
+// A SaltedKeySig signs the transaction, which is encoded to measure it only if
+// SigCostPricingEnabled and the scheme is not ls, which signs nothing. A
+// LogicSig.SKsig delegation signs logic.SKsigDelegatedProgram, the authorizer
+// and the program.
 func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics.Micros {
 	if !s.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.SKsig.Scheme)
+		msgLen := 0
+		if proto.SigCostPricingEnabled() && !s.SKsig.IsLogicSig() {
+			msgLen = s.Txn.HashRepLen()
+		}
+		return SigSchemeFeeContribution(proto, s.SKsig.Scheme, msgLen)
 	}
 	if !s.Lsig.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme)
+		msgLen := len(protocol.PostQuantumDelegatedProgram) + len(basics.Address{}) + len(s.Lsig.Logic)
+		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme, msgLen)
 	}
 	return 0
 }

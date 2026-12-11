@@ -1777,8 +1777,10 @@ func TestPostSimulateTransactionPlaceholderSaltedKeySignatureValidation(t *testi
 			Fee:      minFee,
 		})
 		// The salted-key transaction pays its min fee plus its scheme's surcharge.
+		// The surcharge is the same for any message up to 5504 bytes (see
+		// TestSigCostFees), so a nominal length stands for this payment's.
 		proto := config.Consensus[hdr.CurrentProtocol]
-		sksigFee, _, overflow := proto.MinFee().FeeForUsage(basics.Micros(1e6)+transactions.SigSchemeFeeContribution(proto, scheme), 1e6, 0)
+		sksigFee, _, overflow := proto.MinFee().FeeForUsage(basics.Micros(1e6)+transactions.SigSchemeFeeContribution(proto, scheme, 256), 1e6, 0)
 		require.False(t, overflow)
 		sksigSignedTxn := txnInfo.NewTxn(txntest.Txn{
 			Type:     protocol.PaymentTx,

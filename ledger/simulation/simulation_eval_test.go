@@ -6768,10 +6768,12 @@ func makePlaceholderSaltedKeySigForSimulation(t *testing.T, scheme protocol.SigS
 // salted-key signature of the given scheme (base transaction usage plus the scheme's
 // surcharge), and the fee that exactly covers it. Tests derive their expectations
 // from the configured fee policy rather than hardcoding multiples of the min fee.
+// The surcharge is the same for any message up to 5504 bytes (see
+// TestSigCostFees), so a nominal length stands for these tests' payments.
 func saltedKeySigPlaceholderFeeUsage(t *testing.T, proto config.ConsensusParams, scheme protocol.SigScheme) (basics.MicroAlgos, basics.Micros) {
 	t.Helper()
 
-	usage := basics.Micros(1e6) + transactions.SigSchemeFeeContribution(proto, scheme)
+	usage := basics.Micros(1e6) + transactions.SigSchemeFeeContribution(proto, scheme, 256)
 	fee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
 	require.False(t, overflow)
 	return fee, usage

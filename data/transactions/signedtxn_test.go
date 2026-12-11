@@ -121,7 +121,10 @@ func TestSignedTxnHasSignature(t *testing.T) {
 func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
+	// The fixed surcharges, which TestSigCostFees compares with the
+	// cost-based ones.
 	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.PerSigOpBudgetSurcharge = 0
 	fixture := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeFalcon1024)
 
 	baseTxn := SignedTxn{Txn: fixture.txn}
@@ -183,12 +186,12 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	for _, stxn := range []SignedTxn{baseTxn, regularSigned, msigSigned, lsigSigned} {
 		require.Equal(t, basics.Micros(1e6), stxn.FeeFactor(proto))
 	}
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024))
-	require.Equal(t, basics.Micros(1e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon512))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeEd25519))
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA44))
-	require.Equal(t, basics.Micros(3e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA65))
-	require.Equal(t, basics.Micros(4e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA87))
+	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024, 0))
+	require.Equal(t, basics.Micros(1e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon512, 0))
+	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeEd25519, 0))
+	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA44, 0))
+	require.Equal(t, basics.Micros(3e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA65, 0))
+	require.Equal(t, basics.Micros(4e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA87, 0))
 	// Every scheme's surcharge applies alike to direct and delegated authorization.
 	for scheme, ss := range sigSchemes {
 		direct := SignedTxn{Txn: fixture.txn, SKsig: SaltedKeySig{Scheme: scheme}}
@@ -297,4 +300,31 @@ func TestGetEncodedLengthDecode(t *testing.T) {
 	require.Equal(t, len(protocol.Encode(&stib)), plain)
 	_, err = stib.GetEncodedLength(true)
 	require.ErrorContains(t, err, "missing required field")
+}
+
+// TestSignedTxnFeeFactorSigCost checks that FeeFactor prices a direct
+// SaltedKeySig at the length of HashRep of the transaction, on both sides of
+// 5505 bytes, where ML-DSA-44's fee first changes. TestSKsigDelegationFeeMessageLen
+// in data/transactions/logic checks a LogicSig.SKsig delegation.
+func TestSignedTxnFeeFactorSigCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.SigCostPricingEnabled())
+	txn := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeMLDSA44).txn
+	// The note's length prefix has the same size for any of these lengths.
+	txn.Note = make([]byte, 5000)
+	txn.Note = make([]byte, 5000+5504-len(crypto.HashRep(txn)))
+	for _, tc := range []struct {
+		msgLen    int
+		surcharge basics.Micros
+	}{{5504, 450_000}, {5505, 500_000}} {
+		require.Len(t, crypto.HashRep(txn), tc.msgLen)
+		require.Equal(t, tc.msgLen, txn.HashRepLen())
+		base := SignedTxn{Txn: txn}.FeeFactor(proto)
+		direct := SignedTxn{Txn: txn, SKsig: SaltedKeySig{Scheme: protocol.SigSchemeMLDSA44}}
+		require.Equal(t, base+tc.surcharge, direct.FeeFactor(proto), tc.msgLen)
+		txn.Note = append(txn.Note, 0)
+	}
 }
