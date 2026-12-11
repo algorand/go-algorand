@@ -2890,7 +2890,7 @@ func TestTxnValidationMultisigV2(t *testing.T) {
 }
 
 // TestTxnValidationMultisigV2Carriers checks what verification decides for a version 2
-// multisig outside transactions.MultisigV2BatchPrep: the address it must derive, the message
+// multisig outside transactions.MultisigBatchPrep: the address it must derive, the message
 // it signs in each carrier, and the carriers that do not take it.
 func TestTxnValidationMultisigV2Carriers(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -2957,17 +2957,18 @@ func TestTxnValidationMultisigV2Carriers(t *testing.T) {
 		require.NoError(t, verify(stxn))
 	})
 
-	// Under a protocol without version 2, a multisig of any version takes the checks of
-	// version 1 in their order, as an unknown version does under every protocol. A multisig
-	// without subsigs shows it: those checks reject it for that before they read the version.
+	// A multisig without subsigs shows which checks its version takes: those of version 1,
+	// those of version 2 under a protocol that has it, and otherwise none but the version.
 	t.Run("without subsigs", func(t *testing.T) {
 		stxn := transactions.SignedTxn{Txn: createPayTransaction(fee, 40, 60, 1, addr, basics.Address{1})}
 		for cv, proto := range config.Consensus {
 			blkHdr := createDummyBlockHeader(cv)
-			for _, version := range []uint8{2, 3} {
+			for _, version := range []uint8{1, 2, 3} {
 				stxn.Msig = transactions.MultisigSig{Version: version, Threshold: 1}
-				expected := "Invalid number of signatures"
-				if version == 2 && proto.MultisigV2Enabled() {
+				expected := "unknown version"
+				if version == 1 {
+					expected = "Invalid number of signatures"
+				} else if version == 2 && proto.MultisigV2Enabled() {
 					expected = "signed weight below the multisig threshold"
 				}
 				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})

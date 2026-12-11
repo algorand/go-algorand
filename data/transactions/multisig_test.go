@@ -323,7 +323,7 @@ func TestMultisigV2AddressHasNoRules(t *testing.T) {
 	}
 }
 
-// MultisigBatchPrep verifies version 1 only. A version 2 multisig with a valid signature in
+// MultisigV1BatchPrep verifies version 1 only. A version 2 multisig with a valid signature in
 // Sig does not verify, even for its version 2 address: nodes that predate version 2 reject it
 // as an unknown version.
 func TestMultisigV2NotVerifiedAsVersion1(t *testing.T) {
@@ -361,12 +361,12 @@ func multisigV2SKsig(t testing.TB, acct basics_testing.SaltedKeySigTestAccount, 
 	return SaltedKeySig{Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey, Signature: signature}
 }
 
-// multisigV2Verify runs MultisigV2BatchPrep and then verifies the batch. The address is the
+// multisigV2Verify runs multisigV2BatchPrep and then verifies the batch. The address is the
 // one msig derives, so that a test which changes msig fails for that change alone.
 func multisigV2Verify(proto config.ConsensusParams, msg crypto.Hashable, msig MultisigSig) error {
 	batch := crypto.MakeBatchVerifier()
 	addr := multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs)
-	if err := MultisigV2BatchPrep(proto, msg, addr, msig, batch); err != nil {
+	if err := multisigV2BatchPrep(proto, msg, addr, msig, batch); err != nil {
 		return err
 	}
 	return batch.Verify()
@@ -416,13 +416,53 @@ func TestMultisigV2BatchPrep(t *testing.T) {
 	addr, err := all.Address()
 	require.NoError(t, err)
 	batch := crypto.MakeBatchVerifier()
-	require.NoError(t, MultisigV2BatchPrep(proto, msg, addr, all, batch))
+	require.NoError(t, multisigV2BatchPrep(proto, msg, addr, all, batch))
 	require.NotZero(t, batched)
 	require.Equal(t, batched, batch.GetNumberOfEnqueuedSignatures())
 	require.NoError(t, batch.Verify())
 
-	// MultisigBatchPrep stays version 1 only.
+	// MultisigV1BatchPrep stays version 1 only.
 	require.ErrorIs(t, MultisigVerify(msg, crypto.Digest(addr), all), errUnknownVersion)
+}
+
+// MultisigBatchPrep verifies a multisig by the rules of its version: version 1 under every
+// protocol, version 2 under those that enable it, and no other version.
+func TestMultisigBatchPrepVersions(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	msg := multisigTestMessage("test: txid 1000")
+	verify := func(proto config.ConsensusParams, addr basics.Address, msig MultisigSig) error {
+		batch := crypto.MakeBatchVerifier()
+		if err := MultisigBatchPrep(proto, msg, addr, msig, batch); err != nil {
+			return err
+		}
+		return batch.Verify()
+	}
+
+	v1addr, v1 := oneOfN(t, 3, msg)
+	acct := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	subsig := multisigV2Subsig(acct, 0)
+	subsig.SKsig = multisigV2SKsig(t, acct, msg)
+	v2 := MultisigSig{Version: 2, Threshold: 1, Subsigs: []MultisigSubsig{subsig}}
+	v2addr, err := v2.Address()
+	require.NoError(t, err)
+
+	future := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, future.MultisigV2Enabled())
+	for version, proto := range config.Consensus {
+		require.NoError(t, verify(proto, basics.Address(v1addr), v1), version)
+		if proto.MultisigV2Enabled() {
+			require.NoError(t, verify(proto, v2addr, v2), version)
+		} else {
+			require.ErrorIs(t, verify(proto, v2addr, v2), errUnknownVersion, version)
+		}
+	}
+
+	for _, version := range []uint8{0, 3, math.MaxUint8} {
+		v1.Version, v2.Version = version, version
+		require.ErrorIs(t, verify(future, basics.Address(v1addr), v1), errUnknownVersion, "version %d", version)
+		require.ErrorIs(t, verify(future, v2addr, v2), errUnknownVersion, "version %d", version)
+	}
 }
 
 // The subsigs that hold an SKsig must weigh at least the threshold. A subsig weighs its
@@ -569,12 +609,12 @@ func TestMultisigV2Rejects(t *testing.T) {
 	// The address is the one the multisig derives, not that of the same multisig with another salt.
 	addr, err := valid.Address()
 	require.NoError(t, err)
-	require.NoError(t, MultisigV2BatchPrep(future, msg, addr, valid, crypto.MakeBatchVerifier()))
+	require.NoError(t, multisigV2BatchPrep(future, msg, addr, valid, crypto.MakeBatchVerifier()))
 	salted := valid
 	salted.Salt++
 	saltedAddr, err := salted.Address()
 	require.NoError(t, err)
-	require.ErrorIs(t, MultisigV2BatchPrep(future, msg, saltedAddr, valid, crypto.MakeBatchVerifier()), errInvalidAddress)
+	require.ErrorIs(t, multisigV2BatchPrep(future, msg, saltedAddr, valid, crypto.MakeBatchVerifier()), errInvalidAddress)
 
 	// The canonical encoding is at most MaxMultisigV2Size.
 	size := uint64(len(protocol.Encode(&valid)))
@@ -663,37 +703,40 @@ func TestMultisigV2SubsigsWithoutSKsig(t *testing.T) {
 	require.ErrorIs(t, multisigV2Verify(proto, msg, unreachable), errMultisigWeight)
 }
 
-// Signatures counts the subsigs that sign in the version of the multisig. MultisigBatchPrep
-// compares it with the threshold of version 1, where an SKsig is not verified.
+// Signatures counts the subsigs that hold a Sig or an SKsig, whatever the version. Version 1
+// does not verify an SKsig: a multisig that reaches its threshold with one is rejected for
+// the field.
 func TestMultisigSignatures(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	msg := multisigTestMessage("test: txid 1000")
 	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
-	falcon := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeFalcon512)
 
-	// One key of a version 1 multisig signs. The SKsigs of the other subsigs do not count.
-	_, v1 := oneOfN(t, 3, msg)
-	require.Equal(t, 1, v1.Signatures())
-	v1.Subsigs[1].SKsig = multisigV2SKsig(t, ed, msg)
-	v1.Subsigs[2].SKsig = multisigV2SKsig(t, falcon, msg)
-	require.Equal(t, 1, v1.Signatures())
-	// Any version but 2 counts as version 1 does.
-	v1.Version = 3
-	require.Equal(t, 1, v1.Signatures())
+	// One key of a 2-of-3 version 1 multisig signs.
+	var s crypto.Seed
+	crypto.RandBytes(s[:])
+	secrets := crypto.GenerateSignatureSecrets(s)
+	pks := []crypto.PublicKey{secrets.SignatureVerifier, {1}, {2}}
+	addr, err := MultisigAddrGen(1, 2, pks)
+	require.NoError(t, err)
+	msig, err := MultisigSign(msg, addr, 1, 2, pks, *secrets)
+	require.NoError(t, err)
+	require.Equal(t, 1, msig.Signatures())
+	require.ErrorIs(t, MultisigVerify(msg, addr, msig), errInvalidNumberOfSignature)
 
-	v2 := MultisigSig{Version: 2, Threshold: 2, Subsigs: []MultisigSubsig{
-		multisigV2Subsig(ed, 0), multisigV2Subsig(falcon, 0), multisigV2Subsig(ed, 0)}}
-	require.Zero(t, v2.Signatures())
-	v2.Subsigs[0].SKsig = multisigV2SKsig(t, ed, msg)
-	v2.Subsigs[1].SKsig = multisigV2SKsig(t, falcon, msg)
-	require.Equal(t, 2, v2.Signatures())
-	// A Sig in the third subsig does not count.
-	v2.Subsigs[2].Sig = v1.Subsigs[0].Sig
-	require.Equal(t, 2, v2.Signatures())
+	// With an SKsig in another subsig it holds as many signatures as its threshold.
+	msig.Subsigs[1].SKsig = multisigV2SKsig(t, ed, msg)
+	require.Equal(t, 2, msig.Signatures())
+	require.ErrorIs(t, MultisigVerify(msg, addr, msig), errUnsupportedField)
+	msig.Version = 2
+	require.Equal(t, 2, msig.Signatures())
+
+	// A subsig that holds both counts once.
+	msig.Subsigs[1].Sig = msig.Subsigs[0].Sig
+	require.Equal(t, 2, msig.Signatures())
 }
 
-// The checks run from the cheapest to the costliest. Of two faults, MultisigV2BatchPrep
+// The checks run from the cheapest to the costliest. Of two faults, multisigV2BatchPrep
 // returns the error of the one that takes less work to find, with no signature enqueued.
 func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -744,7 +787,7 @@ func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
 			addr[0] ^= 1
 		}
 		batch := crypto.MakeBatchVerifier()
-		require.ErrorIs(t, MultisigV2BatchPrep(tc.proto, msg, addr, msig, batch), tc.err, tc.name)
+		require.ErrorIs(t, multisigV2BatchPrep(tc.proto, msg, addr, msig, batch), tc.err, tc.name)
 		require.Zero(t, batch.GetNumberOfEnqueuedSignatures(), tc.name)
 	}
 }
@@ -752,21 +795,21 @@ func TestMultisigV2ChecksCheapestFirst(t *testing.T) {
 // BenchmarkMultisigBatchPrep measures the multisigs that cost the most to verify: for each
 // scheme, the version 2 multisig with as many signers as fit MaxMultisigV2Size, and for
 // comparison the version 1 multisig with the most signatures. Each version 2 multisig is
-// also rejected at the steps that MultisigV2BatchPrep takes before the signatures: the
+// also rejected at the steps that multisigV2BatchPrep takes before the signatures: the
 // weights, the encoding, the address hash and the validation of the SKsigs. The oversized
 // multisig is the largest that decodes, which the lengths of its SKsigs reject.
 func BenchmarkMultisigBatchPrep(b *testing.B) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	msg := multisigTestMessage("test: txid 1000")
 
-	// run measures MultisigV2BatchPrep, and the batch of a multisig that it does not reject.
+	// run measures multisigV2BatchPrep, and the batch of a multisig that it does not reject.
 	// A multisig rejected at one of those steps has enqueued nothing, so its batch is used
 	// again.
 	run := func(name string, proto config.ConsensusParams, addr basics.Address, msig MultisigSig, want error) {
 		b.Run(name, func(b *testing.B) {
 			batch := crypto.MakeBatchVerifier()
 			for b.Loop() {
-				err := MultisigV2BatchPrep(proto, msg, addr, msig, batch)
+				err := multisigV2BatchPrep(proto, msg, addr, msig, batch)
 				if err == nil {
 					err = batch.Verify()
 					batch = crypto.MakeBatchVerifier()
@@ -1052,7 +1095,7 @@ func TestMultisigHelpersRefuseOtherFields(t *testing.T) {
 }
 
 // A multisig whose first subsig is the zero value does not verify, although the same keys
-// in the other order do: MultisigBatchPrep rejects it before looking at the other subsigs.
+// in the other order do: MultisigV1BatchPrep rejects it before looking at the other subsigs.
 func TestMultisigEmptyFirstSubsig(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
@@ -1137,7 +1180,7 @@ func TestMultisig(t *testing.T) {
 
 	//test3: use the batch verification
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, msig, br)
+	err = MultisigV1BatchPrep(txid, addr, msig, br)
 	require.NoError(t, err, "Multisig: unexpected verification failure with err")
 	res := br.Verify()
 	require.NoError(t, res, "Multisig: batch verification failed")
@@ -1248,7 +1291,7 @@ func TestEmptyMultisig(t *testing.T) {
 	err = MultisigVerify(txid, addr, emptyMutliSig)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, emptyMutliSig, br)
+	err = MultisigV1BatchPrep(txid, addr, emptyMutliSig, br)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 }
 
@@ -1274,7 +1317,7 @@ func TestIncorrectAddrresInMultisig(t *testing.T) {
 	err = MultisigVerify(txid, addr, MutliSig)
 	require.ErrorIs(t, err, errInvalidAddress)
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, MutliSig, br)
+	err = MultisigV1BatchPrep(txid, addr, MutliSig, br)
 	require.ErrorIs(t, err, errInvalidAddress)
 
 }
@@ -1311,7 +1354,7 @@ func TestMoreThanMaxSigsInMultisig(t *testing.T) {
 	err = MultisigVerify(txid, addr, msig)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, msig, br)
+	err = MultisigV1BatchPrep(txid, addr, msig, br)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 }
 
@@ -1348,7 +1391,7 @@ func TestOneSignatureIsEmpty(t *testing.T) {
 	err = MultisigVerify(txid, addr, msig)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, msig, br)
+	err = MultisigV1BatchPrep(txid, addr, msig, br)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 }
 
@@ -1387,7 +1430,7 @@ func TestOneSignatureIsInvalid(t *testing.T) {
 	err = MultisigVerify(txid, addr, msig)
 	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 	br := crypto.MakeBatchVerifier()
-	err = MultisigBatchPrep(txid, addr, msig, br)
+	err = MultisigV1BatchPrep(txid, addr, msig, br)
 	require.NoError(t, err)
 	res := br.Verify()
 	require.ErrorIs(t, res, crypto.ErrBatchHasFailedSigs)

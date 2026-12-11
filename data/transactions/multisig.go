@@ -106,16 +106,11 @@ func (msig MultisigSig) Preimage() (version uint8, threshold uint64, pks []crypt
 }
 
 // Signatures returns the actual number of signatures included in the
-// multisig. That is, the number of subsigs with an SKsig in version 2, and
-// with a Sig in any other version: only those sign.
+// multisig. That is, the number of subsigs that hold a Sig or an SKsig.
 func (msig MultisigSig) Signatures() int {
 	sigs := 0
 	for i := range msig.Subsigs {
-		signs := !msig.Subsigs[i].Sig.Blank()
-		if msig.Version == 2 {
-			signs = !msig.Subsigs[i].SKsig.Blank()
-		}
-		if signs {
+		if !msig.Subsigs[i].Sig.Blank() || !msig.Subsigs[i].SKsig.Blank() {
 			sigs++
 		}
 	}
@@ -147,17 +142,6 @@ func maxMultisigSubsigsSize() int {
 	return maxMultisig * (1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize())
 }
 
-// multisigAddrPreimage holds the bytes that a multisig address hashes after
-// protocol.MultisigAddress, starting with the version.
-//
-//msgp:ignore multisigAddrPreimage
-type multisigAddrPreimage []byte
-
-// ToBeHashed implements crypto.Hashable
-func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
-	return protocol.MultisigAddress, preimage
-}
-
 // Address returns the authorizer address for the MultisigSig. It returns an error for an
 // unknown version, and in version 1 for a threshold or subsigs that the version does not
 // allow or for a field beyond version 1. Every version above 1 has an address, even one
@@ -175,6 +159,17 @@ func (msig MultisigSig) Address() (basics.Address, error) {
 	default:
 		return basics.Address{}, errUnknownVersion
 	}
+}
+
+// multisigAddrPreimage holds the bytes that a multisig address hashes after
+// protocol.MultisigAddress, starting with the version.
+//
+//msgp:ignore multisigAddrPreimage
+type multisigAddrPreimage []byte
+
+// ToBeHashed implements crypto.Hashable
+func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
+	return protocol.MultisigAddress, preimage
 }
 
 // multisigV1Address returns the address of a version 1 multisig:
@@ -331,16 +326,29 @@ func MultisigAssemble(unisig []MultisigSig) (msig MultisigSig, err error) {
 func MultisigVerify(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig) (err error) {
 	batchVerifier := crypto.MakeBatchVerifier()
 
-	if err = MultisigBatchPrep(msg, addr, sig, batchVerifier); err != nil {
+	if err = MultisigV1BatchPrep(msg, addr, sig, batchVerifier); err != nil {
 		return
 	}
 	err = batchVerifier.Verify()
 	return
 }
 
-// MultisigBatchPrep performs checks on the assembled MultisigSig and adds to the batch.
+// MultisigBatchPrep checks that msig authorizes msg for addr under proto, by the rules of
+// its version.
+func MultisigBatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
+	switch msig.Version {
+	case 1:
+		return MultisigV1BatchPrep(msg, crypto.Digest(addr), msig, batch)
+	case 2:
+		return multisigV2BatchPrep(proto, msg, addr, msig, batch)
+	default:
+		return errUnknownVersion
+	}
+}
+
+// MultisigV1BatchPrep performs checks on the assembled MultisigSig and adds to the batch.
 // The signatures are only enqueued; they are checked when the underlying batch is verified.
-func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
+func MultisigV1BatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
 	// short circuit: if msig doesn't have subsigs or if Subsigs are empty
 	// then terminate (the upper layer should now verify the unisig)
 	if len(sig.Subsigs) == 0 || sig.Subsigs[0].MsgIsZero() {
@@ -384,10 +392,10 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 	return nil
 }
 
-// MultisigV2BatchPrep checks that msig, a version 2 multisig, authorizes msg for addr under
+// multisigV2BatchPrep checks that msig, a version 2 multisig, authorizes msg for addr under
 // proto. The checks run from the cheapest to the costliest. The signatures come last: those
 // of a crypto.SigSchemeBatchPreparer are enqueued into batch, the others verified in place.
-func MultisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
+func multisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
 	if !proto.MultisigV2Enabled() || msig.Version != 2 {
 		return errUnknownVersion
 	}
