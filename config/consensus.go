@@ -641,11 +641,12 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
-	// EnableSigSchemeByteFees charges a SaltedKeySig transaction
-	// PerByteTxnSurcharge for each byte its scheme's public key and maximum
-	// signature add over a plain Ed25519 signature, in place of the scheme's
-	// fixed surcharge.
-	EnableSigSchemeByteFees bool
+	// PerSigOpBudgetSurcharge specifies the fee surcharge per unit of AVM opcode
+	// budget that verifying a transaction's signatures takes beyond what a plain
+	// Ed25519 signature takes. It is expressed in fraction of a basic min fee.
+	// Non-zero prices each SaltedKeySig by the bytes and opcode budget of its
+	// scheme, in place of the scheme's fixed surcharge.
+	PerSigOpBudgetSurcharge basics.Micros
 
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
 	// not read: nothing above the highest index it read, and nothing unread
@@ -764,6 +765,12 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// SigCostPricingEnabled reports whether a SaltedKeySig pays for the bytes and
+// opcode budget of its scheme rather than the scheme's fixed surcharge.
+func (proto ConsensusParams) SigCostPricingEnabled() bool {
+	return proto.PerSigOpBudgetSurcharge != 0
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -1612,7 +1619,9 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeMLDSA65 = true
 	vFuture.EnableSigSchemeMLDSA87 = true
 
-	vFuture.EnableSigSchemeByteFees = true
+	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
+	// LogicSigMaxCost, so 20000 units cost one min fee.
+	vFuture.PerSigOpBudgetSurcharge = 50
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

@@ -138,9 +138,9 @@ if [ "$BALANCEED" -ne "$EXPECTED" ]; then
     false
 fi
 
-# Repeat with each ML-DSA parameter set. Their fee surcharges are 0.35, 0.5
-# and 0.7 min fees, so the required fees are 1.35mA, 1.5mA and 1.7mA.
-for SCHEME_FEE in ml-dsa-44:1350:1.350mA ml-dsa-65:1500:1.500mA ml-dsa-87:1700:1.700mA; do
+# Repeat with each ML-DSA parameter set. Their fee surcharges are 0.45, 0.75
+# and 1.1 min fees, so the required fees are 1.45mA, 1.75mA and 2.1mA.
+for SCHEME_FEE in ml-dsa-44:1450:1.450mA ml-dsa-65:1750:1.750mA ml-dsa-87:2100:2.100mA; do
     IFS=: read -r SCHEME FEE FEESTR <<< "${SCHEME_FEE}"
 
     algokey salted generate -S "${SCHEME}" -k "${SCHEME}.sk" > "generate-${SCHEME}.out"

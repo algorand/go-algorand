@@ -43,6 +43,7 @@ import (
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/secp256k1"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
@@ -1025,6 +1026,87 @@ func TestVerifyCosts(t *testing.T) {
 		for n, cost := range c.costs {
 			check(setup(n, c.sig, c.pk), c.op, 14, cost)
 		}
+	}
+}
+
+// TestSigSchemeOpBudget checks that the opcode budget at which
+// transactions.SigSchemeCost prices each SaltedKeySig scheme, and the budget of
+// transactions.Ed25519SigCost, equal the v14 costs of the opcodes that make the
+// same check, by message length. Those budgets are consensus constants, so a
+// later version that reprices an opcode must not change them.
+func TestSigSchemeOpBudget(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	opCost := func(op string, msgLen, sig, pk int, extra string) int {
+		t.Helper()
+		setup := fmt.Sprintf("pushint %d; bzero; pushint %d; bzero; pushint %d; bzero", msgLen, sig, pk)
+		program := testProg(t, setup+extra+"; "+op, 14).Program
+		var txn transactions.SignedTxn
+		txn.Lsig.Logic = program
+		ep := optSigParams(func(p *config.ConsensusParams) { p.LogicSigMaxCost = 100 }, txn)
+		_, _, err := EvalSignatureProgram(program, nil, 0, ep)
+		require.Error(t, err)
+		prefix := "dynamic cost budget exceeded, executing " + strings.Fields(op)[0] + " ("
+		_, after, found := strings.Cut(err.Error(), prefix)
+		require.True(t, found, err.Error())
+		cost, err := strconv.Atoi(after[:strings.IndexByte(after, ')')])
+		require.NoError(t, err)
+		return cost
+	}
+
+	ops := map[protocol.SigScheme]struct {
+		op      string
+		sig, pk int
+		extra   string // pushes mldsa_verify's context
+	}{
+		protocol.SigSchemeFalcon1024: {"falcon_verify FalconDet1024", 10, 1793, ""},
+		protocol.SigSchemeFalcon512:  {"falcon_verify FalconDet512", 10, 897, ""},
+		protocol.SigSchemeMLDSA44:    {"mldsa_verify MLDSA44", 2420, 1312, "; pushint 0; bzero"},
+		protocol.SigSchemeMLDSA65:    {"mldsa_verify MLDSA65", 3309, 1952, "; pushint 0; bzero"},
+		protocol.SigSchemeEd25519:    {"ed25519verify_bare", 64, 32, ""},
+	}
+	// mldsa_verify cannot take an ML-DSA-87 signature, which exceeds
+	// maxStringSize.
+	noOp := map[protocol.SigScheme]bool{protocol.SigSchemeMLDSA87: true}
+
+	for _, n := range []int{0, 1, 64, 65, 256, maxStringSize} {
+		require.Equal(t, opCost("ed25519verify_bare", n, 64, 32, ""), transactions.Ed25519SigCost(n).OpBudget, n)
+		for _, ts := range basics_testing.SigSchemeTests {
+			cost, ok := transactions.SigSchemeCost(ts.Scheme, n)
+			require.True(t, ok, ts.Name)
+			o, found := ops[ts.Scheme]
+			if !found {
+				require.True(t, noOp[ts.Scheme], "%s has no opcode to compare with", ts.Name)
+				continue
+			}
+			require.Equal(t, opCost(o.op, n, o.sig, o.pk, o.extra), cost.OpBudget, "%s %d", ts.Name, n)
+		}
+	}
+}
+
+// TestSKsigDelegationFeeMessageLen checks that FeeFactor prices a
+// LogicSig.SKsig delegation at the length of the message it signs,
+// HashRep(SKsigDelegatedProgram), on both sides of 5505 bytes, where
+// ML-DSA-44's fee first changes.
+func TestSKsigDelegationFeeMessageLen(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	var stxn transactions.SignedTxn
+	stxn.Txn.Type = protocol.PaymentTx
+	stxn.Txn.Sender = basics.Address{1}
+	base := stxn.FeeFactor(proto)
+	prefix := len(crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer()}))
+	for _, tc := range []struct {
+		msgLen    int
+		surcharge basics.Micros
+	}{{5504, 450_000}, {5505, 500_000}} {
+		program := make([]byte, tc.msgLen-prefix)
+		require.Len(t, crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}), tc.msgLen)
+		stxn.Lsig = transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeMLDSA44}}
+		require.Equal(t, base+tc.surcharge, stxn.FeeFactor(proto), tc.msgLen)
 	}
 }
 
