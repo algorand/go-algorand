@@ -35,9 +35,10 @@ func Heartbeat(hb transactions.HeartbeatTxnFields, header transactions.Header, b
 
 	// A heartbeat may claim the challenge fee discount (see feeFactor). When it
 	// does, we allow the discount only if the account really is under challenge:
-	// online, incentive eligible, and failing a current challenge. kind
-	// describes how the discount was claimed (for error messages); an empty kind
-	// means no discount, so no verification is needed.
+	// online, incentive eligible (unless Payouts.SuspendIneligible), and failing
+	// a current challenge. kind describes how the discount was claimed (for
+	// error messages); an empty kind means no discount, so no verification is
+	// needed.
 	var kind string
 	if proto.TxnSizePricingEnabled() {
 		if hb.HbChallengeDiscount {
@@ -63,7 +64,7 @@ func Heartbeat(hb transactions.HeartbeatTxnFields, header transactions.Header, b
 		if account.Status != basics.Online {
 			return fmt.Errorf("%s heartbeat is not allowed for %s %+v", kind, account.Status, hb.HbAddress)
 		}
-		if !account.IncentiveEligible {
+		if !account.IncentiveEligible && !proto.Payouts.SuspendIneligible {
 			return fmt.Errorf("%s heartbeat is not allowed when not IncentiveEligible %+v", kind, hb.HbAddress)
 		}
 		ch := FindChallenge(proto.Payouts, round, provider, ChRisky)

@@ -119,7 +119,7 @@ func TestHeartbeat(t *testing.T) {
 
 // TestCheapRules ensures a heartbeat can only have a low fee if the account
 // being heartbeat for is online, under risk of suspension by challenge, and
-// incentive eligible.
+// incentive eligible (unless Payouts.SuspendIneligible).
 func TestCheapRules(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -149,7 +149,6 @@ func TestCheapRules(t *testing.T) {
 		// test of the other requirements
 		{1000 + half + 1, 0xf1, basics.Online, true, nil, empty, empty, "not challenged by"},
 		{1000 + half + 1, 0x01, basics.Offline, true, nil, empty, empty, "not allowed for Offline"},
-		{1000 + half + 1, 0x01, basics.Online, false, nil, empty, empty, "not allowed when not IncentiveEligible"},
 	}
 	// The challenge-eligibility rules are identical before and after the
 	// explicit-discount rule; only how the discount is claimed differs. Before,
@@ -157,7 +156,13 @@ func TestCheapRules(t *testing.T) {
 	// claimed explicitly with HbChallengeDiscount.
 	for _, testConsensusVersion := range []protocol.ConsensusVersion{protocol.ConsensusV41, protocol.ConsensusFuture} {
 		explicit := config.Consensus[testConsensusVersion].TxnSizePricingEnabled()
-		for _, tc := range cases {
+		// An account that is not incentive eligible can only be suspended, and
+		// so only gets the discount, with Payouts.SuspendIneligible.
+		ineligible := tcase{1000 + half + 1, 0x01, basics.Online, false, nil, empty, empty, "not allowed when not IncentiveEligible"}
+		if config.Consensus[testConsensusVersion].Payouts.SuspendIneligible {
+			ineligible.err = ""
+		}
+		for _, tc := range append(cases, ineligible) {
 			const keyDilution = 777
 
 			lv := basics.Round(tc.rnd + 10)

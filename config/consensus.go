@@ -701,6 +701,14 @@ type ProposerPayoutRules struct {
 	// the account address. An online account will be challenged about once
 	// every interval*2^bits rounds.
 	ChallengeBits int
+
+	// SuspendIneligible makes every online account subject to suspension for
+	// absenteeism or a failed challenge, and lets a challenged account
+	// heartbeat without a fee, whether or not it is IncentiveEligible. Without
+	// it, only IncentiveEligible accounts are. Because apply.FindChallenge
+	// ignores a challenge issued under different ProposerPayoutRules, the
+	// challenge in progress when this takes effect suspends no one.
+	SuspendIneligible bool
 }
 
 // BonusPlan describes how the "extra" proposer payouts are to be made.  It
@@ -1586,6 +1594,7 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeEd25519 = true
 	vFuture.RequireLogicSigArgAccess = true
 	vFuture.AllowGroupedHeartbeats = true
+	vFuture.Payouts.SuspendIneligible = true
 
 	vFuture.EnableSigSchemeLogicSig = true
 	vFuture.DiscardFailedInnerClearStateDelta = true
