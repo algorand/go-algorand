@@ -170,3 +170,16 @@ func maxSigSchemeSignatureSize() int {
 	}
 	return n
 }
+
+// sigSchemeByteFee is the fee factor for the bytes of one signature of scheme:
+// PerByteTxnSurcharge for each byte of its public key and maximum signature.
+// The maximum size is charged, whatever the signature holds, so that the fee
+// is known before signing. An unknown scheme contributes zero.
+func sigSchemeByteFee(proto config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
+	s, ok := sigSchemes[scheme]
+	if !ok {
+		return 0
+	}
+	fee, _ := proto.PerByteTxnSurcharge.MulInt(s.maxPublicKeySize() + s.maxSignatureSize())
+	return fee
+}

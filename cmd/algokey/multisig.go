@@ -84,16 +84,9 @@ var multisigCmd = &cobra.Command{
 				os.Exit(1)
 			}
 
-			ver, thresh, pks := stxn.Msig.Preimage()
-			addr, err1 := transactions.MultisigAddrGen(ver, thresh, pks)
-			if err1 != nil {
-				fmt.Fprintf(os.Stderr, "Cannot generate multisig addr: %v\n", err1)
-				os.Exit(1)
-			}
-
-			stxn.Msig, err1 = transactions.MultisigSign(stxn.Txn, addr, ver, thresh, pks, *key)
-			if err1 != nil {
-				fmt.Fprintf(os.Stderr, "Cannot add multisig signature: %v\n", err1)
+			stxn.Msig, err = signMultisig(stxn.Txn, stxn.Msig, *key)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Cannot add multisig signature: %v\n", err)
 				os.Exit(1)
 			}
 
@@ -106,6 +99,19 @@ var multisigCmd = &cobra.Command{
 			os.Exit(1)
 		}
 	},
+}
+
+// signMultisig returns a multisig with the signature of key alone, built from the version,
+// the threshold and the public keys of msig. It refuses an msig that holds another field,
+// which the result would not hold.
+func signMultisig(txn transactions.Transaction, msig transactions.MultisigSig, key crypto.SignatureSecrets) (transactions.MultisigSig, error) {
+	// Address, unlike MultisigAddrGen, refuses a field that version 1 does not have.
+	addr, err := msig.Address()
+	if err != nil {
+		return transactions.MultisigSig{}, err
+	}
+	ver, thresh, pks := msig.Preimage()
+	return transactions.MultisigSign(txn, crypto.Digest(addr), ver, thresh, pks, key)
 }
 
 var appendAuthAddrCmd = &cobra.Command{

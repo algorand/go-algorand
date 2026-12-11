@@ -1258,6 +1258,46 @@ func makeSaltedKeySigDelegatedLogicSigTxnWithOffCurveAuthorizer(t *testing.T, sc
 	}
 }
 
+// makeMultisigTxnWithOffCurveAuthorizer returns a payment authorized by a multisig of the given
+// version, or by a LogicSig that the multisig delegates to, whose address is off the Ed25519
+// curve or on it. The multisig is not signed: the handlers read its address alone, and the mock
+// node verifies nothing.
+func makeMultisigTxnWithOffCurveAuthorizer(t *testing.T, version uint8, delegated, offCurve bool) transactions.SignedTxn {
+	t.Helper()
+
+	msig := transactions.MultisigSig{Version: version, Threshold: 1, Subsigs: make([]transactions.MultisigSubsig, 1)}
+	var authorizer basics.Address
+	found := false
+	// The key of a subsig is part of the address in both versions.
+	for key := 0; key <= math.MaxUint8 && !found; key++ {
+		msig.Subsigs[0].Key[0] = byte(key)
+		var err error
+		authorizer, err = msig.Address()
+		require.NoError(t, err)
+		found = authorizer.IsOffEd25519Curve() == offCurve
+	}
+	require.True(t, found)
+
+	stxn := transactions.SignedTxn{Txn: transactions.Transaction{
+		Type: protocol.PaymentTx,
+		Header: transactions.Header{
+			Sender:      authorizer,
+			Fee:         config.Consensus[protocol.ConsensusFuture].MinFee(),
+			LastValid:   100,
+			GenesisHash: genesisHash,
+		},
+		PaymentTxnFields: transactions.PaymentTxnFields{Receiver: authorizer},
+	}}
+	if !delegated {
+		stxn.Msig = msig
+		return stxn
+	}
+	ops, err := logic.AssembleStringWithVersion("int 1", 1)
+	require.NoError(t, err)
+	stxn.Lsig = transactions.LogicSig{Logic: ops.Program, LMsig: msig}
+	return stxn
+}
+
 func postTransactionTest(t *testing.T, txnToUse int, expectedCode int, method string, opts ...postTransactionOpt) {
 	cfg := config.GetDefaultLocal()
 	for _, opt := range opts {
@@ -1354,6 +1394,53 @@ func TestPostTransactionOffCurveAuthorizers(t *testing.T) {
 			test(t, makeSaltedKeySigDelegatedLogicSigTxnWithOffCurveAuthorizer(t, scheme, false), futureStatus, model.RawTransactionParams{SkipPqAddressCheck: &skip}, http.StatusOK, "")
 		})
 	}
+
+	// The address of a version 2 multisig is checked in Msig and in LMsig.
+	for _, delegated := range []bool{false, true} {
+		carrier := ""
+		if delegated {
+			carrier = "delegated-"
+		}
+		t.Run("multisig-v2/"+carrier+"off-curve", func(t *testing.T) {
+			t.Parallel()
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 2, delegated, true), futureStatus, model.RawTransactionParams{}, http.StatusOK, "")
+		})
+		t.Run("multisig-v2/"+carrier+"on-curve", func(t *testing.T) {
+			t.Parallel()
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 2, delegated, false), futureStatus, model.RawTransactionParams{}, http.StatusBadRequest, "transaction 0: version 2 multisig authorizer address")
+		})
+		t.Run("multisig-v2/"+carrier+"on-curve with skip flag", func(t *testing.T) {
+			t.Parallel()
+			skip := true
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 2, delegated, false), futureStatus, model.RawTransactionParams{SkipPqAddressCheck: &skip}, http.StatusOK, "")
+		})
+		// A version 1 address is a curve point for about half of the multisigs, and is not checked.
+		t.Run("multisig-v1/"+carrier+"on-curve", func(t *testing.T) {
+			t.Parallel()
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 1, delegated, false), futureStatus, model.RawTransactionParams{}, http.StatusOK, "")
+		})
+	}
+	// A LogicSig without a program authorizes nothing, so its LMsig is not checked.
+	t.Run("multisig-v2/on-curve in a LogicSig without a program", func(t *testing.T) {
+		t.Parallel()
+		stxn := makeMultisigTxnWithOffCurveAuthorizer(t, 2, true, false)
+		stxn.Lsig.Logic = nil
+		test(t, stxn, futureStatus, model.RawTransactionParams{}, http.StatusOK, "")
+	})
+	// The address checked is the one the multisig derives, not the sender of the transaction.
+	t.Run("multisig-v2/off-curve with an on-curve sender", func(t *testing.T) {
+		t.Parallel()
+		stxn := makeMultisigTxnWithOffCurveAuthorizer(t, 2, false, true)
+		stxn.Txn.Sender = makeMultisigTxnWithOffCurveAuthorizer(t, 2, false, false).Txn.Sender
+		test(t, stxn, futureStatus, model.RawTransactionParams{}, http.StatusOK, "")
+	})
+	// A multisig of an unknown version has no address to check, and is left to verification.
+	t.Run("multisig-v3", func(t *testing.T) {
+		t.Parallel()
+		stxn := makeMultisigTxnWithOffCurveAuthorizer(t, 2, false, false)
+		stxn.Msig.Version = 3
+		test(t, stxn, futureStatus, model.RawTransactionParams{}, http.StatusOK, "")
+	})
 }
 
 const pushIntOp byte = 0x81 // TEAL pushint opcode
@@ -1543,6 +1630,22 @@ func TestPostTransactionAsyncOffCurveAuthorizers(t *testing.T) {
 			t.Parallel()
 			skip := true
 			test(t, makeSaltedKeySigDelegatedLogicSigTxnWithOffCurveAuthorizer(t, scheme, false), model.RawTransactionAsyncParams{SkipPqAddressCheck: &skip}, http.StatusOK, "")
+		})
+	}
+
+	for _, delegated := range []bool{false, true} {
+		carrier := ""
+		if delegated {
+			carrier = "delegated-"
+		}
+		t.Run("multisig-v2/"+carrier+"on-curve", func(t *testing.T) {
+			t.Parallel()
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 2, delegated, false), model.RawTransactionAsyncParams{}, http.StatusBadRequest, "transaction 0: version 2 multisig authorizer address")
+		})
+		t.Run("multisig-v2/"+carrier+"on-curve with skip flag", func(t *testing.T) {
+			t.Parallel()
+			skip := true
+			test(t, makeMultisigTxnWithOffCurveAuthorizer(t, 2, delegated, false), model.RawTransactionAsyncParams{SkipPqAddressCheck: &skip}, http.StatusOK, "")
 		})
 	}
 }

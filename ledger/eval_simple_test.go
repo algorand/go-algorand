@@ -1645,6 +1645,100 @@ func TestSaltedLogicSigRekeyedAddressAuthorization(t *testing.T) {
 	require.ErrorContains(t, tryBlock([]transactions.SignedTxn{lsRekeyToEd, lsSpendByLs}), "should have been authorized by")
 }
 
+// TestMultisigV2Spend sends a payment from a version 2 multisig account through block
+// evaluation, which checks its fee, and block validation, which verifies the multisig. The
+// payment is accepted with the fee its multisig needs, and not with one microAlgo less.
+func TestMultisigV2Spend(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.MultisigV2Enabled())
+	minFee := proto.MinFee()
+
+	for _, tc := range basics_testing.SigSchemeTests {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+
+			// The account is a 2-of-3 of keys of the scheme.
+			accts := make([]basics_testing.SaltedKeySigTestAccount, 3)
+			policy := transactions.MultisigSig{Version: 2, Threshold: 2}
+			for i := range accts {
+				accts[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i), tc.Scheme)
+				policy.Subsigs = append(policy.Subsigs, transactions.MultisigSubsig{Key: crypto.PublicKey(accts[i].Address)})
+			}
+			sender, err := policy.Address()
+			require.NoError(t, err)
+
+			genesisInitState, _, _ := ledgertesting.GenesisWithProto(10, protocol.ConsensusFuture)
+			genesisInitState.Accounts[sender] = basics.AccountData{
+				MicroAlgos: basics.MicroAlgos{Raw: 10_000_000},
+				Status:     basics.Offline,
+			}
+			l, err := OpenLedger(logging.TestingLog(t), t.Name(), true, genesisInitState, config.GetDefaultLocal())
+			require.NoError(t, err)
+			defer l.Close()
+
+			// payment returns a payment from the account that pays fee, signed by the first two
+			// keys.
+			payment := func(fee basics.MicroAlgos) transactions.SignedTxn {
+				txn := transactions.Transaction{
+					Type: protocol.PaymentTx,
+					Header: transactions.Header{
+						Sender:      sender,
+						Fee:         fee,
+						FirstValid:  l.Latest() + 1,
+						LastValid:   l.Latest() + 1,
+						GenesisHash: l.GenesisHash(),
+					},
+					PaymentTxnFields: transactions.PaymentTxnFields{Receiver: sender},
+				}
+				msig := policy
+				msig.Subsigs = slices.Clone(policy.Subsigs)
+				for i, acct := range accts[:policy.Threshold] {
+					msig.Subsigs[i].SKsig = signSaltedKeyRekeyTestTxn(t, acct, txn, basics.Address{}).SKsig
+				}
+				return transactions.SignedTxn{Txn: txn, Msig: msig}
+			}
+
+			// tryBlock evaluates a block that holds stxn and then validates it.
+			tryBlock := func(stxn transactions.SignedTxn) error {
+				genesisHdr, err := l.BlockHdr(basics.Round(0))
+				require.NoError(t, err)
+				eval, err := l.StartEvaluator(bookkeeping.MakeBlock(genesisHdr).BlockHeader, 0, 0, nil)
+				require.NoError(t, err)
+				if err := eval.TransactionGroup(stxn.WithAD()); err != nil {
+					return err
+				}
+				unfinishedBlock, err := eval.GenerateBlock(nil)
+				require.NoError(t, err)
+				fb := unfinishedBlock.FinishBlock(committee.Seed{0x01}, basics.Address{0x01}, false)
+
+				backlogPool := execpool.MakeBacklog(nil, 0, execpool.LowPriority, nil)
+				defer backlogPool.Shutdown()
+				_, err = l.Validate(context.Background(), fb, backlogPool)
+				return err
+			}
+
+			// A signature is charged at its scheme's maximum length, so the fee that a payment
+			// needs is known before signing. unsigned holds the SKsigs of the two signers
+			// without their signatures.
+			unsigned := policy
+			unsigned.Subsigs = slices.Clone(policy.Subsigs)
+			for i, acct := range accts[:policy.Threshold] {
+				unsigned.Subsigs[i].SKsig = transactions.SaltedKeySig{Scheme: acct.Scheme, Salt: acct.Salt, PublicKey: acct.PublicKey}
+			}
+			needed, _, overflow := minFee.FeeForUsage(transactions.SignedTxn{Msig: unsigned}.FeeFactor(proto), 1e6, 0)
+			require.False(t, overflow)
+			require.Greater(t, needed.Raw, minFee.Raw)
+
+			require.NoError(t, tryBlock(payment(needed)))
+			short := basics.MicroAlgos{Raw: needed.Raw - 1}
+			require.ErrorContains(t, tryBlock(payment(short)), "fees is less than")
+		})
+	}
+}
+
 func TestSaltedChallengedAccountCanHeartbeatForZeroFee(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

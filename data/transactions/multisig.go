@@ -17,12 +17,15 @@
 package transactions
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"slices"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -38,8 +41,11 @@ var (
 
 var errUnknownVersion = errors.New("unknown version")
 var errUnsupportedField = errors.New("field not supported by the multisig version")
+var errSubsigLogicSig = errors.New("logic signature in a multisig subsig")
+var errMultisigWeight = errors.New("signed weight below the multisig threshold")
+var errMultisigTooLarge = errors.New("multisig larger than the protocol allows")
 
-// MultisigSubsig is a struct that holds a pair of public key and signatures
+// MultisigSubsig is a pair of public key and signature, presented as a member of a Multisig signature.
 // signatures may be empty
 type MultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
@@ -100,11 +106,11 @@ func (msig MultisigSig) Preimage() (version uint8, threshold uint64, pks []crypt
 }
 
 // Signatures returns the actual number of signatures included in the
-// multisig. That is, the number of subsigs that are not blank.
+// multisig. That is, the number of subsigs that hold a Sig or an SKsig.
 func (msig MultisigSig) Signatures() int {
 	sigs := 0
 	for i := range msig.Subsigs {
-		if !msig.Subsigs[i].Sig.Blank() {
+		if !msig.Subsigs[i].Sig.Blank() || !msig.Subsigs[i].SKsig.Blank() {
 			sigs++
 		}
 	}
@@ -126,7 +132,6 @@ func (msig MultisigSig) hasFieldBeyondVersion1() bool {
 	return false
 }
 
-const multiSigString = "MultisigAddr"
 const maxMultisig = 255
 
 // maxMultisigSubsigsSize bounds the encoding of MultisigSig.Subsigs by what version 1 allows:
@@ -137,26 +142,70 @@ func maxMultisigSubsigsSize() int {
 	return maxMultisig * (1 + 3 + crypto.PublicKeyMaxSize() + 2 + crypto.SignatureMaxSize())
 }
 
-// MultisigAddrGen identifes the exact group, version,
-// and devices (Public keys) that it requires to sign
-// Hash("MultisigAddr" || version uint8 || threshold uint8 || PK1 || PK2 || ...)
-func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
-	if version != 1 {
-		err = errUnknownVersion
-		return
+// Address returns the authorizer address for the MultisigSig. It returns an error for an
+// unknown version, and in version 1 for a threshold or subsigs that the version does not
+// allow or for a field beyond version 1. Every version above 1 has an address, even one
+// that can never authorize a transaction.
+func (msig MultisigSig) Address() (basics.Address, error) {
+	switch msig.Version {
+	case 1:
+		// The version 1 address takes only the version 1 fields of msig.
+		if msig.hasFieldBeyondVersion1() {
+			return basics.Address{}, errUnsupportedField
+		}
+		return multisigV1Address(msig.Threshold, msig.Subsigs)
+	case 2:
+		return multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs), nil
+	default:
+		return basics.Address{}, errUnknownVersion
 	}
+}
 
+// multisigAddrPreimage holds the bytes that a multisig address hashes after
+// protocol.MultisigAddress, starting with the version.
+//
+//msgp:ignore multisigAddrPreimage
+type multisigAddrPreimage []byte
+
+// ToBeHashed implements crypto.Hashable
+func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
+	return protocol.MultisigAddress, preimage
+}
+
+// multisigV1Address returns the address of a version 1 multisig:
+// Hash("MultisigAddr" || 0x01 || threshold[1] || Key_1[32] || ... || Key_n[32])
+func multisigV1Address(threshold uint64, subsigs []MultisigSubsig) (basics.Address, error) {
 	// The preimage holds the threshold in one byte.
-	if threshold == 0 || threshold > math.MaxUint8 || len(pk) == 0 || threshold > uint64(len(pk)) {
-		err = errInvalidThreshold
-		return
+	if threshold == 0 || threshold > math.MaxUint8 || len(subsigs) == 0 || threshold > uint64(len(subsigs)) {
+		return basics.Address{}, errInvalidThreshold
 	}
 
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
-	for _, pki := range pk {
-		buffer = append(buffer, pki[:]...)
+	preimage := multisigAddrPreimage{1, byte(threshold)}
+	for i := range subsigs {
+		preimage = append(preimage, subsigs[i].Key[:]...)
 	}
-	return crypto.Hash(buffer), nil
+	return basics.Address(crypto.HashObj(preimage)), nil
+}
+
+// multisigV2Address returns the address of a version 2 multisig:
+// Hash("MultisigAddr" || 0x02 || salt[1] || threshold[8] || subsig_1[40] || ... || subsig_n[40])
+// with subsig = ExtraWeight[8] || Key[32] and big-endian integers.
+func multisigV2Address(salt basics.AddressSalt, threshold uint64, subsigs []MultisigSubsig) basics.Address {
+	preimage := multisigAddrPreimage{2, byte(salt)}
+	preimage = binary.BigEndian.AppendUint64(preimage, threshold)
+	for i := range subsigs {
+		preimage = binary.BigEndian.AppendUint64(preimage, subsigs[i].ExtraWeight)
+		preimage = append(preimage, subsigs[i].Key[:]...)
+	}
+	return basics.Address(crypto.HashObj(preimage))
+}
+
+// MultisigAddrGen identifes the exact group, version,
+// and devices (Public keys) that it requires to sign.
+// Only version 1 is supported.
+func MultisigAddrGen(version uint8, threshold uint64, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
+	subsigs := MultisigPreimageFromPKs(version, threshold, pk).Subsigs
+	return MultisigAddrGenWithSubsigs(version, threshold, subsigs)
 }
 
 // MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
@@ -169,17 +218,8 @@ func MultisigAddrGenWithSubsigs(version uint8, threshold uint64,
 		return
 	}
 
-	// The preimage holds the threshold in one byte.
-	if threshold == 0 || threshold > math.MaxUint8 || len(subsigs) == 0 || threshold > uint64(len(subsigs)) {
-		err = errInvalidThreshold
-		return
-	}
-
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
-	for _, subsigsi := range subsigs {
-		buffer = append(buffer, subsigsi.Key[:]...)
-	}
-	return crypto.Hash(buffer), nil
+	v1addr, err := multisigV1Address(threshold, subsigs)
+	return crypto.Digest(v1addr), err
 }
 
 // MultisigSign is for each device individually signs the digest
@@ -286,28 +326,45 @@ func MultisigAssemble(unisig []MultisigSig) (msig MultisigSig, err error) {
 func MultisigVerify(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig) (err error) {
 	batchVerifier := crypto.MakeBatchVerifier()
 
-	if err = MultisigBatchPrep(msg, addr, sig, batchVerifier); err != nil {
+	if err = MultisigV1BatchPrep(msg, addr, sig, batchVerifier); err != nil {
 		return
 	}
 	err = batchVerifier.Verify()
 	return
 }
 
-// MultisigBatchPrep performs checks on the assembled MultisigSig and adds to the batch.
+// MultisigBatchPrep checks that msig authorizes msg for addr under proto, by the rules of
+// its version.
+func MultisigBatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
+	switch msig.Version {
+	case 1:
+		return MultisigV1BatchPrep(msg, crypto.Digest(addr), msig, batch)
+	case 2:
+		return multisigV2BatchPrep(proto, msg, addr, msig, batch)
+	default:
+		return errUnknownVersion
+	}
+}
+
+// MultisigV1BatchPrep performs checks on the assembled MultisigSig and adds to the batch.
 // The signatures are only enqueued; they are checked when the underlying batch is verified.
-func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
+func MultisigV1BatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig, batch crypto.BatchEnqueuer) error {
 	// short circuit: if msig doesn't have subsigs or if Subsigs are empty
 	// then terminate (the upper layer should now verify the unisig)
 	if len(sig.Subsigs) == 0 || sig.Subsigs[0].MsgIsZero() {
 		return errInvalidNumberOfSignature
 	}
 
+	if sig.Version != 1 {
+		return errUnknownVersion
+	}
+
 	// check the address is correct
-	addrnew, err := MultisigAddrGenWithSubsigs(sig.Version, sig.Threshold, sig.Subsigs)
+	addrnew, err := multisigV1Address(sig.Threshold, sig.Subsigs)
 	if err != nil {
 		return err
 	}
-	if addr != addrnew {
+	if addr != crypto.Digest(addrnew) {
 		return errInvalidAddress
 	}
 
@@ -333,6 +390,109 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 		}
 	}
 	return nil
+}
+
+// multisigV2BatchPrep checks that msig, a version 2 multisig, authorizes msg for addr under
+// proto. The checks run from the cheapest to the costliest. The signatures come last: those
+// of a crypto.SigSchemeBatchPreparer are enqueued into batch, the others verified in place.
+func multisigV2BatchPrep(proto config.ConsensusParams, msg crypto.Hashable, addr basics.Address, msig MultisigSig, batch crypto.BatchEnqueuer) error {
+	if !proto.MultisigV2Enabled() || msig.Version != 2 {
+		return errUnknownVersion
+	}
+	// A zero threshold would let a multisig without any SKsig authorize.
+	if msig.Threshold == 0 {
+		return errInvalidThreshold
+	}
+	if len(msig.Subsigs) > maxMultisig {
+		return errInvalidNumberOfSignature
+	}
+
+	// Only a subsig that holds an SKsig signs and adds its weight.
+	var weight uint64
+	// sksigBytes is the length of the public keys and signatures of the SKsigs.
+	var sksigBytes uint64
+	for i := range msig.Subsigs {
+		subsig := &msig.Subsigs[i]
+		if !subsig.Sig.Blank() {
+			return errUnsupportedField
+		}
+		if subsig.SKsig.Blank() {
+			continue
+		}
+		if subsig.SKsig.IsLogicSig() {
+			return errSubsigLogicSig
+		}
+		sksigBytes += uint64(len(subsig.SKsig.PublicKey) + len(subsig.SKsig.Signature))
+		// A subsig weighs its ExtraWeight plus 1. The sums saturate at math.MaxUint64, which
+		// no threshold exceeds.
+		weight = basics.AddSaturate(weight, basics.AddSaturate(subsig.ExtraWeight, 1))
+	}
+	if weight < msig.Threshold {
+		return errMultisigWeight
+	}
+
+	// The encoding of msig holds sksigBytes and more, so an msig whose sksigBytes exceed the
+	// cap is rejected without being encoded.
+	if sksigBytes > proto.MaxMultisigV2Size || uint64(msig.encodedLength()) > proto.MaxMultisigV2Size {
+		return errMultisigTooLarge
+	}
+
+	if addr != multisigV2Address(msig.Salt, msig.Threshold, msig.Subsigs) {
+		return errInvalidAddress
+	}
+
+	// Every SKsig is validated before any signature is verified, so that one that does not
+	// derive the Key of its subsig is rejected without verifying the signatures before it.
+	verifiers := make([]crypto.SigSchemeVerifier, len(msig.Subsigs))
+	for i := range msig.Subsigs {
+		subsig := &msig.Subsigs[i]
+		if subsig.SKsig.Blank() {
+			continue
+		}
+		verifier, err := subsig.SKsig.validateForVerification(proto, basics.Address(subsig.Key))
+		if err != nil {
+			return err
+		}
+		verifiers[i] = verifier
+	}
+	for i, verifier := range verifiers {
+		if verifier == nil {
+			continue
+		}
+		if err := msig.Subsigs[i].SKsig.batchPrep(verifier, msg, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// encodedLength returns the length in bytes of the canonical encoding of msig.
+func (msig MultisigSig) encodedLength() int {
+	buf := protocol.GetEncodingBuf()
+	enc := msig.MarshalMsg(buf.Bytes())
+	defer protocol.PutEncodingBuf(buf.Update(enc))
+	return len(enc)
+}
+
+// multisigV2SubsigSize is the number of bytes that a subsig adds to the preimage of a version
+// 2 address: ExtraWeight and Key.
+const multisigV2SubsigSize = 8 + len(crypto.PublicKey{})
+
+// feeContribution is the fee factor that msig adds. Version 1 adds nothing. Any other version
+// adds PerByteTxnSurcharge for the multisigV2SubsigSize bytes of each subsig, plus
+// sigSchemeByteFee of each SKsig.
+func (msig MultisigSig) feeContribution(proto config.ConsensusParams) basics.Micros {
+	// A protocol without version 2 needs no check here: either PerByteTxnSurcharge is zero and
+	// so is the charge, or verification rejects the transaction that carries msig.
+	if msig.Version == 1 {
+		return 0
+	}
+	fee, _ := proto.PerByteTxnSurcharge.MulInt(multisigV2SubsigSize * len(msig.Subsigs))
+	for i := range msig.Subsigs {
+		// A blank SKsig has the zero Scheme, which contributes zero.
+		fee = basics.AddSaturate(fee, sigSchemeByteFee(proto, msig.Subsigs[i].SKsig.Scheme))
+	}
+	return fee
 }
 
 // MultisigAdd adds unisig to an existing msig

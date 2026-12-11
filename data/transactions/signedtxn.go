@@ -191,6 +191,12 @@ func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics
 	if !s.Lsig.SKsig.Blank() {
 		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme)
 	}
+	if !s.Msig.Blank() {
+		return s.Msig.feeContribution(proto)
+	}
+	if !s.Lsig.LMsig.Blank() {
+		return s.Lsig.LMsig.feeContribution(proto)
+	}
 	return 0
 }
 

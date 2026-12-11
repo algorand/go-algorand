@@ -17,6 +17,8 @@
 package transactions
 
 import (
+	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -271,6 +273,144 @@ func TestLogicSigSaltedKeySigFee(t *testing.T) {
 
 	surcharge, _ := proto.PerByteTxnSurcharge.MulInt(overBy)
 	require.Equal(t, basics.AddSaturate(basics.Micros(1e6), surcharge), lsUsage)
+}
+
+// TestMultisigV2Fee checks what a transaction pays for a version 2 multisig. The checks are
+// relations with PerByteTxnSurcharge, so that they hold whatever it is.
+func TestMultisigV2Fee(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.MultisigV2Enabled())
+	bytesFee := func(n int) basics.Micros {
+		fee, overflow := proto.PerByteTxnSurcharge.MulInt(n)
+		require.False(t, overflow)
+		return fee
+	}
+	require.NotZero(t, bytesFee(1))
+	// A subsig pays for subsigBytes, its ExtraWeight and Key as the address hashes them. An
+	// SKsig adds sksigBytes of its scheme: the public key and the largest signature.
+	const subsigBytes = 8 + 32
+	sksigBytes := func(scheme protocol.SigScheme) int {
+		s, ok := sigSchemes[scheme]
+		require.True(t, ok, scheme)
+		return s.maxPublicKeySize() + s.maxSignatureSize()
+	}
+	require.Equal(t, 32+64, sksigBytes(protocol.SigSchemeEd25519))
+
+	// signed is a subsig that holds an SKsig, unsigned one that does not. The charge reads the
+	// scheme of an SKsig and nothing else, so the SKsigs hold nothing else.
+	signed := func(scheme protocol.SigScheme) MultisigSubsig {
+		return MultisigSubsig{Key: crypto.PublicKey{1}, SKsig: SaltedKeySig{Scheme: scheme}}
+	}
+	unsigned := MultisigSubsig{Key: crypto.PublicKey{1}}
+	// The threshold is 1 throughout: the charge reads every SKsig, not only those it needs.
+	multisig := func(subsigs ...MultisigSubsig) MultisigSig {
+		return MultisigSig{Version: 2, Threshold: 1, Subsigs: subsigs}
+	}
+	// direct authorizes with the multisig, delegated with a LogicSig that the multisig signed.
+	direct := func(msig MultisigSig) SignedTxn {
+		return SignedTxn{Msig: msig}
+	}
+	delegated := func(msig MultisigSig) SignedTxn {
+		return SignedTxn{Lsig: LogicSig{Logic: []byte{1}, LMsig: msig}}
+	}
+	base := SignedTxn{}.FeeFactor(proto)
+
+	// A subsig without an SKsig pays for its bytes, from the first: nothing is included. The
+	// salt, the threshold and the weights do not change the charge.
+	pair := multisig(unsigned, unsigned)
+	require.Equal(t, base+bytesFee(2*subsigBytes), direct(pair).FeeFactor(proto))
+	require.Equal(t, base+bytesFee(2*subsigBytes), delegated(pair).FeeFactor(proto))
+	pair.Salt, pair.Threshold, pair.Subsigs[0].ExtraWeight = math.MaxUint8, math.MaxUint64, math.MaxUint64
+	require.Equal(t, base+bytesFee(2*subsigBytes), direct(pair).FeeFactor(proto))
+
+	// A 2-of-3 of Ed25519 keys pays for 312 bytes: three subsigs and two SKsigs.
+	ed := protocol.SigSchemeEd25519
+	require.Equal(t, base+bytesFee(312), direct(multisig(signed(ed), unsigned, signed(ed))).FeeFactor(proto))
+
+	// An SKsig of an unknown scheme, which verification rejects, adds nothing, whatever it
+	// holds.
+	unknown := multisig(signed(protocol.SigScheme{'x', '1'}))
+	unknown.Subsigs[0].SKsig.PublicKey = make([]byte, 6000)
+	unknown.Subsigs[0].SKsig.Signature = make([]byte, 6000)
+	require.Equal(t, base+bytesFee(subsigBytes), direct(unknown).FeeFactor(proto))
+
+	for scheme := range sigSchemes {
+		// Each SKsig adds the bytes of its scheme, and nothing of what an SKsig of the scheme
+		// costs alone.
+		var subsigs []MultisigSubsig
+		for n := 1; n <= 8; n++ {
+			subsigs = append(subsigs, signed(scheme))
+			expected := base + bytesFee(n*(subsigBytes+sksigBytes(scheme)))
+			require.Equal(t, expected, direct(multisig(subsigs...)).FeeFactor(proto), "%d of %s", n, scheme)
+			require.Equal(t, expected, delegated(multisig(subsigs...)).FeeFactor(proto), "%d of %s", n, scheme)
+		}
+
+		// The charge reads no length, so that the fee is known before signing: an SKsig pays
+		// the same without a signature, with part of one, and with one above the maximum size
+		// of its scheme, which verification rejects.
+		one := multisig(signed(scheme))
+		expected := direct(one).FeeFactor(proto)
+		sksig := &one.Subsigs[0].SKsig
+		sksig.PublicKey = make([]byte, sigSchemes[scheme].maxPublicKeySize())
+		sigMax := sigSchemes[scheme].maxSignatureSize()
+		for _, n := range []int{0, 1, sigMax, sigMax + 1} {
+			sksig.Signature = make([]byte, n)
+			require.Equal(t, expected, direct(one).FeeFactor(proto), "%s, signature of %d bytes", scheme, n)
+			require.Equal(t, expected, delegated(one).FeeFactor(proto), "%s, signature of %d bytes", scheme, n)
+		}
+	}
+
+	// SKsigs of two schemes pay for the bytes of both, wherever they stand.
+	falcon, mldsa := protocol.SigSchemeFalcon512, protocol.SigSchemeMLDSA87
+	mixed := base + bytesFee(3*subsigBytes+sksigBytes(falcon)+sksigBytes(mldsa))
+	require.Equal(t, mixed, direct(multisig(signed(falcon), unsigned, signed(mldsa))).FeeFactor(proto))
+	require.Equal(t, mixed, direct(multisig(signed(mldsa), signed(falcon), unsigned)).FeeFactor(proto))
+
+	// Version 1 pays nothing, whatever its size.
+	v1 := MultisigSig{Version: 1, Threshold: 1, Subsigs: make([]MultisigSubsig, maxMultisig)}
+	for i := range v1.Subsigs {
+		v1.Subsigs[i].Key[0], v1.Subsigs[i].Sig[0] = 1, 1
+	}
+	require.Equal(t, base, direct(v1).FeeFactor(proto))
+
+	// A group pays for each of its multisigs.
+	many := multisig(slices.Repeat([]MultisigSubsig{signed(mldsa)}, 8)...)
+	manyFee := bytesFee(8 * (subsigBytes + sksigBytes(mldsa)))
+	require.Equal(t, base+manyFee, direct(many).FeeFactor(proto))
+	group := WrapSignedTxnsWithAD([]SignedTxn{{}, direct(many), delegated(many)})
+	usage, _ := SummarizeFees(group, proto)
+	require.Equal(t, 3*base+2*manyFee, usage)
+
+	// Every version but 1 pays like version 2. Verification rejects them.
+	for _, version := range []uint8{0, 3, math.MaxUint8} {
+		other := many
+		other.Version = version
+		require.Equal(t, base+manyFee, direct(other).FeeFactor(proto), "version %d", version)
+	}
+
+	// The charge does not ask whether the protocol has version 2. Without transaction size
+	// pricing PerByteTxnSurcharge is zero and the multisig adds nothing, also in the last
+	// transaction: a LogicSig without a program, whose LMsig such a protocol ignores. With
+	// size pricing and without version 2, verification rejects all three
+	// (TestTxnValidationMultisigFeeWithoutV2 in verify).
+	sized := 0
+	for version, params := range config.Consensus {
+		if params.MultisigV2Enabled() {
+			continue
+		}
+		charge, _ := params.PerByteTxnSurcharge.MulInt(8 * (subsigBytes + sksigBytes(mldsa)))
+		if charge != 0 {
+			sized++
+		}
+		expected := SignedTxn{}.FeeFactor(params) + charge
+		require.Equal(t, expected, direct(many).FeeFactor(params), version)
+		require.Equal(t, expected, delegated(many).FeeFactor(params), version)
+		require.Equal(t, expected, SignedTxn{Lsig: LogicSig{LMsig: many}}.FeeFactor(params), version)
+	}
+	require.NotZero(t, sized)
 }
 
 //TODO: test multisig
