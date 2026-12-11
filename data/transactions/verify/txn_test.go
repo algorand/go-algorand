@@ -2889,6 +2889,58 @@ func TestTxnValidationMultisigV2(t *testing.T) {
 	}
 }
 
+// TestTxnValidationMultisigFeeWithoutV2 checks that a protocol without version 2 charges for a
+// multisig of another version than 1 only in a transaction that verification rejects. A
+// transaction that it accepts pays what it pays without the multisig, so nodes that predate
+// version 2 ask the same fee for it.
+func TestTxnValidationMultisigFeeWithoutV2(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	acct := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeFalcon1024)
+	direct := makeMultisigV2Txn(t, false, acct)
+	// A payment that a key signs, with a LogicSig that has no program and holds the multisig.
+	secrets := keypair()
+	sender := basics.Address(secrets.SignatureVerifier)
+	fee := config.Consensus[protocol.ConsensusFuture].MinTxnFee
+	orphan := createPayTransaction(fee, 40, 60, 1, sender, basics.Address{1}).Sign(secrets)
+	orphan.Lsig.LMsig = direct.Msig
+
+	const noProgram = "lsig.lmsig without a program"
+	carriers := map[string]transactions.SignedTxn{
+		"msig":       direct,
+		"lsig.lmsig": makeMultisigV2Txn(t, true, acct),
+		noProgram:    orphan,
+	}
+	for cv, proto := range config.Consensus {
+		if proto.MultisigV2Enabled() {
+			continue
+		}
+		blkHdr := createDummyBlockHeader(cv)
+		for name, stxn := range carriers {
+			for _, version := range []uint8{0, 2, 3} {
+				without := stxn
+				msig := &stxn.Lsig.LMsig
+				if name == "msig" {
+					msig = &stxn.Msig
+					without.Msig = transactions.MultisigSig{}
+				} else {
+					without.Lsig.LMsig = transactions.MultisigSig{}
+				}
+				msig.Version = version
+
+				// Verification accepts one of the three, under a protocol without transaction
+				// size pricing: the one whose LogicSig has no program, which it ignores.
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &DummyLedgerForSignature{})
+				accepted := name == noProgram && !proto.TxnSizePricingEnabled()
+				require.Equal(t, accepted, err == nil, "%s version %d under %s: %v", name, version, cv, err)
+				if accepted {
+					require.Equal(t, without.FeeFactor(proto), stxn.FeeFactor(proto), "%s version %d under %s", name, version, cv)
+				}
+			}
+		}
+	}
+}
+
 // TestTxnValidationMultisigV2Carriers checks what verification decides for a version 2
 // multisig outside transactions.MultisigBatchPrep: the address it must derive, the message
 // it signs in each carrier, and the carriers that do not take it.
