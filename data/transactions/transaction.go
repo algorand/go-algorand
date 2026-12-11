@@ -183,6 +183,15 @@ func (tx Transaction) ToBeHashed() (protocol.HashID, []byte) {
 	return protocol.Transaction, protocol.Encode(&tx)
 }
 
+// HashRepLen is the length of crypto.HashRep(tx), the message that a signature
+// of tx signs.
+func (tx *Transaction) HashRepLen() int {
+	buf := protocol.GetEncodingBuf()
+	enc := tx.MarshalMsg(buf.Bytes())
+	defer protocol.PutEncodingBuf(buf.Update(enc))
+	return len(protocol.Transaction) + len(enc)
+}
+
 func (tx Transaction) isSingletonHeartbeat() bool {
 	return tx.Type == protocol.HeartbeatTx && tx.Group.IsZero()
 }
