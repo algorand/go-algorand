@@ -54,6 +54,12 @@ func (f saltedKeySigTestFixture) protoWithSchemeDisabled(t *testing.T) config.Co
 		proto.EnableSigSchemeFalcon512 = false
 	case protocol.SigSchemeEd25519:
 		proto.EnableSigSchemeEd25519 = false
+	case protocol.SigSchemeMLDSA44:
+		proto.EnableSigSchemeMLDSA44 = false
+	case protocol.SigSchemeMLDSA65:
+		proto.EnableSigSchemeMLDSA65 = false
+	case protocol.SigSchemeMLDSA87:
+		proto.EnableSigSchemeMLDSA87 = false
 	case protocol.SigSchemeLogicSig:
 		proto.EnableSigSchemeLogicSig = false
 	default:
@@ -233,8 +239,8 @@ func TestSaltedKeySigDecodeBoundsFeedSignedTxnMaxSize(t *testing.T) {
 	expectedLogicSigMaxSize := 1 +
 		4 + msgp.ArrayHeaderSize + EvalMaxArgs*msgp.BytesPrefixSize + bounds.MaxLogicSigMaxSize +
 		2 + msgp.BytesPrefixSize + bounds.MaxLogicSigMaxSize +
-		6 + crypto.MultisigSigMaxSize() +
-		5 + crypto.MultisigSigMaxSize() +
+		6 + MultisigSigMaxSize() +
+		5 + MultisigSigMaxSize() +
 		6 + expectedSaltedKeySigMaxSize +
 		4 + crypto.SignatureMaxSize()
 	require.Equal(t, expectedLogicSigMaxSize, LogicSigMaxSize())
@@ -243,7 +249,7 @@ func TestSaltedKeySigDecodeBoundsFeedSignedTxnMaxSize(t *testing.T) {
 	// MaxSigScheme* intentionally increases SaltedKeySigMaxSize and therefore SignedTxnMaxSize.
 	expectedSignedTxnMaxSize := 1 +
 		4 + crypto.SignatureMaxSize() +
-		5 + crypto.MultisigSigMaxSize() +
+		5 + MultisigSigMaxSize() +
 		5 + LogicSigMaxSize() +
 		6 + expectedSaltedKeySigMaxSize +
 		4 + TransactionMaxSize() +

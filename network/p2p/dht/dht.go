@@ -23,13 +23,16 @@ import (
 	"time"
 
 	dht "github.com/libp2p/go-libp2p-kad-dht"
+	pb "github.com/libp2p/go-libp2p-kad-dht/pb"
 	"github.com/libp2p/go-libp2p/core/discovery"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/protocol"
 	crouting "github.com/libp2p/go-libp2p/core/routing"
 	"github.com/libp2p/go-libp2p/p2p/discovery/backoff"
 	"github.com/libp2p/go-libp2p/p2p/discovery/routing"
+	"github.com/multiformats/go-multihash"
 
 	"github.com/algorand/go-algorand/config"
 	algoproto "github.com/algorand/go-algorand/protocol"
@@ -65,8 +68,42 @@ func dhtMode(cfg config.Local) dht.ModeOpt {
 	}
 }
 
+// maxProviderAddrs is the number of addresses kept from a provider announcement.
+const maxProviderAddrs = 16
+
+// makeProviderRequestHook returns a dht.OnRequestHook that only lets ADD_PROVIDER
+// messages through for the DHT keys derived from the given discovery namespaces.
+func makeProviderRequestHook(namespaces []string) (func(context.Context, network.Stream, *pb.Message), error) {
+	keys := make(map[string]struct{}, len(namespaces))
+	for _, ns := range namespaces {
+		// same key as routing.RoutingDiscovery derives from a namespace
+		key, err := multihash.Sum([]byte(ns), multihash.SHA2_256, -1)
+		if err != nil {
+			return nil, err
+		}
+		keys[string(key)] = struct{}{}
+	}
+	return func(_ context.Context, _ network.Stream, req *pb.Message) {
+		if req.GetType() != pb.Message_ADD_PROVIDER {
+			return
+		}
+		if _, ok := keys[string(req.GetKey())]; !ok {
+			// kad-dht has no option to refuse a request. Its ADD_PROVIDER handler
+			// rejects a message without a key and resets the stream.
+			req.Key = nil
+			return
+		}
+		// the peerstore limits the addresses of all peers together, do not let one peer use it up
+		for _, prov := range req.GetProviderPeers() {
+			if len(prov.GetAddrs()) > maxProviderAddrs {
+				prov.Addrs = prov.Addrs[:maxProviderAddrs]
+			}
+		}
+	}, nil
+}
+
 // MakeDHT creates the dht.IpfsDHT object
-func MakeDHT(ctx context.Context, h host.Host, networkID algoproto.NetworkID, cfg config.Local, bootstrapFunc func() []peer.AddrInfo) (*dht.IpfsDHT, error) {
+func MakeDHT(h host.Host, networkID algoproto.NetworkID, cfg config.Local, bootstrapFunc func() []peer.AddrInfo, namespaces ...string) (*dht.IpfsDHT, error) {
 	dhtCfg := []dht.Option{
 		dht.Mode(dhtMode(cfg)),
 		// We don't need the value store right now
@@ -75,11 +112,19 @@ func MakeDHT(ctx context.Context, h host.Host, networkID algoproto.NetworkID, cf
 		dht.BootstrapPeersFunc(bootstrapFunc),
 	}
 
+	if len(namespaces) > 0 {
+		hook, err := makeProviderRequestHook(namespaces)
+		if err != nil {
+			return nil, err
+		}
+		dhtCfg = append(dhtCfg, dht.OnRequestHook(hook))
+	}
+
 	if err := metrics.SetupOTelPrometheusExporter(); err != nil {
 		return nil, err
 	}
 
-	return dht.New(ctx, h, dhtCfg...)
+	return dht.New(h, dhtCfg...)
 }
 
 func backoffFactory() backoff.BackoffFactory {

@@ -390,6 +390,10 @@ func (s *mockService) Conns() []network.Conn {
 	return nil
 }
 
+func (s *mockService) ConnsToPeer(peer.ID) []network.Conn {
+	return nil
+}
+
 func (s *mockService) ListPeersForTopic(topic string) []peer.ID {
 	return nil
 }
@@ -488,6 +492,85 @@ func TestP2PRemovePeerHoldsLockAcrossUnprotect(t *testing.T) {
 	net.wsPeersLock.RUnlock()
 	require.True(t, ok, "replacement peer should be present")
 	require.Equal(t, newPeer, current, "replacement peer should remain mapped")
+}
+
+// TestP2PRemovePeerKeepsOpenPeer checks removePeer for a peer ID with two registered wsPeers.
+// A second gossip stream from one peer registers a second wsPeer, which takes the entry in
+// wsPeers and leaves the first one open. When the second one closes first, the first one must
+// be the peer's entry again: it still carries gossip, and the peer keeps its protection. The
+// entry goes, and the peer is unprotected, only when no open wsPeer of that ID is left.
+func TestP2PRemovePeerKeepsOpenPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	remotePeerID := peer.ID("12D3KooWRemotePeer")
+	otherPeerID := peer.ID("12D3KooWOtherPeer")
+	setup := func() (*P2PNetwork, *mockService, *wsPeer, *wsPeer) {
+		mockSvc := &mockService{id: peer.ID("12D3KooWSelfPeer")}
+		net := &P2PNetwork{
+			log:             logging.TestingLog(t),
+			service:         mockSvc,
+			wsPeers:         make(map[peer.ID]*wsPeer),
+			wsPeersToIDs:    make(map[*wsPeer]peer.ID),
+			identityTracker: noopIdentityTracker{},
+		}
+		first, second, other := &wsPeer{}, &wsPeer{}, &wsPeer{}
+		// as addPeer leaves them: the second wsPeer of the ID has the entry
+		net.wsPeers[remotePeerID] = second
+		net.wsPeersToIDs[first] = remotePeerID
+		net.wsPeersToIDs[second] = remotePeerID
+		net.wsPeers[otherPeerID] = other
+		net.wsPeersToIDs[other] = otherPeerID
+		return net, mockSvc, first, second
+	}
+	entry := func(net *P2PNetwork) *wsPeer {
+		net.wsPeersLock.RLock()
+		defer net.wsPeersLock.RUnlock()
+		return net.wsPeers[remotePeerID]
+	}
+
+	t.Run("newer closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		changes := net.wsPeersChangeCounter.Load()
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Same(t, first, entry(net), "the open wsPeer of the same peer did not take the entry back")
+		require.Zero(t, mockSvc.unprotectCalls.Load(), "a peer with an open wsPeer was unprotected")
+		require.Greater(t, net.wsPeersChangeCounter.Load(), changes)
+		require.NotContains(t, net.wsPeersToIDs, second)
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+		require.Len(t, net.wsPeers, 1, "another peer's entry changed")
+	})
+
+	t.Run("older closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Same(t, second, entry(net))
+		require.Zero(t, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+	})
+
+	t.Run("older is closing", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		// the first wsPeer has begun to close and has not reached removePeer yet
+		first.didSignalClose.Store(1)
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net), "a closing wsPeer took the entry")
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load(), "a wsPeer without the entry unprotected the peer")
+		require.Empty(t, net.wsPeersToIDs[first])
+	})
 }
 
 func TestP2PNetworkAddress(t *testing.T) {
@@ -2028,4 +2111,61 @@ func TestP2PPeerSweep(t *testing.T) {
 	require.False(t, n.hasPeers())
 	require.False(t, late.throttledOutgoingConnection)
 	require.True(t, n.identityTracker.setIdentity(&wsPeer{identity: late.identity}))
+}
+
+// TestP2PPeerRoutingAddr checks that a P2P peer gets the routing address of the IP it is connected from,
+// the same as a WebSocket peer from that IP, with or without a wsPeer.
+func TestP2PPeerRoutingAddr(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	cfg := config.GetDefaultLocal()
+	cfg.NetAddress = "127.0.0.1:0"
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	genesisInfo := GenesisInfo{genesisID, config.Devtestnet}
+	netA, err := NewP2PNetwork(log, cfg, "", nil, genesisInfo, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, netA.Start())
+	defer netA.Stop()
+
+	peerInfoA := netA.service.AddrInfo()
+	addrsA, err := peer.AddrInfoToP2pAddrs(&peerInfoA)
+	require.NoError(t, err)
+	netB, err := NewP2PNetwork(log, cfg, "", []string{addrsA[0].String()}, genesisInfo, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, netB.Start())
+	defer netB.Stop()
+
+	require.Eventually(t, func() bool {
+		return netA.hasPeers() && netB.hasPeers()
+	}, 10*time.Second, 50*time.Millisecond)
+
+	// a WebSocket peer connected from the same IP
+	wsp := wsPeer{wsPeerCore: wsPeerCore{originAddress: "127.0.0.1"}}
+	expected := wsp.RoutingAddr()
+	require.Equal(t, []byte{127, 0, 0, 1}, expected)
+
+	// B is an incoming peer on A, and A is an outgoing peer on B
+	for _, tc := range []struct {
+		net      *P2PNetwork
+		remote   peer.ID
+		outgoing bool
+	}{
+		{netA, netB.service.ID(), false},
+		{netB, netA.service.ID(), true},
+	} {
+		tc.net.wsPeersLock.RLock()
+		p2pPeer := tc.net.wsPeers[tc.remote]
+		tc.net.wsPeersLock.RUnlock()
+		require.NotNil(t, p2pPeer)
+		require.Equal(t, tc.outgoing, p2pPeer.outgoing)
+		require.Equal(t, expected, p2pPeer.RoutingAddr())
+
+		// the sender txTopicValidator uses for a peer that has no wsPeer
+		require.Equal(t, expected, (&gsPeer{peerID: tc.remote, net: tc.net}).RoutingAddr())
+	}
+
+	// a peer that is not connected
+	unknown := peer.ID("12345678")
+	require.Equal(t, []byte(unknown), (&gsPeer{peerID: unknown, net: netA}).RoutingAddr())
 }

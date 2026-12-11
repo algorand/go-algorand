@@ -63,3 +63,14 @@ func TestLogFilterExamples(t *testing.T) {
 		require.Equal(t, string(expectedOutBytes), writingBuffer.String())
 	}
 }
+
+func TestLogFilterScannerError(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	input := strings.NewReader(strings.Repeat("x", 128*1024))
+	var output bytes.Buffer
+
+	exitCode := logFilter(input, &output)
+	require.Contains(t, output.String(), "logfilter:")
+	require.Equal(t, 1, exitCode)
+}

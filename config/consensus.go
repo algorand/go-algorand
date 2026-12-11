@@ -623,6 +623,18 @@ type ConsensusParams struct {
 	// ed scheme's salted-address profile.
 	EnableSigSchemeEd25519 bool
 
+	// EnableSigSchemeMLDSA44 enables ML-DSA-44 transaction authorization for
+	// the m4 scheme.
+	EnableSigSchemeMLDSA44 bool
+
+	// EnableSigSchemeMLDSA65 enables ML-DSA-65 transaction authorization for
+	// the m6 scheme.
+	EnableSigSchemeMLDSA65 bool
+
+	// EnableSigSchemeMLDSA87 enables ML-DSA-87 transaction authorization for
+	// the m8 scheme.
+	EnableSigSchemeMLDSA87 bool
+
 	// EnableSigSchemeLogicSig enables transaction authorization by a LogicSig
 	// carried in a SaltedKeySig under the ls scheme, whose address commits to the
 	// program and a salt. Unlike the LogicSig in SignedTxn.Lsig, such an account
@@ -644,6 +656,13 @@ type ConsensusParams struct {
 	// for global state and extra pages of apps it neither created nor opted
 	// into.
 	CloseRequiresBaseMinBalance bool
+
+	// DiscardFailedInnerClearStateDelta empties the EvalDelta of an inner
+	// ClearState call whose ClearStateProgram fails or rejects, as it always
+	// has been for a top-level call. Without it, the inner transaction's
+	// ApplyData keeps the state changes and logs the program noted before
+	// failing, though none of them took effect.
+	DiscardFailedInnerClearStateDelta bool
 }
 
 // ProposerPayoutRules puts several related consensus parameters in one place. The same
@@ -1581,6 +1600,11 @@ func initConsensusProtocols() {
 	vFuture.AllowGroupedHeartbeats = true
 
 	vFuture.EnableSigSchemeLogicSig = true
+	vFuture.DiscardFailedInnerClearStateDelta = true
+
+	vFuture.EnableSigSchemeMLDSA44 = true
+	vFuture.EnableSigSchemeMLDSA65 = true
+	vFuture.EnableSigSchemeMLDSA87 = true
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

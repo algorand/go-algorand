@@ -153,6 +153,16 @@ func (e *TxGroupError) Unwrap() error {
 	return e.err
 }
 
+// RefusedTxns returns the single bad transaction from group if err identifies
+// it, or the whole group if not, to log a concise error.
+func RefusedTxns(group []transactions.SignedTxn, err error) []transactions.SignedTxn {
+	var groupErr *TxGroupError
+	if errors.As(err, &groupErr) && groupErr.GroupIndex >= 0 && groupErr.GroupIndex < len(group) {
+		return group[groupErr.GroupIndex : groupErr.GroupIndex+1]
+	}
+	return group
+}
+
 // PrepareGroupContext prepares a GroupCtx for a given transaction group.
 func PrepareGroupContext(group []transactions.SignedTxn, contextHdr *bookkeeping.BlockHeader, ledger logic.LedgerForSignature, evalTracer logic.EvalTracer) (*GroupContext, error) {
 	if len(group) == 0 {
@@ -245,7 +255,7 @@ func txnGroupBatchPrep(stxs []transactions.SignedTxn, contextHdr *bookkeeping.Bl
 	}
 	for i := range stxs {
 		if err := stxs[i].Txn.WellFormed(groupCtx.specAddrs, groupCtx.consensusParams); err != nil {
-			return nil, fmt.Errorf("transaction %+v invalid : %w", stxs[i], &TxGroupError{err: err, GroupIndex: i, Reason: TxGroupErrorReasonNotWellFormed})
+			return nil, fmt.Errorf("transaction %s invalid : %w", stxs[i].Summary(), &TxGroupError{err: err, GroupIndex: i, Reason: TxGroupErrorReasonNotWellFormed})
 		}
 	}
 
@@ -262,12 +272,11 @@ func txnGroupBatchPrep(stxs []transactions.SignedTxn, contextHdr *bookkeeping.Bl
 		return nil, err
 	}
 
-	for i, stxn := range stxs {
+	for i := range stxs {
 		prepErr := txnBatchPrep(i, groupCtx, batch)
 		if prepErr != nil {
-			// re-wrap the error with more details
-			prepErr.err = fmt.Errorf("transaction %+v invalid : %w", stxn, prepErr.err)
-			return nil, prepErr
+			// wrap the error with more details
+			return nil, fmt.Errorf("transaction %s invalid : %w", stxs[i].Summary(), prepErr)
 		}
 	}
 
@@ -411,7 +420,7 @@ func stxnCoreChecks(gi int, groupCtx *GroupContext, batch crypto.BatchEnqueuer) 
 		batch.EnqueueSignature(crypto.SignatureVerifier(s.Authorizer()), s.Txn, s.Sig)
 		return nil
 	case multiSig:
-		if err := crypto.MultisigBatchPrep(s.Txn, crypto.Digest(s.Authorizer()), s.Msig, batch); err != nil {
+		if err := transactions.MultisigBatchPrep(s.Txn, crypto.Digest(s.Authorizer()), s.Msig, batch); err != nil {
 			return &TxGroupError{err: fmt.Errorf("multisig validation failed: %w", err), GroupIndex: gi, Reason: TxGroupErrorReasonMsigNotWellFormed}
 		}
 		sigs := s.Msig.Signatures()
@@ -605,13 +614,13 @@ func logicSigSanityCheckBatchPrep(gi int, groupCtx *GroupContext, batch crypto.B
 		batch.EnqueueSignature(crypto.PublicKey(txn.Authorizer()), &program, lsig.Sig)
 	} else {
 		var program crypto.Hashable
-		var msig crypto.MultisigSig
+		var msig transactions.MultisigSig
 		if hasLMsig {
 			if !groupCtx.consensusParams.LogicSigLMsig {
 				return errors.New("LogicSig LMsig field not supported in this consensus version")
 			}
 			program = logic.MultisigProgram{Addr: crypto.Digest(txn.Authorizer()), Program: lsig.Logic}
-			msig = crypto.MultisigSig(lsig.LMsig)
+			msig = transactions.MultisigSig(lsig.LMsig)
 		} else {
 			if !groupCtx.consensusParams.LogicSigMsig {
 				return errors.New("LogicSig Msig field not supported in this consensus version")
@@ -619,7 +628,7 @@ func logicSigSanityCheckBatchPrep(gi int, groupCtx *GroupContext, batch crypto.B
 			program = logic.Program(lsig.Logic)
 			msig = lsig.Msig
 		}
-		if err := crypto.MultisigBatchPrep(program, crypto.Digest(txn.Authorizer()), msig, batch); err != nil {
+		if err := transactions.MultisigBatchPrep(program, crypto.Digest(txn.Authorizer()), msig, batch); err != nil {
 			return fmt.Errorf("logic multisig validation failed: %w", err)
 		}
 
