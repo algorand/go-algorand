@@ -831,7 +831,10 @@ func (cs *roundCowState) Move(from basics.Address, to basics.Address, amt basics
 // balance increase to risk a false positive suspension for absenteeism.
 func (cs *roundCowState) autoHeartbeat(before, after ledgercore.AccountData) ledgercore.AccountData {
 	// No need to adjust unless account is suspendable
-	if after.Status != basics.Online || !after.IncentiveEligible {
+	if after.Status != basics.Online {
+		return after
+	}
+	if !after.IncentiveEligible && !cs.proto.Payouts.SuspendIneligible {
 		return after
 	}
 
@@ -2032,7 +2035,7 @@ func (eval *BlockEvaluator) generateKnockOfflineAccountsList(participating []bas
 		LastProposed          basics.Round
 		LastHeartbeat         basics.Round
 		MicroAlgosWithRewards basics.MicroAlgos
-		IncentiveEligible     bool // currently unused below, but may be needed in the future
+		IncentiveEligible     bool
 	}
 	candidates := make(map[basics.Address]candidateData)
 	partAddrs := util.MakeSet(participating...)
@@ -2112,7 +2115,8 @@ func (eval *BlockEvaluator) generateKnockOfflineAccountsList(participating []bas
 			continue // no more room (don't break the loop, since we may have more expiries)
 		}
 
-		if acctData.Status == basics.Online && acctData.IncentiveEligible {
+		suspendable := acctData.IncentiveEligible || eval.proto.Payouts.SuspendIneligible
+		if acctData.Status == basics.Online && suspendable {
 			lastSeen := max(acctData.LastProposed, acctData.LastHeartbeat)
 			oad, lErr := eval.state.lookupAgreement(accountAddr)
 			if lErr != nil {
@@ -2245,7 +2249,7 @@ func (eval *BlockEvaluator) validateAbsentOnlineAccounts() error {
 		if acctData.MicroAlgos.IsZero() {
 			return fmt.Errorf("proposed absent account %v with zero algos", accountAddr)
 		}
-		if !acctData.IncentiveEligible {
+		if !acctData.IncentiveEligible && !eval.proto.Payouts.SuspendIneligible {
 			return fmt.Errorf("proposed absent account %v not IncentiveEligible", accountAddr)
 		}
 

@@ -65,6 +65,19 @@ to suspension. First, an account is considered _absent_ if it fails to propose a
 should. Second, an account can be suspended for failing to respond to a _challenge_ issued by the
 network at random.
 
+Originally, only `IncentiveEligible` accounts could be suspended. With the consensus parameter
+`Payouts.SuspendIneligible`, every online account can be, so an account that stays online without
+running a node is removed from online stake whether or not it opted in to payouts. Where the text
+below says an account must be `IncentiveEligible` to be suspended, to have its `LastHeartbeat`
+adjusted, or to heartbeat for free, that requirement is dropped once `Payouts.SuspendIneligible`
+is in effect.
+
+`LastProposed` and `LastHeartbeat` have been recorded for every account, eligible or not, since
+payouts were enabled. So absenteeism is judged against that history as soon as
+`Payouts.SuspendIneligible` takes effect. Challenges are not: a challenge issued under different
+`Payouts` parameters is ignored (see `FindChallenge`), so the first challenge that can suspend an
+ineligible account is the first one issued after the upgrade.
+
 ## Absenteeism
 
 An account can be expected to propose once every `n = TotalOnlineStake/AccountOnlineStake` rounds.
@@ -158,7 +171,7 @@ The conditions for a free Heartbeat are:
 
 1. The Heartbeat is not part of a larger group, and has a zero `GroupID`.
 1. The `HbAddress` is Online and under challenge with the grace period at least half over.
-1. The `HbAddress` is `IncentiveEligible`.
+1. The `HbAddress` is `IncentiveEligible`, or `Payouts.SuspendIneligible` is in effect.
 1. There is no `Note`, `Lease`, or `RekeyTo`.
 
 ## Heartbeat Service

@@ -244,9 +244,24 @@ func TestHeartbeatOnlyWhenChallenged(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
+	// v43 is the last version in which only IncentiveEligible accounts are
+	// challenged.
+	t.Run("v43", func(t *testing.T) {
+		t.Parallel()
+		testHeartbeatOnlyWhenChallenged(t, protocol.ConsensusV43, false)
+	})
+	t.Run("vFuture", func(t *testing.T) {
+		t.Parallel()
+		testHeartbeatOnlyWhenChallenged(t, protocol.ConsensusFuture, true)
+	})
+}
+
+func testHeartbeatOnlyWhenChallenged(t *testing.T, cv protocol.ConsensusVersion, suspendIneligible bool) {
 	a := require.New(t)
+	a.Equal(suspendIneligible, config.Consensus[cv].Payouts.SuspendIneligible)
 	sink := txnSink{t: t}
 	ledger := newMockedLedger(t)
+	ledger.hdr.CurrentProtocol = cv
 	participants := &mockedAcctManager{}
 	s := NewService(participants, &ledger, &sink, logging.TestingLog(t))
 	s.Start()
@@ -272,6 +287,7 @@ func TestHeartbeatOnlyWhenChallenged(t *testing.T) {
 
 	// now they are online, but not challenged, so no heartbeat
 	acct.Status = basics.Online
+	acct.MicroAlgos = basics.MicroAlgos{Raw: 1_000_000}
 	acct.VoteKeyDilution = kd
 	acct.VoteID = otss1.OneTimeSignatureVerifier
 	a.NoError(ledger.addBlock(table{joe: acct, mary: acct})) // in effect, "keyreg" with otss1
@@ -291,11 +307,21 @@ func TestHeartbeatOnlyWhenChallenged(t *testing.T) {
 		a.True(sink.empty())
 	}
 
-	a.NoError(ledger.addBlock(table{joe: acct}))
-	time.Sleep(time.Second)
-	a.True(sink.empty()) // Just kidding, no heartbeat yet, joe isn't eligible
+	if suspendIneligible {
+		// joe is challenged, but an account with no algos is never
+		// suspended, so it gets no heartbeat
+		broke := acct
+		broke.MicroAlgos = basics.MicroAlgos{}
+		a.NoError(ledger.addBlock(table{joe: broke}))
+		time.Sleep(time.Second)
+		a.True(sink.empty())
+	} else {
+		a.NoError(ledger.addBlock(table{joe: acct}))
+		time.Sleep(time.Second)
+		a.True(sink.empty()) // Just kidding, no heartbeat yet, joe isn't eligible
 
-	acct.IncentiveEligible = true
+		acct.IncentiveEligible = true
+	}
 	a.NoError(ledger.addBlock(table{joe: acct}))
 	time.Sleep(time.Second)
 	// challenge is already in place, it counts immediately, so service will heartbeat
@@ -304,8 +330,8 @@ func TestHeartbeatOnlyWhenChallenged(t *testing.T) {
 	a.Len(txns[0], 1)
 	a.Equal(txns[0][0].Txn.Type, protocol.HeartbeatTx)
 	a.Equal(txns[0][0].Txn.HbAddress, joe)
-	// ConsensusFuture enables the explicit discount, so the service claims the discount.
-	a.True(txns[0][0].Txn.HbChallengeDiscount)
+	// Once the explicit discount is enabled, the service claims it.
+	a.Equal(config.Consensus[cv].TxnSizePricingEnabled(), txns[0][0].Txn.HbChallengeDiscount)
 
 	s.Stop()
 }
