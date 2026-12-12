@@ -69,9 +69,10 @@ func constSize(n int) func() int { return func() int { return n } }
 
 // sigOpBudget is the opcode budget of a signature check: base, plus perChunk for
 // each sigOpBudgetChunk bytes, or part of them, of the signed message, as the
-// scheme's verify opcode (falcon_verify, mldsa_verify or ed25519verify_bare)
-// charges from AVM v14. The values are copies, so that repricing an opcode does
-// not change fees. TestSigSchemeOpBudget in data/transactions/logic checks them
+// AVM opcodes for the scheme's check charge from v14: falcon_verify,
+// mldsa_verify or ed25519verify_bare, or for ECDSA sha256, ecdsa_pk_decompress
+// and ecdsa_verify. The values are copies, so that repricing an opcode does not
+// change fees. TestSigSchemeOpBudget in data/transactions/logic checks them
 // against the opcodes' v14 costs.
 type sigOpBudget struct {
 	base     int
@@ -92,8 +93,8 @@ var ed25519OpBudget = sigOpBudget{base: 1710, perChunk: 3}
 //   - add an entry here, with a crypto.SigSchemeVerifier (implementing
 //     crypto.SigSchemeBatchPreparer if the scheme is batch-verified) unless, like ls,
 //     it does not authorize by checking signature bytes,
-//   - give it the opBudget of the opcode that makes the same check, and add it
-//     to TestSigSchemeOpBudget in data/transactions/logic,
+//   - give it the opBudget of the AVM opcodes for its check, and add it to
+//     TestSigSchemeOpBudget in data/transactions/logic,
 //   - add its config.ConsensusParams enable flag,
 //   - add the signing/private-key ops in cmd/algokey,
 //   - add it to basics_testing.SigSchemeTests.
@@ -144,12 +145,15 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		maxPublicKeySize: constSize(mldsa.MLDSA87PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA87SignatureSize),
 	},
-	// By the same rule the ECDSA schemes pay no surcharge: 97 bytes of public
-	// key and signature.
+	// By the same rule the ECDSA schemes pay no fixed surcharge: 97 bytes of
+	// public key and signature. Their verifiers hash the message with SHA-256
+	// and decompress the public key, so their opBudget adds sha256,
+	// ecdsa_pk_decompress and ecdsa_verify.
 	protocol.SigSchemeSecp256k1: {
 		verifier:         crypto.Secp256k1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256k1 },
 		fee:              0,
+		opBudget:         sigOpBudget{base: 8 + 650 + 1700, perChunk: 1},
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
@@ -157,6 +161,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.Secp256r1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256r1 },
 		fee:              0,
+		opBudget:         sigOpBudget{base: 8 + 2400 + 2210, perChunk: 1},
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
@@ -219,9 +224,10 @@ func Ed25519SigCost(msgLen int) SigCost {
 
 // SigSchemeCost is the cost of one signature with scheme of a msgLen-byte
 // message: the scheme's public key and maximum signature bytes, and the budget a
-// LogicSig spends to make the same check. The maximum signature size is charged,
-// rather than the actual one, so that the fee is known before signing. ok is
-// false for an unknown scheme and for ls, which has no signature to check.
+// LogicSig spends on the AVM opcodes for the scheme's check. The maximum
+// signature size is charged, rather than the actual one, so that the fee is
+// known before signing. ok is false for an unknown scheme and for ls, which has
+// no signature to check.
 func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool) {
 	s, ok := sigSchemes[scheme]
 	if !ok || s.verifier == nil {

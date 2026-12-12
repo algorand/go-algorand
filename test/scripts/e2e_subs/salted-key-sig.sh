@@ -191,8 +191,11 @@ for SCHEME_FEE in ml-dsa-44:1450:1.450mA ml-dsa-65:1750:1.750mA ml-dsa-87:2100:2
     fi
 done
 
-# Repeat with each ECDSA curve. Like Ed25519, they have no fee surcharge.
-for SCHEME in secp256k1 secp256r1; do
+# Repeat with each ECDSA curve. Their fee surcharges are 0.05 and 0.15 min
+# fees, so the required fees are 1.05mA and 1.15mA.
+for SCHEME_FEE in secp256k1:1050:1.050mA secp256r1:1150:1.150mA; do
+    IFS=: read -r SCHEME FEE FEESTR <<< "${SCHEME_FEE}"
+
     algokey salted generate -S "${SCHEME}" -k "${SCHEME}.sk" > "generate-${SCHEME}.out"
 
     grep "Scheme: ${SCHEME}" < "generate-${SCHEME}.out"
@@ -208,9 +211,16 @@ for SCHEME in secp256k1 secp256r1; do
 
     ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${ECADDRESS}"
 
-    ## The usual min fee is sufficient. Signing is deterministic, so signing the
-    ## same transaction twice gives the same bytes.
-    ${gcmd} clerk send -a 6666 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -o "${SCHEME}.tx"
+    ## Show the usual min fee is insufficient
+    ${gcmd} clerk send -a 5555 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -o "low-${SCHEME}.tx"
+    algokey salted sign -t "low-${SCHEME}.tx" -k "${SCHEME}.sk" -o "low-${SCHEME}-signed.tx"
+    set +o pipefail
+    ${gcmd} clerk rawsend -f "low-${SCHEME}-signed.tx" 2>&1 | grep "1mA fees is less than ${FEESTR}" || exit 1
+    set -o pipefail
+
+    ## Signing is deterministic, so signing the same transaction twice gives
+    ## the same bytes.
+    ${gcmd} clerk send -a 6666 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -o "${SCHEME}.tx"
     algokey salted sign -t "${SCHEME}.tx" -k "${SCHEME}.sk" -o "${SCHEME}-signed.tx"
     algokey salted sign -t "${SCHEME}.tx" -k "${SCHEME}.sk" -o "${SCHEME}-resigned.tx"
     cmp "${SCHEME}-signed.tx" "${SCHEME}-resigned.tx"
@@ -218,10 +228,10 @@ for SCHEME in secp256k1 secp256r1; do
 
     ## Show that a delegated LogicSig signed by the ECDSA account can authorize a txn
     algokey salted sign-program -k "${SCHEME}.sk" -p pq-true.tok -o "pq-true-${SCHEME}.lsig"
-    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -L "pq-true-${SCHEME}.lsig"
+    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -L "pq-true-${SCHEME}.lsig"
 
     BALANCEEC=$(${gcmd} account balance -a "${ECADDRESS}" | awk '{ print $1 }')
-    EXPECTEC=$((FUNDING - 6666 - 1000 - 7777 - 1000))
+    EXPECTEC=$((FUNDING - 6666 - FEE - 7777 - FEE))
     if [ "$BALANCEEC" -ne "$EXPECTEC" ]; then
         date "+${scriptname} FAIL wanted ${SCHEME} balance=${EXPECTEC} but got ${BALANCEEC} %Y%m%d_%H%M%S"
         false

@@ -1081,20 +1081,26 @@ func TestVerifyCosts(t *testing.T) {
 
 // TestSigSchemeOpBudget checks that the opcode budget at which
 // transactions.SigSchemeCost prices each SaltedKeySig scheme, and the budget of
-// transactions.Ed25519SigCost, equal the v14 costs of the opcodes that make the
-// same check, by message length. Those budgets are consensus constants, so a
+// transactions.Ed25519SigCost, equal the v14 costs of the AVM opcodes for the
+// scheme's check, by message length. Those budgets are consensus constants, so a
 // later version that reprices an opcode must not change them.
 func TestSigSchemeOpBudget(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	opCost := func(op string, msgLen, sig, pk int, extra string) int {
+	// opCost pushes zero byte strings of the given sizes and runs op on them,
+	// with a budget that lasts through the pushes, which cost 1 per opcode, and
+	// returns the cost op reports when it exceeds the budget.
+	opCost := func(op string, sizes ...int) int {
 		t.Helper()
-		setup := fmt.Sprintf("pushint %d; bzero; pushint %d; bzero; pushint %d; bzero", msgLen, sig, pk)
-		program := testProg(t, setup+extra+"; "+op, 14).Program
+		var pushes []string
+		for _, size := range sizes {
+			pushes = append(pushes, fmt.Sprintf("pushint %d; bzero", size))
+		}
+		program := testProg(t, strings.Join(pushes, "; ")+"; "+op, 14).Program
 		var txn transactions.SignedTxn
 		txn.Lsig.Logic = program
-		ep := optSigParams(func(p *config.ConsensusParams) { p.LogicSigMaxCost = 100 }, txn)
+		ep := optSigParams(func(p *config.ConsensusParams) { p.LogicSigMaxCost = uint64(2*len(sizes) + 1) }, txn)
 		_, _, err := EvalSignatureProgram(program, nil, 0, ep)
 		require.Error(t, err)
 		prefix := "dynamic cost budget exceeded, executing " + strings.Fields(op)[0] + " ("
@@ -1104,33 +1110,41 @@ func TestSigSchemeOpBudget(t *testing.T) {
 		require.NoError(t, err)
 		return cost
 	}
-
-	ops := map[protocol.SigScheme]struct {
-		op      string
-		sig, pk int
-		extra   string // pushes mldsa_verify's context
-	}{
-		protocol.SigSchemeFalcon1024: {"falcon_verify FalconDet1024", 10, 1793, ""},
-		protocol.SigSchemeFalcon512:  {"falcon_verify FalconDet512", 10, 897, ""},
-		protocol.SigSchemeMLDSA44:    {"mldsa_verify MLDSA44", 2420, 1312, "; pushint 0; bzero"},
-		protocol.SigSchemeMLDSA65:    {"mldsa_verify MLDSA65", 3309, 1952, "; pushint 0; bzero"},
-		protocol.SigSchemeEd25519:    {"ed25519verify_bare", 64, 32, ""},
+	ed25519 := func(n int) int { return opCost("ed25519verify_bare", n, 64, 32) }
+	// The ECDSA verifiers hash the message with SHA-256 and decompress the
+	// public key before they verify.
+	ecdsa := func(curve string) func(n int) int {
+		return func(n int) int {
+			return opCost("sha256", n) +
+				opCost("ecdsa_pk_decompress "+curve, 33) +
+				opCost("ecdsa_verify "+curve, 32, 32, 32, 32, 32)
+		}
 	}
-	// mldsa_verify cannot take an ML-DSA-87 signature, which exceeds
-	// maxStringSize.
+	// The budget of each scheme's check, by message length. mldsa_verify also
+	// takes a context, empty here. It cannot take an ML-DSA-87 signature, which
+	// exceeds maxStringSize, so ML-DSA-87 has no entry.
+	budgets := map[protocol.SigScheme]func(n int) int{
+		protocol.SigSchemeFalcon1024: func(n int) int { return opCost("falcon_verify FalconDet1024", n, 10, 1793) },
+		protocol.SigSchemeFalcon512:  func(n int) int { return opCost("falcon_verify FalconDet512", n, 10, 897) },
+		protocol.SigSchemeMLDSA44:    func(n int) int { return opCost("mldsa_verify MLDSA44", n, 2420, 1312, 0) },
+		protocol.SigSchemeMLDSA65:    func(n int) int { return opCost("mldsa_verify MLDSA65", n, 3309, 1952, 0) },
+		protocol.SigSchemeEd25519:    ed25519,
+		protocol.SigSchemeSecp256k1:  ecdsa("Secp256k1"),
+		protocol.SigSchemeSecp256r1:  ecdsa("Secp256r1"),
+	}
 	noOp := map[protocol.SigScheme]bool{protocol.SigSchemeMLDSA87: true}
 
 	for _, n := range []int{0, 1, 64, 65, 256, maxStringSize} {
-		require.Equal(t, opCost("ed25519verify_bare", n, 64, 32, ""), transactions.Ed25519SigCost(n).OpBudget, n)
+		require.Equal(t, ed25519(n), transactions.Ed25519SigCost(n).OpBudget, n)
 		for _, ts := range basics_testing.SigSchemeTests {
 			cost, ok := transactions.SigSchemeCost(ts.Scheme, n)
 			require.True(t, ok, ts.Name)
-			o, found := ops[ts.Scheme]
+			budget, found := budgets[ts.Scheme]
 			if !found {
 				require.True(t, noOp[ts.Scheme], "%s has no opcode to compare with", ts.Name)
 				continue
 			}
-			require.Equal(t, opCost(o.op, n, o.sig, o.pk, o.extra), cost.OpBudget, "%s %d", ts.Name, n)
+			require.Equal(t, budget(n), cost.OpBudget, "%s %d", ts.Name, n)
 		}
 	}
 }
@@ -1157,6 +1171,17 @@ func TestSKsigDelegationFeeMessageLen(t *testing.T) {
 		require.Len(t, crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}), tc.msgLen)
 		stxn.Lsig = transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeMLDSA44}}
 		require.Equal(t, base+tc.surcharge, stxn.FeeFactor(proto), tc.msgLen)
+	}
+
+	// Every scheme pays its surcharge for a direct signature and for a
+	// delegation, each at the length of what it signs.
+	program := []byte{0x0a, 0x81, 0x01}
+	delegatedLen := len(crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}))
+	for _, ts := range basics_testing.SigSchemeTests {
+		direct := transactions.SignedTxn{Txn: stxn.Txn, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}
+		delegated := transactions.SignedTxn{Txn: stxn.Txn, Lsig: transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}}
+		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, len(crypto.HashRep(stxn.Txn))), direct.FeeFactor(proto), ts.Name)
+		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, delegatedLen), delegated.FeeFactor(proto), ts.Name)
 	}
 }
 

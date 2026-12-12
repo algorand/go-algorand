@@ -247,6 +247,26 @@ func BenchmarkSigSchemeVerify(b *testing.B) {
 		}})
 	}
 
+	for _, tc := range []struct {
+		name      string
+		verifier  SigSchemeVerifier
+		publicKey func([]byte) ([]byte, error)
+		sign      func([]byte, Hashable) ([]byte, error)
+	}{
+		{"secp256k1", Secp256k1SchemeVerifier{}, Secp256k1PublicKey, SignSecp256k1},
+		{"secp256r1", Secp256r1SchemeVerifier{}, Secp256r1PublicKey, SignSecp256r1},
+	} {
+		sk := make([]byte, ECDSAPrivateKeySize)
+		sk[ECDSAPrivateKeySize-1] = 1
+		pk, err := tc.publicKey(sk)
+		require.NoError(b, err)
+		schemes = append(schemes, scheme{tc.name, tc.verifier, func(m Hashable) ([]byte, []byte) {
+			sig, err := tc.sign(sk, m)
+			require.NoError(b, err)
+			return pk, sig
+		}})
+	}
+
 	// HashRep prefixes the data with protocol.TestHashable.
 	prefix := len(protocol.TestHashable)
 	short := TestingHashable{data: make([]byte, 300-prefix)}

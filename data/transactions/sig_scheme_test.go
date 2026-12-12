@@ -92,7 +92,8 @@ func TestSigCostFees(t *testing.T) {
 	// beyond 64, plus 50 for every unit of opcode budget beyond Ed25519's
 	// (1722 for a 256-byte message, 1902 for 4096 bytes), rounded to the
 	// nearest 50_000. Falcon takes less budget than Ed25519, and salted Ed25519
-	// the same, so they pay only for their bytes.
+	// the same, so they pay only for their bytes. Every scheme needs a row.
+	covered := make(map[protocol.SigScheme]bool)
 	for _, tc := range []struct {
 		scheme                 protocol.SigScheme
 		fixed, msg256, msg4096 basics.Micros
@@ -115,11 +116,23 @@ func TestSigCostFees(t *testing.T) {
 		{protocol.SigSchemeMLDSA87, 4e6, 1_100_000, 1_100_000},
 		// 32 + 64 - 64 = 32 bytes: 3_200
 		{protocol.SigSchemeEd25519, 0, 0, 0},
+		// 33 + 64 - 64 = 33 bytes: 3_300
+		// 256: 2362 - 1722 = 640 units: 32_000, 35_300 in all
+		// 4096: 2422 - 1902 = 520 units: 26_000, 29_300 in all
+		{protocol.SigSchemeSecp256k1, 0, 50_000, 50_000},
+		// 33 bytes: 3_300
+		// 256: 4622 - 1722 = 2900 units: 145_000, 148_300 in all
+		// 4096: 4682 - 1902 = 2780 units: 139_000, 142_300 in all
+		{protocol.SigSchemeSecp256r1, 0, 150_000, 150_000},
 		{protocol.SigSchemeLogicSig, 0, 0, 0},
 	} {
+		covered[tc.scheme] = true
 		require.Equal(t, tc.fixed, SigSchemeFeeContribution(fixed, tc.scheme, 256), tc.scheme)
 		require.Equal(t, tc.msg256, SigSchemeFeeContribution(future, tc.scheme, 256), tc.scheme)
 		require.Equal(t, tc.msg4096, SigSchemeFeeContribution(future, tc.scheme, 4096), tc.scheme)
+	}
+	for scheme := range sigSchemes {
+		require.True(t, covered[scheme], "%s has no expected fee", scheme)
 	}
 
 	// The fees above hold for every message up to 5504 bytes, which is longer
@@ -131,6 +144,15 @@ func TestSigCostFees(t *testing.T) {
 		}
 	}
 	require.Equal(t, basics.Micros(500_000), SigSchemeFeeContribution(future, protocol.SigSchemeMLDSA44, 5505))
+	// ECDSA's sha256 charges 1 unit per 64 bytes, less than Ed25519's 3, so its
+	// budget beyond Ed25519's, and its fee, falls as the message grows. At 6849
+	// bytes, secp256k1's 33 bytes and 2358 + 108 - (1710 + 324) = 432 units
+	// cost 3_300 + 21_600 = 24_900. At 15169 bytes, secp256r1's cost 3_300 +
+	// (4618 + 238 - (1710 + 714)) * 50 = 124_900.
+	require.Equal(t, basics.Micros(50_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6848))
+	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6849))
+	require.Equal(t, basics.Micros(150_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15168))
+	require.Equal(t, basics.Micros(100_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15169))
 
 	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigScheme{'x', '1'}, 256))
 	_, ok := SigSchemeCost(protocol.SigScheme{'x', '1'}, 256)
@@ -148,6 +170,7 @@ func TestSigSchemeCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
+	covered := make(map[protocol.SigScheme]bool)
 	for _, tc := range []struct {
 		scheme                     protocol.SigScheme
 		bytes, budget0, budget4096 int
@@ -158,13 +181,21 @@ func TestSigSchemeCost(t *testing.T) {
 		{protocol.SigSchemeMLDSA65, 5261, 5850, 6170},
 		{protocol.SigSchemeMLDSA87, 7219, 9300, 9620},
 		{protocol.SigSchemeEd25519, 96, 1710, 1902},
+		{protocol.SigSchemeSecp256k1, 97, 2358, 2422},
+		{protocol.SigSchemeSecp256r1, 97, 4618, 4682},
 	} {
+		covered[tc.scheme] = true
 		cost, ok := SigSchemeCost(tc.scheme, 0)
 		require.True(t, ok, tc.scheme)
 		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget0}, cost, tc.scheme)
 		cost, ok = SigSchemeCost(tc.scheme, 4096)
 		require.True(t, ok, tc.scheme)
 		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget4096}, cost, tc.scheme)
+	}
+	for scheme := range sigSchemes {
+		if _, ok := SigSchemeCost(scheme, 0); ok {
+			require.True(t, covered[scheme], "%s has no expected cost", scheme)
+		}
 	}
 	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1710}, Ed25519SigCost(0))
 	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1902}, Ed25519SigCost(4096))

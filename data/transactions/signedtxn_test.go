@@ -315,7 +315,9 @@ func TestSignedTxnFeeFactorSigCost(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	require.True(t, proto.SigCostPricingEnabled())
 	txn := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeMLDSA44).txn
-	// The note's length prefix has the same size for any of these lengths.
+	// FeeFactor does not check WellFormed, so a note longer than any protocol
+	// allows stands for fields, such as application arguments, of the same
+	// length. Its length prefix has the same size for any of these lengths.
 	txn.Note = make([]byte, 5000)
 	txn.Note = make([]byte, 5000+5504-len(crypto.HashRep(txn)))
 	for _, tc := range []struct {
