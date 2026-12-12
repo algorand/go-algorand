@@ -19,6 +19,9 @@ package transactions
 import (
 	"bytes"
 	"errors"
+	"math"
+
+	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
@@ -81,6 +84,50 @@ func (args LogicSigArgs) Len() int {
 	size := 0
 	for _, arg := range args {
 		size += len(arg)
+	}
+	return size
+}
+
+// encodedLogicSigArgsLen counts the payload bytes for fee accounting without
+// copying the arguments. Block evaluation can count fees before verification
+// finishes, so inputs rejected by DecodeLogicSigArgs must contribute zero.
+func encodedLogicSigArgsLen(encoded []byte) int {
+	if len(encoded) == 0 {
+		return 0
+	}
+	count, _, rest, err := msgp.ReadArrayHeaderBytes(encoded)
+	if err != nil || count == 0 || count > EvalMaxArgs {
+		return 0
+	}
+	var header [msgp.ArrayHeaderSize]byte
+	if !bytes.HasPrefix(encoded, msgp.AppendArrayHeader(header[:0], uint32(count))) {
+		return 0
+	}
+
+	size := 0
+	for range count {
+		switch msgp.NextType(rest) {
+		case msgp.NilType:
+			rest = rest[1:]
+		case msgp.BinType:
+			arg, tail, err := msgp.ReadBytesZC(rest)
+			if err != nil || len(arg) > MaxLogicSigArgSize {
+				return 0
+			}
+			// AppendBytes uses the shortest bin header that fits the payload.
+			headerSize := len(rest) - len(tail) - len(arg)
+			if (headerSize == 3 && len(arg) <= math.MaxUint8) ||
+				(headerSize == 5 && len(arg) <= math.MaxUint16) {
+				return 0
+			}
+			size += len(arg)
+			rest = tail
+		default:
+			return 0
+		}
+	}
+	if len(rest) != 0 {
+		return 0
 	}
 	return size
 }

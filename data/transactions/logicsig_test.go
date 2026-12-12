@@ -17,6 +17,8 @@
 package transactions
 
 import (
+	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,6 +29,52 @@ import (
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
+
+func TestEncodedLogicSigArgsLen(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	many := make(LogicSigArgs, EvalMaxArgs+1)
+	many[0] = []byte{1}
+	canonical := EncodeLogicSigArgs(LogicSigArgs{{1, 2, 3}})
+	binSizes := LogicSigArgs{make([]byte, math.MaxUint8), make([]byte, math.MaxUint8+1), make([]byte, MaxLogicSigArgSize)}
+	const invalid = -1
+	for _, test := range []struct {
+		name    string
+		encoded []byte
+		want    int
+	}{
+		{"no args", nil, 0},
+		{"nil and empty args", EncodeLogicSigArgs(LogicSigArgs{nil, {}, {1}}), 1},
+		{"bin8 and bin16", EncodeLogicSigArgs(binSizes), binSizes.Len()},
+		{"largest fixarray", EncodeLogicSigArgs(many[:15]), 1},
+		{"smallest array16", EncodeLogicSigArgs(many[:16]), 1},
+		{"maximum count", EncodeLogicSigArgs(many[:EvalMaxArgs]), 1},
+		{"too many args", EncodeLogicSigArgs(many), invalid},
+		{"oversized arg", EncodeLogicSigArgs(LogicSigArgs{make([]byte, MaxLogicSigArgSize+1)}), invalid},
+		{"nonminimal array16", append([]byte{0xdc, 0, 1}, canonical[1:]...), invalid},
+		{"nonminimal array32", append([]byte{0xdd, 0, 0, 0, 1}, canonical[1:]...), invalid},
+		{"nonminimal bin16", []byte{0x91, 0xc5, 0, 1, 1}, invalid},
+		{"nonminimal bin32", append([]byte{0x91, 0xc6, 0, 0, 1, 0}, binSizes[1]...), invalid},
+		{"map", []byte{0x81, 0xc0, 0xc4, 1, 1}, invalid},
+		{"string arg", []byte{0x91, 0xa1, 'a'}, invalid},
+		{"array arg", []byte{0x91, 0x91, 1}, invalid},
+		{"truncated payload", canonical[:len(canonical)-1], invalid},
+		{"missing second arg", append([]byte{0x92}, canonical[1:]...), invalid},
+		{"trailing data", append(slices.Clone(canonical), 0), invalid},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			decoded, err := DecodeLogicSigArgs(test.encoded)
+			if test.want == invalid {
+				require.Error(t, err)
+				require.Zero(t, encodedLogicSigArgsLen(test.encoded))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.want, decoded.Len())
+			require.Equal(t, decoded.Len(), encodedLogicSigArgsLen(test.encoded))
+		})
+	}
+}
 
 func TestLogicSigBlankAndHasProgram(t *testing.T) {
 	partitiontest.PartitionTest(t)
