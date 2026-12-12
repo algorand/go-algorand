@@ -348,7 +348,7 @@ func msigInfoToMsig(multisigInfo libgoal.MultisigInfo) (msig transactions.Multis
 		}
 		pks = append(pks, crypto.PublicKey(addr))
 	}
-	msig = transactions.MultisigPreimageFromPKs(multisigInfo.Version, multisigInfo.Threshold, pks)
+	msig = transactions.MultisigPreimageFromPKs(multisigInfo.Version, uint64(multisigInfo.Threshold), pks)
 	return
 }
 

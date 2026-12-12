@@ -46,10 +46,12 @@ var (
 type SaltedKeySig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Scheme    protocol.SigScheme `codec:"sch"`
-	Salt      basics.AddressSalt `codec:"slt"`
-	PublicKey []byte             `codec:"pk,allocbound=maxSigSchemePublicKeySize()"`
-	Signature []byte             `codec:"sig,allocbound=maxSigSchemeSignatureSize()"`
+	Scheme protocol.SigScheme `codec:"sch"`
+	Salt   basics.AddressSalt `codec:"slt"`
+	// swagger:strfmt byte
+	PublicKey []byte `codec:"pk,allocbound=maxSigSchemePublicKeySize()"`
+	// swagger:strfmt byte
+	Signature []byte `codec:"sig,allocbound=maxSigSchemeSignatureSize()"`
 }
 
 // Blank returns true if the salted-key signature envelope is absent.

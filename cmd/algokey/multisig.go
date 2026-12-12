@@ -155,14 +155,14 @@ var appendAuthAddrCmd = &cobra.Command{
 			pks[i] = crypto.PublicKey(addr)
 		}
 
-		addr, err := transactions.MultisigAddrGen(1, uint8(threshold), pks)
+		addr, err := transactions.MultisigAddrGen(1, threshold, pks)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Cannot generate multisig addr: %v\n", err)
 			os.Exit(1)
 		}
 
 		// Generate the multisig and assign to the txn
-		stxn.Msig = transactions.MultisigPreimageFromPKs(1, uint8(threshold), pks)
+		stxn.Msig = transactions.MultisigPreimageFromPKs(1, threshold, pks)
 
 		// Append the signer since it's a rekey txn
 		if basics.Address(addr) == stxn.Txn.Sender {

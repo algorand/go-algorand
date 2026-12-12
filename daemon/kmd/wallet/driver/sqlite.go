@@ -1001,7 +1001,7 @@ func (sw *SQLiteWallet) DeleteKey(addr crypto.Digest, pw []byte) (err error) {
 // ImportMultisigAddr imports a multisig address, taking in version, threshold,
 // and public keys
 func (sw *SQLiteWallet) ImportMultisigAddr(version, threshold uint8, pks []crypto.PublicKey) (addr crypto.Digest, err error) {
-	addr, err = transactions.MultisigAddrGen(version, threshold, pks)
+	addr, err = transactions.MultisigAddrGen(version, uint64(threshold), pks)
 	if err != nil {
 		return
 	}
@@ -1051,7 +1051,7 @@ func (sw *SQLiteWallet) LookupMultisigPreimage(addr crypto.Digest) (version, thr
 	}
 
 	// Sanity check: make sure the preimage is correct
-	addr2, err := transactions.MultisigAddrGen(uint8(versionCandidate), uint8(thresholdCandidate), pksCandidate)
+	addr2, err := transactions.MultisigAddrGen(uint8(versionCandidate), uint64(thresholdCandidate), pksCandidate)
 	if addr2 != addr {
 		err = errTampering
 		return
@@ -1180,7 +1180,7 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 		return
 	}
 
-	if partial.Version == 0 && partial.Threshold == 0 && len(partial.Subsigs) == 0 {
+	if partial.MsgIsZero() {
 		// We weren't given a partial multisig, so create a new one
 
 		// Look up the preimage in the database
@@ -1208,7 +1208,7 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 
 		// Sign the transaction
 		from := crypto.Digest(tx.Src())
-		sig, err = transactions.MultisigSign(tx, from, version, threshold, pks, *secrets)
+		sig, err = transactions.MultisigSign(tx, from, version, uint64(threshold), pks, *secrets)
 		return
 	}
 
@@ -1271,7 +1271,7 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 		return
 	}
 
-	if partial.Version == 0 && partial.Threshold == 0 && len(partial.Subsigs) == 0 {
+	if partial.MsgIsZero() {
 		// We weren't given a partial multisig, so create a new one
 
 		// Look up the preimage in the database
@@ -1300,9 +1300,9 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 		// Sign the program
 		from := src
 		if useLegacyMsig {
-			sig, err = transactions.MultisigSign(logic.Program(data), from, version, threshold, pks, *secrets)
+			sig, err = transactions.MultisigSign(logic.Program(data), from, version, uint64(threshold), pks, *secrets)
 		} else {
-			sig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: from, Program: data}, from, version, threshold, pks, *secrets)
+			sig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: from, Program: data}, from, version, uint64(threshold), pks, *secrets)
 		}
 		return
 	}
