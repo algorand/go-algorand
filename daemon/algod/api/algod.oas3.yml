@@ -3311,6 +3311,22 @@
         },
         "type": "object"
       },
+      "LogicSigDelegationType": {
+        "description": "The kind of signature that delegates an account's authority to a LogicSig program.",
+        "enum": [
+          "sig",
+          "msig",
+          "lmsig",
+          "pqsig"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "An Ed25519 signature of the program.",
+          "A multisignature of the program. Consensus no longer accepts it; lmsig replaces it.",
+          "A multisignature of the program and the multisig address, so that it cannot delegate another address with the same members.",
+          "A salted-key signature of the program and the delegating address."
+        ]
+      },
       "LogicSignature": {
         "description": "LogicSig program and optional delegation signature.",
         "properties": {
@@ -3351,7 +3367,14 @@
             "x-go-name": "Signature"
           }
         },
-        "type": "object"
+        "type": "object",
+        "x-algorand-exclusive": {
+          "description": "The signature that delegates the authority of the account that signed it to the program, if any. A LogicSig carries at most one; without one, the program is the account, whose address is the program's hash.",
+          "kinds": {
+            "$ref": "#/components/schemas/LogicSigDelegationType"
+          },
+          "name": "Delegation"
+        }
       },
       "MerkleArrayProof": {
         "description": "Merkle array proof structure.",
@@ -4845,7 +4868,42 @@
             "x-go-type": "basics.AssetIndex"
           }
         },
-        "type": "object"
+        "type": "object",
+        "x-algorand-exclusive": {
+          "description": "The resource that the entry references. An entry references at most one; an empty entry adds box quota.",
+          "kinds": {
+            "$ref": "#/components/schemas/ResourceRefType"
+          },
+          "name": "Resource"
+        }
+      },
+      "ResourceRefType": {
+        "description": "The kind of resource that an access list entry references.",
+        "enum": [
+          "d",
+          "s",
+          "p",
+          "h",
+          "l",
+          "b"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "An account.",
+          "An asset.",
+          "An application.",
+          "An account's holding of an asset.",
+          "An account's local state in an application.",
+          "An application's box."
+        ],
+        "x-enum-varnames": [
+          "Address",
+          "Asset",
+          "App",
+          "Holding",
+          "Locals",
+          "Box"
+        ]
       },
       "ResponseFormat": {
         "description": "The encoding of a response body.",

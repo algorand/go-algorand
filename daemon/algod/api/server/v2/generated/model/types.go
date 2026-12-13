@@ -32,6 +32,14 @@ const (
 	JsonResponseFormatJson JsonResponseFormat = "json"
 )
 
+// Defines values for LogicSigDelegationType.
+const (
+	LogicSigDelegationTypeLmsig LogicSigDelegationType = "lmsig"
+	LogicSigDelegationTypeMsig  LogicSigDelegationType = "msig"
+	LogicSigDelegationTypePqsig LogicSigDelegationType = "pqsig"
+	LogicSigDelegationTypeSig   LogicSigDelegationType = "sig"
+)
+
 // Defines values for PeerStatusConnectionType.
 const (
 	PeerStatusConnectionTypeInbound  PeerStatusConnectionType = "inbound"
@@ -48,6 +56,16 @@ const (
 const (
 	ProofHashTypeSha256    ProofHashType = "sha256"
 	ProofHashTypeSha512256 ProofHashType = "sha512_256"
+)
+
+// Defines values for ResourceRefType.
+const (
+	ResourceRefTypeAddress ResourceRefType = "d"
+	ResourceRefTypeApp     ResourceRefType = "p"
+	ResourceRefTypeAsset   ResourceRefType = "s"
+	ResourceRefTypeBox     ResourceRefType = "b"
+	ResourceRefTypeHolding ResourceRefType = "h"
+	ResourceRefTypeLocals  ResourceRefType = "l"
 )
 
 // Defines values for ResponseFormat.
@@ -1202,6 +1220,9 @@ type LocalsRef struct {
 	App *uint64 `json:"p,omitempty"`
 }
 
+// LogicSigDelegationType The kind of signature that delegates an account's authority to a LogicSig program.
+type LogicSigDelegationType string
+
 // LogicSignature LogicSig program and optional delegation signature.
 type LogicSignature struct {
 	// Args Arguments passed to the LogicSig program.
@@ -2047,6 +2068,9 @@ type ResourceRef struct {
 	// Asset Asset index.
 	Asset *basics.AssetIndex `json:"s,omitempty"`
 }
+
+// ResourceRefType The kind of resource that an access list entry references.
+type ResourceRefType string
 
 // ResponseFormat The encoding of a response body.
 type ResponseFormat string

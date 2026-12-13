@@ -800,19 +800,65 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 		acctSigSchema := nestedMap(t, oas3, "components", "schemas", "SigType")
 		require.Equal(t, expected, enumStrings(t, acctSigSchema), "SigType enum out of sync with transactions.SignedTxn")
 	})
+
+	t.Run("LogicSigDelegationType", func(t *testing.T) {
+		lsigFields := make(map[string]reflect.Type)
+		collectWireFields(reflect.TypeFor[transactions.LogicSig](), "codec", lsigFields)
+		var expected []string
+		for tag := range lsigFields {
+			if tag == "l" || tag == "arg" {
+				continue
+			}
+			expected = append(expected, tag)
+		}
+		slices.Sort(expected)
+
+		schema := nestedMap(t, oas3, "components", "schemas", "LogicSigDelegationType")
+		require.Equal(t, expected, enumStrings(t, schema), "LogicSigDelegationType enum out of sync with transactions.LogicSig")
+	})
+
+	t.Run("ResourceRefType", func(t *testing.T) {
+		// Each value is a field's codec tag, and its x-enum-varnames entry is the field's name.
+		rr := reflect.TypeFor[transactions.ResourceRef]()
+		expected := map[string]string{}
+		for i := 0; i < rr.NumField(); i++ {
+			f := rr.Field(i)
+			if f.IsExported() {
+				expected[strings.Split(f.Tag.Get("codec"), ",")[0]] = f.Name
+			}
+		}
+		schema := nestedMap(t, oas3, "components", "schemas", "ResourceRefType")
+		values, ok := schema["enum"].([]any)
+		require.True(t, ok)
+		names, ok := schema["x-enum-varnames"].([]any)
+		require.True(t, ok, "ResourceRefType needs x-enum-varnames")
+		require.Len(t, names, len(values))
+		got := map[string]string{}
+		for i, v := range values {
+			got[v.(string)] = names[i].(string)
+		}
+		require.Equal(t, expected, got, "ResourceRefType enum out of sync with transactions.ResourceRef")
+	})
 }
 
 // TestOpenAPIExclusiveProperties checks that x-algorand-exclusive marks exactly the property sets
 // of which a valid structure sets at most one, and that the enum its kinds reference lists
-// properties of the schema. TestOpenAPIEnumsInSync checks that SigType lists the signature fields
-// of transactions.SignedTxn, which checkTxnSigTypeCounts in data/transactions/verify allows at
-// most one of.
+// properties of the schema. TestOpenAPIEnumsInSync checks the enums against the Go structs:
+// SigType lists the signature fields of transactions.SignedTxn, which checkTxnSigTypeCounts in
+// data/transactions/verify allows at most one of; LogicSigDelegationType the delegation fields
+// of transactions.LogicSig, which logicSigSanityCheckBatchPrep allows at most one of; and
+// ResourceRefType the fields of transactions.ResourceRef, which ResourceRef.wellFormed allows
+// at most one of.
 func TestOpenAPIExclusiveProperties(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	oas3 := loadSpecJSON(t, "algod.oas3.yml")
-	expected := map[string]string{"SignedTransaction": "#/components/schemas/SigType"}
+	expected := map[string]string{
+		"LogicSignature":    "#/components/schemas/LogicSigDelegationType",
+		"ResourceRef":       "#/components/schemas/ResourceRefType",
+		"SignedTransaction": "#/components/schemas/SigType",
+	}
 	schemas := nestedMap(t, oas3, "components", "schemas")
 	found := map[string]string{}
 	for name, raw := range schemas {
