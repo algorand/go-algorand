@@ -59,7 +59,7 @@ func setupDHTHosts(t *testing.T, numHosts int) []*dht.IpfsDHT {
 		bootstrapPeers = append(bootstrapPeers, peer.AddrInfo{ID: h.ID(), Addrs: h.Addrs()})
 	}
 	for _, h := range hosts {
-		ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return bootstrapPeers })
+		ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return bootstrapPeers })
 		require.NoError(t, err)
 		// this is a workaround for the following issue
 		// "failed to negotiate security protocol: error reading handshake message: noise: message is too short"
@@ -120,7 +120,7 @@ func setupCapDiscovery(t *testing.T, numHosts int, numBootstrapPeers int) []*Cap
 			})
 			bp = bp[:numBootstrapPeers]
 		}
-		ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return bp })
+		ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return bp })
 		require.NoError(t, err)
 		// this is a workaround for the following issue
 		// "failed to negotiate security protocol: error reading handshake message: noise: message is too short"
@@ -337,7 +337,7 @@ func TestCapabilities_NoPeers(t *testing.T) {
 	require.NoError(t, err)
 	defer h.Close()
 
-	ht, err := algodht.MakeDHT(context.Background(), h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
+	ht, err := algodht.MakeDHT(h, "devtestnet", cfg, func() []peer.AddrInfo { return nil })
 	require.NoError(t, err)
 	err = ht.Bootstrap(context.Background())
 	require.NoError(t, err)

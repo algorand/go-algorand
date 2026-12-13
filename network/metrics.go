@@ -17,9 +17,12 @@
 package network
 
 import (
+	"time"
+
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/peer"
 	p2proto "github.com/libp2p/go-libp2p/core/protocol"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/algorand/go-algorand/network/p2p"
 	"github.com/algorand/go-algorand/protocol"
@@ -130,11 +133,11 @@ var _ = pubsub.RawTracer(pubsubMetricsTracer{})
 // pubsubMetricsTracer is a tracer for pubsub events used to track metrics.
 type pubsubMetricsTracer struct{}
 
-// AddPeer is invoked when a new peer is added.
-func (t pubsubMetricsTracer) AddPeer(p peer.ID, proto p2proto.ID) {}
+// OnNewOutboundStream is invoked when a new outbound stream is opened.
+func (t pubsubMetricsTracer) OnNewOutboundStream(p peer.ID, proto p2proto.ID) {}
 
-// RemovePeer is invoked when a peer is removed.
-func (t pubsubMetricsTracer) RemovePeer(p peer.ID) {}
+// OnClosedOutboundStream is invoked when an outbound stream is closed.
+func (t pubsubMetricsTracer) OnClosedOutboundStream(p peer.ID) {}
 
 // Join is invoked when a new topic is joined
 func (t pubsubMetricsTracer) Join(topic string) {}
@@ -197,12 +200,12 @@ func (t pubsubMetricsTracer) RecvRPC(rpc *pubsub.RPC) {
 		}
 	}
 	// service gossipsub traffic = networkP2PGossipSubReceivedBytesTotal - networkP2PReceivedBytesByTag_TX
-	networkP2PGossipSubReceivedBytesTotal.AddUint64(uint64(rpc.Size()), nil)
+	networkP2PGossipSubReceivedBytesTotal.AddUint64(uint64(proto.Size(&rpc.RPC)), nil)
 }
 
 // SendRPC is invoked when a RPC is sent.
 func (t pubsubMetricsTracer) SendRPC(rpc *pubsub.RPC, p peer.ID) {
-	networkP2PGossipSubSentBytesTotal.AddUint64(uint64(rpc.Size()), nil)
+	networkP2PGossipSubSentBytesTotal.AddUint64(uint64(proto.Size(&rpc.RPC)), nil)
 	for i := range rpc.GetPublish() {
 		if rpc.Publish[i] != nil && rpc.Publish[i].Topic != nil {
 			switch *rpc.Publish[i].Topic {
@@ -213,6 +216,10 @@ func (t pubsubMetricsTracer) SendRPC(rpc *pubsub.RPC, p peer.ID) {
 			}
 		}
 	}
+}
+
+// SendRPCCompleted is invoked when a RPC has been handed off to the transport.
+func (t pubsubMetricsTracer) SendRPCCompleted(rpc *pubsub.RPC, p peer.ID, writeDuration time.Duration) {
 }
 
 // DropRPC is invoked when an outbound RPC is dropped, typically because of a queue full.
