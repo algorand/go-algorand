@@ -2310,6 +2310,7 @@
         ],
         "description": "Block header data and optional payset of transactions.",
         "type": "object",
+        "x-algorand-consensus": true,
         "x-algorand-format": "BlockHeader"
       },
       "BlockCertificate": {
@@ -2355,6 +2356,7 @@
           }
         },
         "type": "object",
+        "x-algorand-consensus": true,
         "x-algorand-format": "BlockCertificate",
         "x-algorand-lossy-json": true
       },
@@ -4849,6 +4851,7 @@
           "txn"
         ],
         "type": "object",
+        "x-algorand-consensus": true,
         "x-algorand-format": "SignedTransaction"
       },
       "SignedTransactionInBlock": {
@@ -5564,11 +5567,36 @@
             "x-go-name": "ApplicationArgs"
           },
           "apan": {
-            "description": "OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).",
+            "description": "What the application call does besides running the approval program.",
+            "enum": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
             "format": "uint64",
             "type": "integer",
             "x-algorand-format": "OnCompletion",
-            "x-go-name": "OnCompletion"
+            "x-enum-descriptions": [
+              "Only run the approval program.",
+              "Opt the sender in to the application, allocating its local state.",
+              "Opt the sender out of the application, deleting its local state.",
+              "Run the clear state program instead, and delete the sender's local state whatever it returns.",
+              "Replace the application's programs with the transaction's.",
+              "Delete the application."
+            ],
+            "x-enum-varnames": [
+              "NoOp",
+              "OptIn",
+              "CloseOut",
+              "ClearState",
+              "UpdateApplication",
+              "DeleteApplication"
+            ],
+            "x-go-name": "OnCompletion",
+            "x-go-type": "transactions.OnCompletion"
           },
           "apap": {
             "description": "Approval program bytecode.",

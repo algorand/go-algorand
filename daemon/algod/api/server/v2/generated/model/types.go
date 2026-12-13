@@ -5,6 +5,7 @@ package model
 
 import (
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/transactions"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -2581,8 +2582,8 @@ type Transaction struct {
 	// ApplicationArgs Application call arguments.
 	ApplicationArgs *[][]byte `json:"apaa,omitempty"`
 
-	// OnCompletion OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).
-	OnCompletion *uint64 `json:"apan,omitempty"`
+	// OnCompletion What the application call does besides running the approval program.
+	OnCompletion *transactions.OnCompletion `json:"apan,omitempty"`
 
 	// ApprovalProgram Approval program bytecode.
 	ApprovalProgram *[]byte `json:"apap,omitempty"`

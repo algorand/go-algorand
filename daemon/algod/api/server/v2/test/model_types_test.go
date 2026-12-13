@@ -291,6 +291,7 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 		return
 	case wireOnCompletionType:
 		require.Equal(t, "OnCompletion", schema["x-algorand-format"], "%s: transactions.OnCompletion needs x-algorand-format OnCompletion", path)
+		verifyOnCompletionEnum(t, schema, path)
 		return
 	}
 	if srcType == wireMicroAlgosType || isWireTextMarshaler(srcType) || isByteSliceOrArray(srcType) {
@@ -330,8 +331,30 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 	}
 }
 
+// verifyOnCompletionEnum checks that the schema of a transactions.OnCompletion lists every
+// OnCompletion constant, in order, in enum, with its name (the constant's name without "OC") in
+// x-enum-varnames and a description in x-enum-descriptions, so that SDKs can name the values.
+func verifyOnCompletionEnum(t *testing.T, schema map[string]any, path string) {
+	t.Helper()
+	var values, names []any
+	for oc := transactions.OnCompletion(0); ; oc++ {
+		name := oc.String()
+		if strings.HasPrefix(name, "OnCompletion(") {
+			break
+		}
+		values = append(values, float64(oc))
+		names = append(names, strings.TrimSuffix(name, "OC"))
+	}
+	require.Equal(t, values, schema["enum"], "%s: enum must list the OnCompletion constants", path)
+	require.Equal(t, names, schema["x-enum-varnames"], "%s: x-enum-varnames must name the OnCompletion constants", path)
+	descriptions, ok := schema["x-enum-descriptions"].([]any)
+	require.True(t, ok, "%s: OnCompletion needs x-enum-descriptions", path)
+	require.Len(t, descriptions, len(values), "%s: x-enum-descriptions must describe each OnCompletion constant", path)
+}
+
 // TestOpenAPIProtocolHints checks the address, block hash, and map key hints of the schemas
-// that describe protocol and node structs against the structs.
+// that describe protocol and node structs against the structs, and that x-algorand-consensus
+// marks exactly the structures fixed by consensus.
 func TestOpenAPIProtocolHints(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -341,21 +364,36 @@ func TestOpenAPIProtocolHints(t *testing.T) {
 		schema  string
 		srcType reflect.Type
 		tagKey  string
+		// consensus is true for the structures fixed by consensus, whose encoding can only gain
+		// fields because nodes must keep decoding old blocks. A node's own structures, such as
+		// LedgerStateDelta, can change.
+		consensus bool
 	}{
-		{"SignedTransaction", reflect.TypeFor[transactions.SignedTxn](), "codec"},
-		{"Genesis", reflect.TypeFor[bookkeeping.Genesis](), "codec"},
-		{"Block", reflect.TypeFor[bookkeeping.Block](), "codec"},
-		{"BlockHeader", reflect.TypeFor[bookkeeping.BlockHeader](), "codec"},
-		{"BlockCertificate", reflect.TypeFor[agreement.Certificate](), "codec"},
-		{"LedgerStateDelta", reflect.TypeFor[ledgercore.StateDelta](), "codec"},
-		{"NodeConfig", reflect.TypeFor[config.Local](), "json"},
+		{"SignedTransaction", reflect.TypeFor[transactions.SignedTxn](), "codec", true},
+		{"Genesis", reflect.TypeFor[bookkeeping.Genesis](), "codec", false},
+		{"Block", reflect.TypeFor[bookkeeping.Block](), "codec", true},
+		{"BlockHeader", reflect.TypeFor[bookkeeping.BlockHeader](), "codec", false},
+		{"BlockCertificate", reflect.TypeFor[agreement.Certificate](), "codec", true},
+		{"LedgerStateDelta", reflect.TypeFor[ledgercore.StateDelta](), "codec", false},
+		{"NodeConfig", reflect.TypeFor[config.Local](), "json", false},
 	}
+	consensus := map[string]bool{}
 	for _, tc := range cases {
+		if tc.consensus {
+			consensus[tc.schema] = true
+		}
 		t.Run(tc.schema, func(t *testing.T) {
 			t.Parallel()
 			schema := nestedMap(t, spec, "components", "schemas", tc.schema)
 			verifySpecHints(t, spec, schema, tc.srcType, tc.tagKey, tc.schema, make(map[reflect.Type]bool))
 		})
+	}
+	for name, raw := range nestedMap(t, spec, "components", "schemas") {
+		schema, ok := raw.(map[string]any)
+		require.True(t, ok)
+		marked, has := schema["x-algorand-consensus"]
+		require.True(t, !has || marked == true, "%s: x-algorand-consensus must be true or absent", name)
+		require.Equal(t, consensus[name], has, "%s: x-algorand-consensus must mark exactly the structures fixed by consensus", name)
 	}
 }
 
