@@ -9,6 +9,7 @@
         "schema": {
           "pattern": "[A-Z0-9]{58}",
           "type": "string",
+          "x-algorand-format": "Address",
           "x-go-type": "basics.Address"
         },
         "x-go-type": "basics.Address"
@@ -150,30 +151,6 @@
               ],
               "type": "object"
             }
-          },
-          "application/msgpack": {
-            "schema": {
-              "properties": {
-                "app-local-state": {
-                  "$ref": "#/components/schemas/ApplicationLocalState",
-                  "description": "\\[appl\\] the application local data stored in this account.\n\nThe raw account uses `AppLocalState` for this type."
-                },
-                "created-app": {
-                  "$ref": "#/components/schemas/ApplicationParams",
-                  "description": "\\[appp\\] parameters of the application created by this account including app global data.\n\nThe raw account uses `AppParams` for this type."
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
           }
         },
         "description": "AccountApplicationResponse describes the account's application local state and global state (AppLocalState and AppParams, if either exists) for a specific application ID. Global state will only be returned if the provided address is the application's creator."
@@ -234,30 +211,6 @@
               ],
               "type": "object"
             }
-          },
-          "application/msgpack": {
-            "schema": {
-              "properties": {
-                "asset-holding": {
-                  "$ref": "#/components/schemas/AssetHolding",
-                  "description": "\\[asset\\] Details about the asset held by this account.\n\nThe raw account uses `AssetHolding` for this type."
-                },
-                "created-asset": {
-                  "$ref": "#/components/schemas/AssetParams",
-                  "description": "\\[apar\\] parameters of the asset created by this account.\n\nThe raw account uses `AssetParams` for this type."
-                },
-                "round": {
-                  "description": "The round for which this information is relevant.",
-                  "format": "uint64",
-                  "type": "integer",
-                  "x-go-type": "basics.Round"
-                }
-              },
-              "required": [
-                "round"
-              ],
-              "type": "object"
-            }
           }
         },
         "description": "AccountAssetResponse describes the account's asset holding and asset parameters (if either exist) for a specific asset ID. Asset parameters will only be returned if the provided address is the asset's creator."
@@ -296,11 +249,6 @@
       "AccountResponse": {
         "content": {
           "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Account"
-            }
-          },
-          "application/msgpack": {
             "schema": {
               "$ref": "#/components/schemas/Account"
             }
@@ -1201,7 +1149,8 @@
         "properties": {
           "address": {
             "description": "the account public key",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "amount": {
             "description": "\\[algo\\] total number of MicroAlgos in the account",
@@ -1507,7 +1456,8 @@
         "description": "Application state delta.",
         "properties": {
           "address": {
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "delta": {
             "$ref": "#/components/schemas/StateDelta"
@@ -1984,11 +1934,13 @@
         "properties": {
           "clawback": {
             "description": "\\[c\\] Address of account used to clawback holdings of this asset.  If empty, clawback is not permitted.",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "creator": {
             "description": "The address that created this asset. This is the address where the parameters for this asset can be found, and also the address where unwanted asset units can be sent in the worst case.",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "decimals": {
             "description": "\\[dc\\] The number of digits to use after the decimal point when displaying this asset. If 0, the asset is not divisible. If 1, the base unit of the asset is in tenths. If 2, the base unit of the asset is in hundredths, and so on. This value must be between 0 and 19 (inclusive).",
@@ -2003,11 +1955,13 @@
           },
           "freeze": {
             "description": "\\[f\\] Address of account used to freeze holdings of this asset.  If empty, freezing is not permitted.",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "manager": {
             "description": "\\[m\\] Address of account used to manage the keys of this asset and to destroy it.",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "metadata-hash": {
             "description": "\\[am\\] A commitment to some unspecified asset metadata. The format of this metadata is up to the application.",
@@ -2027,7 +1981,8 @@
           },
           "reserve": {
             "description": "\\[r\\] Address of account holding reserve (non-minted) units of this asset.",
-            "type": "string"
+            "type": "string",
+            "x-algorand-format": "Address"
           },
           "total": {
             "description": "\\[t\\] The total number of units of this asset.",
@@ -2392,6 +2347,7 @@
           "prev": {
             "description": "Previous block hash.",
             "type": "string",
+            "x-algorand-format": "BlockHash",
             "x-go-name": "PreviousBlockHash"
           },
           "prev512": {
@@ -2450,6 +2406,7 @@
             },
             "description": "State proof tracking data keyed by state proof type.",
             "type": "object",
+            "x-algorand-key-format": "uint64",
             "x-go-name": "StateProofTracking"
           },
           "tc": {
@@ -2672,6 +2629,7 @@
           "prev": {
             "description": "Previous block hash.",
             "type": "string",
+            "x-algorand-format": "BlockHash",
             "x-go-name": "PreviousBlockHash"
           },
           "prev512": {
@@ -2730,6 +2688,7 @@
             },
             "description": "State proof tracking data keyed by state proof type.",
             "type": "object",
+            "x-algorand-key-format": "uint64",
             "x-go-name": "StateProofTracking"
           },
           "tc": {
@@ -3093,6 +3052,7 @@
         "properties": {
           "addr": {
             "type": "string",
+            "x-algorand-format": "Address",
             "x-go-name": "Address"
           },
           "comment": {
@@ -3327,7 +3287,8 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "x-algorand-key-format": "uint64"
           },
           "Hdr": {
             "anyOf": [
@@ -3350,6 +3311,7 @@
               "object",
               "null"
             ],
+            "x-algorand-key-format": "string",
             "x-algorand-lossy-json": true,
             "x-go-name": "KVMods"
           },
@@ -3375,7 +3337,8 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "x-algorand-key-format": "bytes"
           },
           "Txleases": {
             "additionalProperties": {
@@ -3388,6 +3351,7 @@
               "object",
               "null"
             ],
+            "x-algorand-key-format": "object",
             "x-algorand-lossy-json": true
           }
         },
@@ -4143,7 +4107,8 @@
               "type": "boolean"
             },
             "description": "PriorityPeers specifies peer IP addresses that should always get outgoing broadcast messages from this node.",
-            "type": "object"
+            "type": "object",
+            "x-algorand-key-format": "string"
           },
           "ProposalAssemblyTime": {
             "description": "ProposalAssemblyTime is the max amount of time to spend on generating a proposal block. (in nanoseconds).",
@@ -4600,6 +4565,7 @@
             },
             "description": "Local state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
             "type": "object",
+            "x-algorand-key-format": "string",
             "x-algorand-lossy-json": true,
             "x-go-name": "KeyValue"
           }
@@ -4645,6 +4611,7 @@
             },
             "description": "Global state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
             "type": "object",
+            "x-algorand-key-format": "string",
             "x-algorand-lossy-json": true,
             "x-go-name": "GlobalState"
           },
@@ -4793,6 +4760,7 @@
             },
             "description": "Revealed signatures and participants keyed by position.",
             "type": "object",
+            "x-algorand-key-format": "uint64",
             "x-go-name": "Reveals"
           },
           "v": {
@@ -6235,6 +6203,7 @@
             },
             "description": "Global state deltas keyed by state key. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
             "type": "object",
+            "x-algorand-key-format": "string",
             "x-algorand-lossy-json": true,
             "x-go-name": "GlobalDelta"
           },
@@ -6251,10 +6220,12 @@
               "additionalProperties": {
                 "$ref": "#/components/schemas/ValueDelta"
               },
-              "type": "object"
+              "type": "object",
+              "x-algorand-key-format": "string"
             },
             "description": "Local state deltas keyed by account offset. Lossy in JSON: inner state keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
             "type": "object",
+            "x-algorand-key-format": "uint64",
             "x-algorand-lossy-json": true,
             "x-go-name": "LocalDeltas"
           },

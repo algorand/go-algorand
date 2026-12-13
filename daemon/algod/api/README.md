@@ -63,3 +63,15 @@ The 2.0 spec is consumed by SDK generators, so it keeps the legacy 2.0 spec's sh
 * `ALGOD_LEGACY_OVERRIDES` sets or removes keys at JSON pointers in the 2.0 output for the remaining differences: a few legacy descriptions and types (such as simulate request transactions being `type: string, format: json`), integer formats that do not follow the rule above, an `enum` the legacy spec did not have, and the `tags: ["private"]` that keep SDK generators from emitting models used only by private endpoints. An override that no longer changes its target fails the conversion instead of lingering.
 
 The 2.0 paths are emitted in the 3.1 spec's sorted order, which sets the method order of generated SDK clients.
+
+## Encoding hints
+
+Some values encode differently in JSON and msgpack, which the JSON Schema types alone cannot describe. The 3.1 spec marks them for client generators that read it directly:
+
+* `x-algorand-format: Address` marks a string holding an account address: base32 with a checksum in JSON. Protocol structures encode a `basics.Address` as its 32 raw bytes in msgpack.
+* `x-algorand-format: BlockHash` marks a `bookkeeping.BlockHash`: `blk-` followed by base32 in JSON, and 32 raw bytes in msgpack.
+* `x-algorand-key-format` gives the Go key type of a map (`additionalProperties`). JSON object keys are always strings, while msgpack keeps the Go type: `uint64` (decimal strings in JSON), `string` (a Go string, which may hold arbitrary bytes), `bytes` (a byte array, such as a digest), or `object` (a struct).
+
+`TestOpenAPIProtocolHints` checks these hints against the Go types of the protocol and node structs. The address hints on REST models that the legacy 2.0 spec typed as plain strings are removed from **algod.oas2.json** by `ALGOD_LEGACY_OVERRIDES`, since SDK generators map the hint to an address type.
+
+Responses list `application/msgpack` only when the msgpack body has the documented schema. The account information endpoints accept `format=msgpack` but then return `basics.AccountData` (`ledgercore.AccountData` with `exclude=all`), `AccountAssetModel`, or `AccountApplicationModel`, so their responses document JSON only.

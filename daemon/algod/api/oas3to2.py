@@ -131,6 +131,18 @@ ALGOD_LEGACY_OVERRIDES = {
     "/definitions/LightBlockHeaderProof/properties/treedepth": {"format": None},
     "/definitions/PendingTransactionResponse/properties/close-rewards": {"format": None},
     "/responses/PendingTransactionsResponse/schema/properties/total-transactions": {"format": None},
+    # Addresses the legacy spec typed as plain strings. SDK generators map the Address hint to
+    # an address type, which would change the generated field types.
+    "/definitions/Account/properties/address": {"x-algorand-format": None},
+    "/definitions/AccountStateDelta/properties/address": {"x-algorand-format": None},
+    "/definitions/AssetParams/properties/clawback": {"x-algorand-format": None},
+    "/definitions/AssetParams/properties/creator": {"x-algorand-format": None},
+    "/definitions/AssetParams/properties/freeze": {"x-algorand-format": None},
+    "/definitions/AssetParams/properties/manager": {"x-algorand-format": None},
+    "/definitions/AssetParams/properties/reserve": {"x-algorand-format": None},
+    "/definitions/GenesisAllocation/properties/addr": {"x-algorand-format": None},
+    "/parameters/address": {"x-algorand-format": None},
+    "/definitions/NodeConfig/properties/PriorityPeers": {"x-algorand-key-format": None},
 }
 
 

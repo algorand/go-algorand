@@ -245,6 +245,110 @@ func TestProtocolModelTypeCompatibility(t *testing.T) {
 	}
 }
 
+// wireKeyFormat returns the x-algorand-key-format that describes a Go map key type.
+func wireKeyFormat(t reflect.Type) string {
+	switch {
+	case isUnsignedIntKind(t.Kind()):
+		return "uint64"
+	case t.Kind() == reflect.String:
+		return "string"
+	case isByteSliceOrArray(t):
+		return "bytes"
+	case t.Kind() == reflect.Struct:
+		return "object"
+	}
+	return ""
+}
+
+var (
+	wireAddressType   = reflect.TypeFor[basics.Address]()
+	wireBlockHashType = reflect.TypeFor[bookkeeping.BlockHash]()
+)
+
+// verifySpecHints walks a protocol or node struct alongside its algod.oas3.yml schema and checks
+// the hints that the schema's JSON types cannot express: x-algorand-format on addresses and
+// block hashes, whose msgpack and JSON forms differ, and x-algorand-key-format on maps, whose
+// msgpack keys keep the Go key type.
+func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.Type, tagKey, path string, seen map[reflect.Type]bool) {
+	t.Helper()
+	for srcType.Kind() == reflect.Pointer {
+		srcType = srcType.Elem()
+	}
+
+	switch srcType {
+	case wireAddressType:
+		require.Equal(t, "Address", schema["x-algorand-format"], "%s: basics.Address needs x-algorand-format Address", path)
+		return
+	case wireBlockHashType:
+		require.Equal(t, "BlockHash", schema["x-algorand-format"], "%s: bookkeeping.BlockHash needs x-algorand-format BlockHash", path)
+		return
+	}
+	if srcType == wireMicroAlgosType || isWireTextMarshaler(srcType) || isByteSliceOrArray(srcType) {
+		return
+	}
+	schema = derefSchema(t, spec, schema)
+
+	switch srcType.Kind() {
+	case reflect.Slice, reflect.Array:
+		items, ok := schema["items"].(map[string]any)
+		require.True(t, ok, "%s: array schema has no items", path)
+		verifySpecHints(t, spec, items, srcType.Elem(), tagKey, path+"[]", seen)
+
+	case reflect.Map:
+		want := wireKeyFormat(srcType.Key())
+		require.NotEmpty(t, want, "%s: no x-algorand-key-format for Go key type %v", path, srcType.Key())
+		require.Equal(t, want, schema["x-algorand-key-format"],
+			"%s: map with Go key type %v needs x-algorand-key-format %s", path, srcType.Key(), want)
+		values, ok := schema["additionalProperties"].(map[string]any)
+		require.True(t, ok, "%s: map schema has no additionalProperties schema", path)
+		verifySpecHints(t, spec, values, srcType.Elem(), tagKey, path+"[*]", seen)
+
+	case reflect.Struct:
+		if seen[srcType] {
+			return
+		}
+		seen[srcType] = true
+		props, _ := schema["properties"].(map[string]any)
+		fields := make(map[string]reflect.Type)
+		collectWireFields(srcType, tagKey, fields)
+		for name, fieldType := range fields {
+			// TestProtocolModelTypeCompatibility checks that every field is in the schema.
+			if prop, ok := props[name].(map[string]any); ok {
+				verifySpecHints(t, spec, prop, fieldType, tagKey, path+"."+name, seen)
+			}
+		}
+	}
+}
+
+// TestOpenAPIProtocolHints checks the address, block hash, and map key hints of the schemas
+// that describe protocol and node structs against the structs.
+func TestOpenAPIProtocolHints(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	spec := loadSpecJSON(t, "algod.oas3.yml")
+	cases := []struct {
+		schema  string
+		srcType reflect.Type
+		tagKey  string
+	}{
+		{"SignedTransaction", reflect.TypeFor[transactions.SignedTxn](), "codec"},
+		{"Genesis", reflect.TypeFor[bookkeeping.Genesis](), "codec"},
+		{"Block", reflect.TypeFor[bookkeeping.Block](), "codec"},
+		{"BlockHeader", reflect.TypeFor[bookkeeping.BlockHeader](), "codec"},
+		{"BlockCertificate", reflect.TypeFor[agreement.Certificate](), "codec"},
+		{"LedgerStateDelta", reflect.TypeFor[ledgercore.StateDelta](), "codec"},
+		{"NodeConfig", reflect.TypeFor[config.Local](), "json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.schema, func(t *testing.T) {
+			t.Parallel()
+			schema := nestedMap(t, spec, "components", "schemas", tc.schema)
+			verifySpecHints(t, spec, schema, tc.srcType, tc.tagKey, tc.schema, make(map[reflect.Type]bool))
+		})
+	}
+}
+
 // TestProtocolModelWireRoundTrip encodes populated protocol and node structs using
 // the same encoders as the REST handlers and strictly decodes them into the generated
 // OpenAPI models to verify wire-level compatibility.
