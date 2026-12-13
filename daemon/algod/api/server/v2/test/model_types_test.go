@@ -802,6 +802,44 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 	})
 }
 
+// TestOpenAPIExclusiveProperties checks that x-algorand-exclusive marks exactly the property sets
+// of which a valid structure sets at most one, and that the enum its kinds reference lists
+// properties of the schema. TestOpenAPIEnumsInSync checks that SigType lists the signature fields
+// of transactions.SignedTxn, which checkTxnSigTypeCounts in data/transactions/verify allows at
+// most one of.
+func TestOpenAPIExclusiveProperties(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	oas3 := loadSpecJSON(t, "algod.oas3.yml")
+	expected := map[string]string{"SignedTransaction": "#/components/schemas/SigType"}
+	schemas := nestedMap(t, oas3, "components", "schemas")
+	found := map[string]string{}
+	for name, raw := range schemas {
+		schema, ok := raw.(map[string]any)
+		require.True(t, ok)
+		ext, has := schema["x-algorand-exclusive"]
+		if !has {
+			continue
+		}
+		group, ok := ext.(map[string]any)
+		require.True(t, ok, "%s: x-algorand-exclusive must be an object", name)
+		require.NotEmpty(t, group["name"], "%s: x-algorand-exclusive needs a name", name)
+		require.NotEmpty(t, group["description"], "%s: x-algorand-exclusive needs a description", name)
+		kinds, ok := group["kinds"].(map[string]any)
+		require.True(t, ok, "%s: x-algorand-exclusive needs kinds", name)
+		ref, ok := kinds["$ref"].(string)
+		require.True(t, ok, "%s: x-algorand-exclusive kinds must be a $ref", name)
+		found[name] = ref
+		kindSchema := nestedMap(t, schemas, strings.TrimPrefix(ref, "#/components/schemas/"))
+		props := nestedMap(t, schema, "properties")
+		for _, key := range enumStrings(t, kindSchema) {
+			require.Contains(t, props, key, "%s: x-algorand-exclusive kind %s is not a property", name, key)
+		}
+	}
+	require.Equal(t, expected, found, "x-algorand-exclusive must mark exactly the exclusive property sets")
+}
+
 func mapKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {

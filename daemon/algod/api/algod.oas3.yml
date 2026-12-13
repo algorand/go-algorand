@@ -4981,6 +4981,13 @@
         ],
         "type": "object",
         "x-algorand-consensus": true,
+        "x-algorand-exclusive": {
+          "description": "The signature that authorizes the transaction. A transaction carries at most one; only a state proof transaction is valid without one.",
+          "kinds": {
+            "$ref": "#/components/schemas/SigType"
+          },
+          "name": "Signature"
+        },
         "x-algorand-format": "SignedTransaction"
       },
       "SignedTransactionInBlock": {
