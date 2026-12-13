@@ -263,12 +263,15 @@ func wireKeyFormat(t reflect.Type) string {
 var (
 	wireAddressType   = reflect.TypeFor[basics.Address]()
 	wireBlockHashType = reflect.TypeFor[bookkeeping.BlockHash]()
+	wireDigestType    = reflect.TypeFor[crypto.Digest]()
+	wireTxidType      = reflect.TypeFor[transactions.Txid]()
 )
 
 // verifySpecHints walks a protocol or node struct alongside its algod.oas3.yml schema and checks
 // the hints that the schema's JSON types cannot express: x-algorand-format on addresses and
-// block hashes, whose msgpack and JSON forms differ, and x-algorand-key-format on maps, whose
-// msgpack keys keep the Go key type.
+// block hashes, whose msgpack and JSON forms differ, x-algorand-format on SHA-512/256 digests,
+// which SDKs give a type of their own, and x-algorand-key-format on maps, whose msgpack keys
+// keep the Go key type.
 func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.Type, tagKey, path string, seen map[reflect.Type]bool) {
 	t.Helper()
 	for srcType.Kind() == reflect.Pointer {
@@ -281,6 +284,9 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 		return
 	case wireBlockHashType:
 		require.Equal(t, "BlockHash", schema["x-algorand-format"], "%s: bookkeeping.BlockHash needs x-algorand-format BlockHash", path)
+		return
+	case wireDigestType, wireTxidType:
+		require.Equal(t, "Digest", schema["x-algorand-format"], "%s: %v needs x-algorand-format Digest", path, srcType)
 		return
 	}
 	if srcType == wireMicroAlgosType || isWireTextMarshaler(srcType) || isByteSliceOrArray(srcType) {

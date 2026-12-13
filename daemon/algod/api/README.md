@@ -70,6 +70,7 @@ Some values encode differently in JSON and msgpack, which the JSON Schema types 
 
 * `x-algorand-format: Address` marks a string holding an account address: base32 with a checksum in JSON. Protocol structures encode a `basics.Address` as its 32 raw bytes in msgpack.
 * `x-algorand-format: BlockHash` marks a `bookkeeping.BlockHash`: `blk-` followed by base32 in JSON, and 32 raw bytes in msgpack.
+* `x-algorand-format: Digest` marks a `crypto.Digest` or `transactions.Txid`, a SHA-512/256 digest such as a genesis hash or a group ID: base64 in JSON (so the property keeps `format: byte`), and 32 raw bytes in msgpack. It lets SDKs give these values a type of their own rather than plain bytes.
 * `x-algorand-key-format` gives the Go key type of a map (`additionalProperties`). JSON object keys are always strings, while msgpack keeps the Go type: `uint64` (decimal strings in JSON), `string` (a Go string, which may hold arbitrary bytes), `bytes` (a byte array, such as a digest), or `object` (a struct).
 
 `TestOpenAPIProtocolHints` checks these hints against the Go types of the protocol and node structs. The address hints on REST models that the legacy 2.0 spec typed as plain strings are removed from **algod.oas2.json** by `ALGOD_LEGACY_OVERRIDES`, since SDK generators map the hint to an address type.
