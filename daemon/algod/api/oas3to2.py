@@ -142,6 +142,11 @@ ALGOD_LEGACY_OVERRIDES = {
     "/definitions/AssetParams/properties/reserve": {"x-algorand-format": None},
     "/definitions/GenesisAllocation/properties/addr": {"x-algorand-format": None},
     "/parameters/address": {"x-algorand-format": None},
+    # Transaction and group IDs the legacy spec typed as plain strings. SDK generators map the
+    # Digest hint to a digest type.
+    "/paths/~1v2~1blocks~1{round}~1transactions~1{txid}~1proof/get/parameters/1": {"x-algorand-format": None},
+    "/paths/~1v2~1deltas~1txn~1group~1{id}/get/parameters/0": {"x-algorand-format": None},
+    "/paths/~1v2~1transactions~1pending~1{txid}/get/parameters/0": {"x-algorand-format": None},
     "/definitions/NodeConfig/properties/PriorityPeers": {"x-algorand-key-format": None},
 }
 

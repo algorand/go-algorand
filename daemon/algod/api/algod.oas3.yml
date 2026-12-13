@@ -5567,6 +5567,7 @@
             "description": "OnCompletion action (0=NoOp, 1=OptIn, 2=CloseOut, 3=ClearState, 4=UpdateApplication, 5=DeleteApplication).",
             "format": "uint64",
             "type": "integer",
+            "x-algorand-format": "OnCompletion",
             "x-go-name": "OnCompletion"
           },
           "apap": {
@@ -7347,7 +7348,8 @@
             "required": true,
             "schema": {
               "pattern": "[A-Z0-9]+",
-              "type": "string"
+              "type": "string",
+              "x-algorand-format": "Digest"
             }
           },
           {
@@ -7630,7 +7632,8 @@
             "required": true,
             "schema": {
               "pattern": "[A-Z0-9]+",
-              "type": "string"
+              "type": "string",
+              "x-algorand-format": "Digest"
             }
           },
           {
@@ -9488,7 +9491,8 @@
             "required": true,
             "schema": {
               "pattern": "[A-Z0-9]+",
-              "type": "string"
+              "type": "string",
+              "x-algorand-format": "Digest"
             }
           },
           {
