@@ -2290,238 +2290,25 @@
         "type": "object"
       },
       "Block": {
-        "description": "Block header data and optional payset of transactions.",
-        "properties": {
-          "bi": {
-            "description": "Bonus incentive for proposing this block, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "Bonus"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BlockHeader"
           },
-          "ct": {
-            "description": "Congestion tax fee required beyond MinFee for normal transactions in this block.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "CongestionTax",
-            "x-go-type": "basics.Micros"
-          },
-          "earn": {
-            "description": "Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "RewardsLevel"
-          },
-          "fc": {
-            "description": "Sum of all fees paid by transactions in this block, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "FeesCollected"
-          },
-          "fees": {
-            "description": "Address of the FeeSink account.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "FeeSink"
-          },
-          "frac": {
-            "description": "Number of leftover microAlgos after distributing rewards in the next round.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "RewardsResidue"
-          },
-          "gen": {
-            "description": "Genesis ID to which this block belongs.",
-            "type": "string",
-            "x-go-name": "GenesisID"
-          },
-          "gh": {
-            "description": "Genesis hash to which this block belongs.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "GenesisHash"
-          },
-          "ld": {
-            "description": "Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full).",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "Load",
-            "x-go-type": "basics.Micros"
-          },
-          "nextbefore": {
-            "description": "Last voting round for the next protocol proposal.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "NextProtocolVoteBefore",
-            "x-go-type": "basics.Round"
-          },
-          "nextproto": {
-            "description": "Next consensus protocol version, if an upgrade is proposed.",
-            "type": "string",
-            "x-go-name": "NextProtocol"
-          },
-          "nextswitch": {
-            "description": "Round at which the next protocol version takes effect.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "NextProtocolSwitchOn",
-            "x-go-type": "basics.Round"
-          },
-          "nextyes": {
-            "description": "Number of approvals for the next protocol proposal.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "NextProtocolApprovals",
-            "x-go-type": "basics.Round"
-          },
-          "partupdabs": {
-            "description": "Online accounts converted to offline because they were absent from proposing.",
-            "items": {
-              "type": "string",
-              "x-algorand-format": "Address"
+          {
+            "properties": {
+              "txns": {
+                "description": "Transactions included in this block. Omitted when header-only is true.",
+                "items": {
+                  "$ref": "#/components/schemas/SignedTransactionInBlock"
+                },
+                "type": "array",
+                "x-go-name": "Transactions"
+              }
             },
-            "type": "array",
-            "x-go-name": "AbsentParticipationAccounts"
-          },
-          "partupdrmv": {
-            "description": "Online accounts converted to offline because their participation keys expired.",
-            "items": {
-              "type": "string",
-              "x-algorand-format": "Address"
-            },
-            "type": "array",
-            "x-go-name": "ExpiredParticipationAccounts"
-          },
-          "pp": {
-            "description": "Proposer payout moved from the FeeSink to the Proposer, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ProposerPayout"
-          },
-          "prev": {
-            "description": "Previous block hash.",
-            "type": "string",
-            "x-algorand-format": "BlockHash",
-            "x-go-name": "PreviousBlockHash"
-          },
-          "prev512": {
-            "description": "Previous block hash using SHA-512.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "PreviousBlockHash512"
-          },
-          "proto": {
-            "description": "Current consensus protocol version.",
-            "type": "string",
-            "x-go-name": "CurrentProtocol"
-          },
-          "prp": {
-            "description": "Address of the block proposer.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "Proposer"
-          },
-          "rate": {
-            "description": "Number of new microAlgos added to participation stake from rewards at the next round.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "RewardsRate"
-          },
-          "rnd": {
-            "description": "Round number.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "Round",
-            "x-go-type": "basics.Round"
-          },
-          "rwcalr": {
-            "description": "Round at which the rewards rate will be recalculated.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "RewardsRecalculationRound",
-            "x-go-type": "basics.Round"
-          },
-          "rwd": {
-            "description": "Address of the RewardsPool account.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "RewardsPool"
-          },
-          "seed": {
-            "description": "Sortition seed.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string"
-          },
-          "spt": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/StateProofTrackingData"
-            },
-            "description": "State proof tracking data keyed by state proof type.",
-            "type": "object",
-            "x-algorand-key-format": "uint64",
-            "x-go-name": "StateProofTracking"
-          },
-          "tc": {
-            "description": "Number of the next transaction that will be committed after this block.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "TxnCounter"
-          },
-          "ts": {
-            "description": "Block creation timestamp in seconds since epoch.",
-            "format": "int64",
-            "type": "integer",
-            "x-go-name": "Timestamp"
-          },
-          "txn": {
-            "description": "Root of transaction Merkle tree using SHA-512/256.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "TransactionsRoot"
-          },
-          "txn256": {
-            "description": "Root of transaction vector commitment Merkle tree using SHA-256.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "TransactionsRootSHA256"
-          },
-          "txn512": {
-            "description": "Root of transaction vector commitment Merkle tree using SHA-512.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "TransactionsRootSHA512"
-          },
-          "txns": {
-            "description": "Transactions included in this block. Omitted when header-only is true.",
-            "items": {
-              "$ref": "#/components/schemas/SignedTransactionInBlock"
-            },
-            "type": "array",
-            "x-go-name": "Transactions"
-          },
-          "upgradedelay": {
-            "description": "Delay in rounds between upgrade acceptance and execution.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "UpgradeDelay",
-            "x-go-type": "basics.Round"
-          },
-          "upgradeprop": {
-            "description": "Proposed consensus protocol upgrade version.",
-            "type": "string",
-            "x-go-name": "UpgradePropose"
-          },
-          "upgradeyes": {
-            "description": "Indicates a yes vote for the current protocol upgrade proposal.",
-            "type": "boolean",
-            "x-go-name": "UpgradeApprove"
+            "type": "object"
           }
-        },
+        ],
+        "description": "Block header data and optional payset of transactions.",
         "type": "object",
         "x-algorand-format": "BlockHeader"
       },

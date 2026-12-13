@@ -921,8 +921,9 @@ func TestOpenAPISpecValidity(t *testing.T) {
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]
-					require.True(t, hasProps || hasAddl || hasRef,
-						"untyped object at %s must declare properties or additionalProperties", path)
+					_, hasAllOf := node["allOf"]
+					require.True(t, hasProps || hasAddl || hasRef || hasAllOf,
+						"untyped object at %s must declare properties, additionalProperties, or allOf", path)
 				}
 				if typ == "array" {
 					_, hasItems := node["items"]
