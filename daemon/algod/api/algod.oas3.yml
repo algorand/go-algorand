@@ -1840,6 +1840,60 @@
         ],
         "type": "object"
       },
+      "ApplyData": {
+        "description": "Results of applying a transaction to the ledger, such as rewards and closing amounts.",
+        "properties": {
+          "aca": {
+            "description": "Asset closing amount sent to the asset-close-to account.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "AssetClosingAmount"
+          },
+          "apid": {
+            "description": "Application index created by this transaction.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ApplicationIndex",
+            "x-go-type": "basics.AppIndex"
+          },
+          "ca": {
+            "description": "Closing amount in microAlgos sent to the close-remainder-to account.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ClosingAmount"
+          },
+          "caid": {
+            "description": "Asset index created by this transaction.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ConfigAsset",
+            "x-go-type": "basics.AssetIndex"
+          },
+          "dt": {
+            "$ref": "#/components/schemas/TxnEvalDelta",
+            "x-go-name": "EvalDelta"
+          },
+          "rc": {
+            "description": "Rewards applied to the close-remainder-to account, in microAlgos.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "CloseRewards"
+          },
+          "rr": {
+            "description": "Rewards applied to the receiver account, in microAlgos.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ReceiverRewards"
+          },
+          "rs": {
+            "description": "Rewards applied to the sender account, in microAlgos.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "SenderRewards"
+          }
+        },
+        "type": "object"
+      },
       "Asset": {
         "description": "Specifies both the unique identifier and the parameters for an asset",
         "properties": {
@@ -5006,186 +5060,41 @@
         "x-algorand-format": "SignedTransaction"
       },
       "SignedTransactionInBlock": {
-        "description": "A signed transaction with apply data as encoded in a block.",
-        "properties": {
-          "aca": {
-            "description": "Asset closing amount sent to the asset-close-to account.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "AssetClosingAmount"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SignedTransaction"
           },
-          "apid": {
-            "description": "Application index created by this transaction.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ApplicationIndex",
-            "x-go-type": "basics.AppIndex"
+          {
+            "$ref": "#/components/schemas/ApplyData"
           },
-          "ca": {
-            "description": "Closing amount in microAlgos sent to the close-remainder-to account.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ClosingAmount"
-          },
-          "caid": {
-            "description": "Asset index created by this transaction.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ConfigAsset",
-            "x-go-type": "basics.AssetIndex"
-          },
-          "dt": {
-            "$ref": "#/components/schemas/TxnEvalDelta",
-            "x-go-name": "EvalDelta"
-          },
-          "hgh": {
-            "description": "True if the transaction specified a genesis hash matching the block's genesis hash.",
-            "type": "boolean",
-            "x-go-name": "HasGenesisHash"
-          },
-          "hgi": {
-            "description": "True if the transaction specified a genesis ID matching the block's genesis ID.",
-            "type": "boolean",
-            "x-go-name": "HasGenesisID"
-          },
-          "lsig": {
-            "$ref": "#/components/schemas/LogicSignature",
-            "x-go-name": "LogicSig"
-          },
-          "msig": {
-            "$ref": "#/components/schemas/MultisigSignature",
-            "x-go-name": "Multisig"
-          },
-          "pqsig": {
-            "$ref": "#/components/schemas/SaltedKeySignature",
-            "x-go-name": "SaltedKeySig"
-          },
-          "rc": {
-            "description": "Rewards applied to the close-remainder-to account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "CloseRewards"
-          },
-          "rr": {
-            "description": "Rewards applied to the receiver account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ReceiverRewards"
-          },
-          "rs": {
-            "description": "Rewards applied to the sender account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "SenderRewards"
-          },
-          "sgnr": {
-            "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "AuthAddr"
-          },
-          "sig": {
-            "description": "Ed25519 signature.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "Signature"
-          },
-          "txn": {
-            "$ref": "#/components/schemas/Transaction",
-            "x-go-name": "Transaction"
+          {
+            "properties": {
+              "hgh": {
+                "description": "True if the block omits the transaction's genesis hash, which matched the block's, and the block's consensus version does not require one. Under versions that require a genesis hash, the block omits every transaction's genesis hash without setting this flag.",
+                "type": "boolean",
+                "x-go-name": "HasGenesisHash"
+              },
+              "hgi": {
+                "description": "True if the block omits the transaction's genesis ID, which matched the block's.",
+                "type": "boolean",
+                "x-go-name": "HasGenesisID"
+              }
+            },
+            "type": "object"
           }
-        },
-        "required": [
-          "txn"
         ],
-        "type": "object"
+        "description": "A signed transaction with apply data as encoded in a block."
       },
       "SignedTransactionWithApplyData": {
-        "description": "A signed transaction with associated apply data (used for inner transactions).",
-        "properties": {
-          "aca": {
-            "description": "Asset closing amount sent to the asset-close-to account.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "AssetClosingAmount"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SignedTransaction"
           },
-          "apid": {
-            "description": "Application index created by this transaction.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ApplicationIndex",
-            "x-go-type": "basics.AppIndex"
-          },
-          "ca": {
-            "description": "Closing amount in microAlgos sent to the close-remainder-to account.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ClosingAmount"
-          },
-          "caid": {
-            "description": "Asset index created by this transaction.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ConfigAsset",
-            "x-go-type": "basics.AssetIndex"
-          },
-          "dt": {
-            "$ref": "#/components/schemas/TxnEvalDelta",
-            "x-go-name": "EvalDelta"
-          },
-          "lsig": {
-            "$ref": "#/components/schemas/LogicSignature",
-            "x-go-name": "LogicSig"
-          },
-          "msig": {
-            "$ref": "#/components/schemas/MultisigSignature",
-            "x-go-name": "Multisig"
-          },
-          "pqsig": {
-            "$ref": "#/components/schemas/SaltedKeySignature",
-            "x-go-name": "SaltedKeySig"
-          },
-          "rc": {
-            "description": "Rewards applied to the close-remainder-to account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "CloseRewards"
-          },
-          "rr": {
-            "description": "Rewards applied to the receiver account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ReceiverRewards"
-          },
-          "rs": {
-            "description": "Rewards applied to the sender account, in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "SenderRewards"
-          },
-          "sgnr": {
-            "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "AuthAddr"
-          },
-          "sig": {
-            "description": "Ed25519 signature.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "Signature"
-          },
-          "txn": {
-            "$ref": "#/components/schemas/Transaction",
-            "x-go-name": "Transaction"
+          {
+            "$ref": "#/components/schemas/ApplyData"
           }
-        },
-        "required": [
-          "txn"
         ],
-        "type": "object"
+        "description": "A signed transaction with associated apply data (used for inner transactions)."
       },
       "SimulateInitialStates": {
         "description": "Initial states of resources that were accessed during simulation.",

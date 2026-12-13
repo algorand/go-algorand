@@ -524,6 +524,33 @@ type ApplicationStateSchema struct {
 	NumUint uint64 `json:"num-uint"`
 }
 
+// ApplyData Results of applying a transaction to the ledger, such as rewards and closing amounts.
+type ApplyData struct {
+	// AssetClosingAmount Asset closing amount sent to the asset-close-to account.
+	AssetClosingAmount *uint64 `json:"aca,omitempty"`
+
+	// ApplicationIndex Application index created by this transaction.
+	ApplicationIndex *basics.AppIndex `json:"apid,omitempty"`
+
+	// ClosingAmount Closing amount in microAlgos sent to the close-remainder-to account.
+	ClosingAmount *uint64 `json:"ca,omitempty"`
+
+	// ConfigAsset Asset index created by this transaction.
+	ConfigAsset *basics.AssetIndex `json:"caid,omitempty"`
+
+	// EvalDelta Application evaluation delta stored in transaction apply data.
+	EvalDelta *TxnEvalDelta `json:"dt,omitempty"`
+
+	// CloseRewards Rewards applied to the close-remainder-to account, in microAlgos.
+	CloseRewards *uint64 `json:"rc,omitempty"`
+
+	// ReceiverRewards Rewards applied to the receiver account, in microAlgos.
+	ReceiverRewards *uint64 `json:"rr,omitempty"`
+
+	// SenderRewards Rewards applied to the sender account, in microAlgos.
+	SenderRewards *uint64 `json:"rs,omitempty"`
+}
+
 // Asset Specifies both the unique identifier and the parameters for an asset
 type Asset struct {
 	// Index unique asset identifier
@@ -2150,10 +2177,10 @@ type SignedTransactionInBlock struct {
 	// EvalDelta Application evaluation delta stored in transaction apply data.
 	EvalDelta *TxnEvalDelta `json:"dt,omitempty"`
 
-	// HasGenesisHash True if the transaction specified a genesis hash matching the block's genesis hash.
+	// HasGenesisHash True if the block omits the transaction's genesis hash, which matched the block's, and the block's consensus version does not require one. Under versions that require a genesis hash, the block omits every transaction's genesis hash without setting this flag.
 	HasGenesisHash *bool `json:"hgh,omitempty"`
 
-	// HasGenesisID True if the transaction specified a genesis ID matching the block's genesis ID.
+	// HasGenesisID True if the block omits the transaction's genesis ID, which matched the block's.
 	HasGenesisID *bool `json:"hgi,omitempty"`
 
 	// LogicSig LogicSig program and optional delegation signature.

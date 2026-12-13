@@ -308,7 +308,7 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 			return
 		}
 		seen[srcType] = true
-		props, _ := schema["properties"].(map[string]any)
+		props := schemaProperties(t, spec, schema)
 		fields := make(map[string]reflect.Type)
 		collectWireFields(srcType, tagKey, fields)
 		for name, fieldType := range fields {
@@ -1022,6 +1022,31 @@ func derefSchema(t *testing.T, spec, schema map[string]any) map[string]any {
 	}
 }
 
+// schemaProperties returns the properties of an object schema, including those of the schemas
+// it composes with allOf, which describe Go structs embedded in it.
+func schemaProperties(t *testing.T, spec, schema map[string]any) map[string]any {
+	t.Helper()
+	schema = derefSchema(t, spec, schema)
+	props := make(map[string]any)
+	parts, _ := schema["allOf"].([]any)
+	for _, rawPart := range parts {
+		part, ok := rawPart.(map[string]any)
+		require.True(t, ok, "allOf part is not a schema: %v", rawPart)
+		for name, prop := range schemaProperties(t, spec, part) {
+			_, dup := props[name]
+			require.False(t, dup, "property %q is defined by more than one allOf part", name)
+			props[name] = prop
+		}
+	}
+	own, _ := schema["properties"].(map[string]any)
+	for name, prop := range own {
+		_, dup := props[name]
+		require.False(t, dup, "property %q is defined by more than one allOf part", name)
+		props[name] = prop
+	}
+	return props
+}
+
 // requireNullsAllowed walks a decoded JSON payload alongside its OAS3 schema and fails
 // for any null value whose schema does not accept null.
 func requireNullsAllowed(t *testing.T, spec, schema map[string]any, value any, path string) {
@@ -1033,7 +1058,7 @@ func requireNullsAllowed(t *testing.T, spec, schema map[string]any, value any, p
 	schema = derefSchema(t, spec, schema)
 	switch v := value.(type) {
 	case map[string]any:
-		props, _ := schema["properties"].(map[string]any)
+		props := schemaProperties(t, spec, schema)
 		addl, _ := schema["additionalProperties"].(map[string]any)
 		for k, child := range v {
 			childSchema, ok := props[k].(map[string]any)
