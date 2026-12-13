@@ -290,6 +290,8 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 		require.Equal(t, "Digest", schema["x-algorand-format"], "%s: %v needs x-algorand-format Digest", path, srcType)
 		return
 	case wireOnCompletionType:
+		// The OnCompletion schema carries the hints; the property refers to it.
+		schema = derefSchema(t, spec, schema)
 		require.Equal(t, "OnCompletion", schema["x-algorand-format"], "%s: transactions.OnCompletion needs x-algorand-format OnCompletion", path)
 		verifyOnCompletionEnum(t, schema, path)
 		return
@@ -768,8 +770,8 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 		}
 		slices.Sort(expected)
 
-		txnTypeSchema := nestedMap(t, oas3, "components", "schemas", "Transaction", "properties", "type")
-		require.Equal(t, expected, enumStrings(t, txnTypeSchema), "Transaction.type enum out of sync with logic.TxnTypeNames")
+		txnTypeSchema := nestedMap(t, oas3, "components", "schemas", "TransactionType")
+		require.Equal(t, expected, enumStrings(t, txnTypeSchema), "TransactionType enum out of sync with logic.TxnTypeNames")
 	})
 
 	t.Run("AccountStatus", func(t *testing.T) {
@@ -779,8 +781,8 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 		}
 		slices.Sort(expected)
 
-		statusSchema := nestedMap(t, oas3, "components", "schemas", "Account", "properties", "status")
-		require.Equal(t, expected, enumStrings(t, statusSchema), "Account.status enum out of sync with basics.Status")
+		statusSchema := nestedMap(t, oas3, "components", "schemas", "AccountStatus")
+		require.Equal(t, expected, enumStrings(t, statusSchema), "AccountStatus enum out of sync with basics.Status")
 	})
 
 	t.Run("SigType", func(t *testing.T) {
@@ -795,8 +797,8 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 		}
 		slices.Sort(expected)
 
-		acctSigSchema := nestedMap(t, oas3, "components", "schemas", "Account", "properties", "sig-type")
-		require.Equal(t, expected, enumStrings(t, acctSigSchema), "Account.sig-type enum out of sync with transactions.SignedTxn")
+		acctSigSchema := nestedMap(t, oas3, "components", "schemas", "SigType")
+		require.Equal(t, expected, enumStrings(t, acctSigSchema), "SigType enum out of sync with transactions.SignedTxn")
 	})
 }
 

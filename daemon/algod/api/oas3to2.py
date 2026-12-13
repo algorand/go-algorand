@@ -103,6 +103,22 @@ ALGOD_NAMED_OPAQUE_SCHEMAS = frozenset({"LedgerStateDelta"})
 # holding only the JSON type, because the legacy 2.0 spec described them as untyped objects.
 ALGOD_UNTYPED_SCHEMAS = frozenset({"SourceMap"})
 
+# Enum schemas whose references algod.oas2.json inlines, because the legacy 2.0 spec declared these
+# enums inline, documented only by the description of the property or parameter that used them.
+ALGOD_INLINED_ENUM_SCHEMAS = frozenset({
+    "AccountApplicationsInclude",
+    "AccountInformationExclude",
+    "AccountStatus",
+    "BoxesInclude",
+    "JsonResponseFormat",
+    "PeerStatusConnectionType",
+    "PeerStatusNetworkType",
+    "ProofHashType",
+    "ResponseFormat",
+    "SigType",
+    "TransactionType",
+})
+
 # Keys merged into algod.oas2.json, by JSON pointer, where the legacy 2.0 spec differs from the OAS 3.1
 # source in a way that changes generated SDK code. A None value removes the key.
 ALGOD_LEGACY_OVERRIDES = {
@@ -126,6 +142,19 @@ ALGOD_LEGACY_OVERRIDES = {
     "/paths/~1v2~1applications~1{application-id}~1boxes/get/parameters/6": {"format": "uint64"},
     "/paths/~1v2~1participation~1generate~1{address}/post/parameters/2": {"format": "uint64"},
     "/paths/~1v2~1participation~1generate~1{address}/post/parameters/3": {"format": "uint64"},
+    # Endpoints whose msgpack response does not have the documented schema document only JSON for
+    # their format parameter. The legacy spec offered both formats through the shared parameter.
+    **{
+        f"/paths/{path}/get/parameters/{index}": {
+            "$ref": "#/parameters/format", "description": None, "enum": None, "in": None, "name": None, "type": None,
+        }
+        for path, index in (
+            ("~1v2~1accounts~1{address}", 2),
+            ("~1v2~1accounts~1{address}~1applications~1{application-id}", 2),
+            ("~1v2~1accounts~1{address}~1assets~1{asset-id}", 2),
+            ("~1v2~1blocks~1{round}~1transactions~1{txid}~1proof", 3),
+        )
+    },
     # Integers without x-go-type that the legacy spec left without a format.
     "/definitions/GenesisAllocation/properties/state/properties/onl": {"format": None},
     "/definitions/LightBlockHeaderProof/properties/treedepth": {"format": None},
@@ -333,6 +362,26 @@ def inline_opaque_refs(node, opaque: dict):
     if "description" in siblings:
         out["description"] = siblings["description"]
     return out
+
+
+def inline_enum_refs(node, enums: dict):
+    """Replace each schema $ref to a name in `enums` with that enum schema.
+
+    The inlined schema keeps the siblings of the $ref, such as its description, but not the enum
+    schema's own description and x-enum-descriptions, which the legacy 2.0 spec did not have.
+    """
+    if isinstance(node, list):
+        return [inline_enum_refs(v, enums) for v in node]
+    if not isinstance(node, dict):
+        return node
+    ref = node.get("$ref", "")
+    if ref.startswith(SCHEMA_REF_PREFIX) and ref[len(SCHEMA_REF_PREFIX):] in enums:
+        check_ref_siblings(node)
+        schema = enums[ref[len(SCHEMA_REF_PREFIX):]]
+        out = {k: v for k, v in schema.items() if k not in ("description", "x-enum-descriptions")}
+        out.update((k, v) for k, v in node.items() if k != "$ref")
+        return out
+    return {k: inline_enum_refs(v, enums) for k, v in node.items()}
 
 
 def collect_refs(node, refs: set) -> None:
@@ -648,6 +697,7 @@ def convert_oas3_to_oas2(
     overrides=None,
     untyped_schemas=frozenset(),
     go_typed_integer_formats=True,
+    inlined_enum_schemas=frozenset(),
 ) -> dict:
     """Convert an OAS 3.1 document to OAS 2.0.
 
@@ -655,6 +705,8 @@ def convert_oas3_to_oas2(
     schema holding only its type, hint, and the reference's description. Schemas named in
     named_opaque_schemas instead stay definitions, reduced to that opaque form plus their own
     description. References to schemas named in untyped_schemas are inlined as their type alone.
+    References to the enum schemas named in inlined_enum_schemas are inlined, as described by
+    inline_enum_refs.
     Definitions that are no longer reachable as a result are dropped.
     go_typed_integer_formats=False removes format from integers that have x-go-type.
     overrides is applied last, as described by apply_overrides.
@@ -680,6 +732,13 @@ def convert_oas3_to_oas2(
             raise ValueError(f"named opaque schema {name!r} is not a component schema with x-algorand-format")
     inlined = {name: schema for name, schema in opaque.items() if name not in named_opaque_schemas}
     oas3 = inline_opaque_refs(oas3, inlined)
+    enums = {}
+    for name in inlined_enum_schemas:
+        schema = original_schemas.get(name)
+        if schema is None or "enum" not in schema or "x-algorand-format" in schema:
+            raise ValueError(f"inlined enum schema {name!r} is not a component enum schema without x-algorand-format")
+        enums[name] = schema
+    oas3 = inline_enum_refs(oas3, enums)
     components = oas3.get("components", {})
     if "schemas" in components:
         for name in named_opaque_schemas:
@@ -771,6 +830,7 @@ def main():
         overrides=ALGOD_LEGACY_OVERRIDES,
         untyped_schemas=ALGOD_UNTYPED_SCHEMAS,
         go_typed_integer_formats=False,
+        inlined_enum_schemas=ALGOD_INLINED_ENUM_SCHEMAS,
     )
     json.dump(oas2, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")

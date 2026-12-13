@@ -58,11 +58,7 @@
         "in": "query",
         "name": "format",
         "schema": {
-          "enum": [
-            "json",
-            "msgpack"
-          ],
-          "type": "string"
+          "$ref": "#/components/schemas/ResponseFormat"
         }
       },
       "include": {
@@ -72,10 +68,7 @@
         "name": "include",
         "schema": {
           "items": {
-            "enum": [
-              "params"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/AccountApplicationsInclude"
           },
           "type": "array"
         },
@@ -1250,24 +1243,12 @@
             "x-go-type": "basics.Round"
           },
           "sig-type": {
-            "description": "Indicates what type of signature is used by this account, must be one of:\n* sig\n* msig\n* lsig\n* pqsig",
-            "enum": [
-              "sig",
-              "msig",
-              "lsig",
-              "pqsig"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/SigType",
+            "description": "Indicates what type of signature is used by this account, must be one of:\n* sig\n* msig\n* lsig\n* pqsig"
           },
           "status": {
-            "description": "\\[onl\\] delegation status of the account's MicroAlgos\n* Offline - indicates that the associated account is delegated.\n*  Online  - indicates that the associated account used as part of the delegation pool.\n*   Not Participating - indicates that the associated account is neither a delegator nor a delegate.",
-            "enum": [
-              "Offline",
-              "Online",
-              "Not Participating"
-            ],
-            "type": "string",
-            "x-go-type": "string"
+            "$ref": "#/components/schemas/AccountStatus",
+            "description": "\\[onl\\] delegation status of the account's MicroAlgos\n* Offline - indicates that the associated account is delegated.\n*  Online  - indicates that the associated account used as part of the delegation pool.\n*   Not Participating - indicates that the associated account is neither a delegator nor a delegate."
           },
           "total-apps-opted-in": {
             "description": "The count of all applications that have been opted in, equivalent to the count of application local data (AppLocalState objects) stored in this account.",
@@ -1349,6 +1330,16 @@
         ],
         "type": "object"
       },
+      "AccountApplicationsInclude": {
+        "description": "What account applications information adds to each application.",
+        "enum": [
+          "params"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "The application's parameters, such as its global state and schema."
+        ]
+      },
       "AccountAssetHolding": {
         "description": "AccountAssetHolding describes the account's asset holding and asset parameters (if either exist) for a specific asset ID.",
         "properties": {
@@ -1402,6 +1393,22 @@
           }
         },
         "type": "object"
+      },
+      "AccountInformationExclude": {
+        "description": "What account information leaves out.",
+        "enum": [
+          "all",
+          "none",
+          "created-apps-params",
+          "created-assets-params"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "Asset holdings, application local state, and the parameters of created assets and applications.",
+          "Nothing.",
+          "The parameters of created applications, so that only their IDs are returned.",
+          "The parameters of created assets, so that only their IDs are returned."
+        ]
       },
       "AccountParticipation": {
         "description": "AccountParticipation describes the parameters used by this account in consensus protocol.",
@@ -1468,6 +1475,21 @@
           "delta"
         ],
         "type": "object"
+      },
+      "AccountStatus": {
+        "description": "The participation status of an account (basics.Status).",
+        "enum": [
+          "Offline",
+          "Online",
+          "Not Participating"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "The account receives rewards but does not participate in consensus.",
+          "The account participates in consensus and receives rewards.",
+          "The account neither participates in consensus nor receives rewards."
+        ],
+        "x-go-type": "string"
       },
       "AccountTotals": {
         "description": "Aggregate Algo balances across online, offline, and non-participating accounts.",
@@ -2681,6 +2703,16 @@
         ],
         "type": "object"
       },
+      "BoxesInclude": {
+        "description": "What application boxes adds to each box.",
+        "enum": [
+          "values"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "The box's value."
+        ]
+      },
       "BuildVersion": {
         "properties": {
           "branch": {
@@ -3093,6 +3125,16 @@
           }
         },
         "type": "object"
+      },
+      "JsonResponseFormat": {
+        "description": "The encoding of a response that this spec describes only as JSON, since its MessagePack form has a different schema.",
+        "enum": [
+          "json"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "JSON."
+        ]
       },
       "KvValueDelta": {
         "description": "Change to a key/value entry in the ledger KV store (such as application boxes).",
@@ -4139,6 +4181,37 @@
         },
         "type": "object"
       },
+      "OnCompletion": {
+        "description": "What an application call does besides running the approval program.",
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "format": "uint64",
+        "type": "integer",
+        "x-algorand-format": "OnCompletion",
+        "x-enum-descriptions": [
+          "Only run the approval program.",
+          "Opt the sender in to the application, allocating its local state.",
+          "Opt the sender out of the application, deleting its local state.",
+          "Run the clear state program instead, and delete the sender's local state whatever it returns.",
+          "Replace the application's programs with the transaction's.",
+          "Delete the application."
+        ],
+        "x-enum-varnames": [
+          "NoOp",
+          "OptIn",
+          "CloseOut",
+          "ClearState",
+          "UpdateApplication",
+          "DeleteApplication"
+        ],
+        "x-go-type": "transactions.OnCompletion"
+      },
       "OneTimeSignature": {
         "description": "Two-level ephemeral one-time signature used in consensus votes.",
         "properties": {
@@ -4247,24 +4320,16 @@
         "description": "The status of a connected peer in the P2P network",
         "properties": {
           "connection-type": {
-            "description": "Connection type",
-            "enum": [
-              "inbound",
-              "outbound"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/PeerStatusConnectionType",
+            "description": "Connection type"
           },
           "network-address": {
             "description": "Network address of the peer",
             "type": "string"
           },
           "network-type": {
-            "description": "Network type",
-            "enum": [
-              "p2p",
-              "ws"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/PeerStatusNetworkType",
+            "description": "Network type"
           }
         },
         "required": [
@@ -4273,6 +4338,30 @@
           "network-type"
         ],
         "type": "object"
+      },
+      "PeerStatusConnectionType": {
+        "description": "Which side opened a connection to a peer.",
+        "enum": [
+          "inbound",
+          "outbound"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "The peer connected to this node.",
+          "This node connected to the peer."
+        ]
+      },
+      "PeerStatusNetworkType": {
+        "description": "The network through which this node is connected to a peer.",
+        "enum": [
+          "p2p",
+          "ws"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "The libp2p network.",
+          "The WebSocket network."
+        ]
       },
       "PendingTransactionResponse": {
         "description": "Details about a pending transaction. If the transaction was recently confirmed, includes confirmation details like the round and reward details.",
@@ -4365,6 +4454,18 @@
           "txn"
         ],
         "type": "object"
+      },
+      "ProofHashType": {
+        "description": "The hash function of a transaction proof.",
+        "enum": [
+          "sha512_256",
+          "sha256"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "SHA-512/256.",
+          "SHA-256."
+        ]
       },
       "ProposalValue": {
         "description": "Proposed block value in an agreement certificate.",
@@ -4746,6 +4847,18 @@
         },
         "type": "object"
       },
+      "ResponseFormat": {
+        "description": "The encoding of a response body.",
+        "enum": [
+          "json",
+          "msgpack"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "JSON.",
+          "MessagePack, which keeps bytes that JSON cannot represent."
+        ]
+      },
       "SaltedKeySignature": {
         "description": "Salted-key (post-quantum or hashed-key) signature structure.",
         "properties": {
@@ -4813,6 +4926,22 @@
           }
         },
         "type": "object"
+      },
+      "SigType": {
+        "description": "The kind of signature that authorizes an account's transactions.",
+        "enum": [
+          "sig",
+          "msig",
+          "lsig",
+          "pqsig"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "An Ed25519 signature.",
+          "A multisignature.",
+          "A logic signature.",
+          "A salted-key signature, which is tagged with its signature scheme."
+        ]
       },
       "SignedTransaction": {
         "description": "A signed transaction.",
@@ -5567,36 +5696,9 @@
             "x-go-name": "ApplicationArgs"
           },
           "apan": {
+            "$ref": "#/components/schemas/OnCompletion",
             "description": "What the application call does besides running the approval program.",
-            "enum": [
-              0,
-              1,
-              2,
-              3,
-              4,
-              5
-            ],
-            "format": "uint64",
-            "type": "integer",
-            "x-algorand-format": "OnCompletion",
-            "x-enum-descriptions": [
-              "Only run the approval program.",
-              "Opt the sender in to the application, allocating its local state.",
-              "Opt the sender out of the application, deleting its local state.",
-              "Run the clear state program instead, and delete the sender's local state whatever it returns.",
-              "Replace the application's programs with the transaction's.",
-              "Delete the application."
-            ],
-            "x-enum-varnames": [
-              "NoOp",
-              "OptIn",
-              "CloseOut",
-              "ClearState",
-              "UpdateApplication",
-              "DeleteApplication"
-            ],
-            "x-go-name": "OnCompletion",
-            "x-go-type": "transactions.OnCompletion"
+            "x-go-name": "OnCompletion"
           },
           "apap": {
             "description": "Approval program bytecode.",
@@ -5827,18 +5929,8 @@
             "x-go-name": "StateProofType"
           },
           "type": {
-            "description": "Transaction type.",
-            "enum": [
-              "pay",
-              "keyreg",
-              "acfg",
-              "axfer",
-              "afrz",
-              "appl",
-              "stpf",
-              "hb"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/TransactionType",
+            "description": "Transaction type."
           },
           "votefst": {
             "description": "First round the participation key is valid.",
@@ -5885,12 +5977,8 @@
         "description": "Proof of transaction in a block.",
         "properties": {
           "hashtype": {
-            "description": "The type of hash function used to create the proof, must be one of: \n* sha512_256 \n* sha256",
-            "enum": [
-              "sha512_256",
-              "sha256"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/ProofHashType",
+            "description": "The type of hash function used to create the proof, must be one of: \n* sha512_256 \n* sha256"
           },
           "idx": {
             "description": "Index of the transaction in the block's payset.",
@@ -5925,6 +6013,30 @@
           "treedepth"
         ],
         "type": "object"
+      },
+      "TransactionType": {
+        "description": "The type of a transaction, which decides its other fields.",
+        "enum": [
+          "pay",
+          "keyreg",
+          "acfg",
+          "axfer",
+          "afrz",
+          "appl",
+          "stpf",
+          "hb"
+        ],
+        "type": "string",
+        "x-enum-descriptions": [
+          "Payment: sends MicroAlgos.",
+          "Key registration: registers participation keys, or marks the account offline or nonparticipating.",
+          "Asset configuration: creates, reconfigures, or destroys an asset.",
+          "Asset transfer: sends an asset, opts in to or out of it, or claws it back.",
+          "Asset freeze: freezes or unfreezes an account's holding of an asset.",
+          "Application call: creates, calls, updates, or deletes an application.",
+          "State proof: records a state proof of past rounds.",
+          "Heartbeat: shows that an online account's participation keys are in use."
+        ]
       },
       "TxnEvalDelta": {
         "description": "Application evaluation delta stored in transaction apply data.",
@@ -6291,21 +6403,19 @@
             "name": "exclude",
             "schema": {
               "items": {
-                "enum": [
-                  "all",
-                  "none",
-                  "created-apps-params",
-                  "created-assets-params"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AccountInformationExclude"
               },
               "type": "array"
             },
             "style": "form"
           },
           {
-            "$ref": "#/components/parameters/format",
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params."
+            "description": "Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "$ref": "#/components/schemas/JsonResponseFormat"
+            }
           }
         ],
         "responses": {
@@ -6445,8 +6555,12 @@
             "$ref": "#/components/parameters/application-id"
           },
           {
-            "$ref": "#/components/parameters/format",
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field."
+            "description": "Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns AccountApplicationModel without the round field.",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "$ref": "#/components/schemas/JsonResponseFormat"
+            }
           }
         ],
         "responses": {
@@ -6583,8 +6697,12 @@
             "$ref": "#/components/parameters/asset-id"
           },
           {
-            "$ref": "#/components/parameters/format",
-            "description": "Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON. Note that msgpack omits the round field."
+            "description": "Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns AccountAssetModel without the round field.",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "$ref": "#/components/schemas/JsonResponseFormat"
+            }
           }
         ],
         "responses": {
@@ -6933,10 +7051,7 @@
             "name": "include",
             "schema": {
               "items": {
-                "enum": [
-                  "values"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/BoxesInclude"
               },
               "type": "array"
             },
@@ -7385,15 +7500,16 @@
             "in": "query",
             "name": "hashtype",
             "schema": {
-              "enum": [
-                "sha512_256",
-                "sha256"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/ProofHashType"
             }
           },
           {
-            "$ref": "#/components/parameters/format"
+            "description": "Configures the response encoding. algod responds with JSON whatever the format.",
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "$ref": "#/components/schemas/JsonResponseFormat"
+            }
           }
         ],
         "responses": {

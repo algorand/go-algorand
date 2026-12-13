@@ -980,7 +980,7 @@ func (v2 *Handlers) GetTransactionProof(ctx echo.Context, round basics.Round, tx
 			Stibhash:  stibhash[:],
 			Idx:       uint64(idx),
 			Treedepth: uint64(proof.TreeDepth),
-			Hashtype:  model.TransactionProofHashtype(hashtype),
+			Hashtype:  model.ProofHashType(hashtype),
 		}
 
 		return ctx.JSON(http.StatusOK, response)
@@ -1406,7 +1406,7 @@ func (v2 *Handlers) AccountApplicationsInformation(ctx echo.Context, address bas
 
 	// Determine includeParams first, as it affects limit validation.
 	includeParams := params.Include != nil &&
-		slices.Contains(*params.Include, string(model.AccountApplicationsInformationParamsIncludeParams))
+		slices.Contains(*params.Include, model.AccountApplicationsIncludeParams)
 
 	// Choose appropriate max limit based on whether params are included
 	// When params are excluded, responses are ~100x smaller, so we can return more results
@@ -2018,7 +2018,7 @@ func (v2 *Handlers) GetApplicationBoxes(ctx echo.Context, applicationID basics.A
 	}
 
 	limit := nilToZero(params.Limit)
-	includeValues := params.Include != nil && slices.Contains(*params.Include, model.GetApplicationBoxesParamsIncludeValues)
+	includeValues := params.Include != nil && slices.Contains(*params.Include, model.BoxesIncludeValues)
 
 	// When no pagination-related params are provided, preserve current behavior.
 	if limit == 0 && params.Next == nil && !includeValues && (params.Prefix == nil || *params.Prefix == "") && params.Round == nil {

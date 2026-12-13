@@ -9,12 +9,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
-// Defines values for AccountSigType.
+// Defines values for AccountApplicationsInclude.
 const (
-	AccountSigTypeLsig  AccountSigType = "lsig"
-	AccountSigTypeMsig  AccountSigType = "msig"
-	AccountSigTypePqsig AccountSigType = "pqsig"
-	AccountSigTypeSig   AccountSigType = "sig"
+	AccountApplicationsIncludeParams AccountApplicationsInclude = "params"
+)
+
+// Defines values for AccountInformationExclude.
+const (
+	AccountInformationExcludeAll                 AccountInformationExclude = "all"
+	AccountInformationExcludeCreatedAppsParams   AccountInformationExclude = "created-apps-params"
+	AccountInformationExcludeCreatedAssetsParams AccountInformationExclude = "created-assets-params"
+	AccountInformationExcludeNone                AccountInformationExclude = "none"
+)
+
+// Defines values for BoxesInclude.
+const (
+	BoxesIncludeValues BoxesInclude = "values"
+)
+
+// Defines values for JsonResponseFormat.
+const (
+	JsonResponseFormatJson JsonResponseFormat = "json"
 )
 
 // Defines values for PeerStatusConnectionType.
@@ -29,6 +44,26 @@ const (
 	PeerStatusNetworkTypeWs  PeerStatusNetworkType = "ws"
 )
 
+// Defines values for ProofHashType.
+const (
+	ProofHashTypeSha256    ProofHashType = "sha256"
+	ProofHashTypeSha512256 ProofHashType = "sha512_256"
+)
+
+// Defines values for ResponseFormat.
+const (
+	ResponseFormatJson    ResponseFormat = "json"
+	ResponseFormatMsgpack ResponseFormat = "msgpack"
+)
+
+// Defines values for SigType.
+const (
+	SigTypeLsig  SigType = "lsig"
+	SigTypeMsig  SigType = "msig"
+	SigTypePqsig SigType = "pqsig"
+	SigTypeSig   SigType = "sig"
+)
+
 // Defines values for TransactionType.
 const (
 	TransactionTypeAcfg   TransactionType = "acfg"
@@ -39,114 +74,6 @@ const (
 	TransactionTypeKeyreg TransactionType = "keyreg"
 	TransactionTypePay    TransactionType = "pay"
 	TransactionTypeStpf   TransactionType = "stpf"
-)
-
-// Defines values for TransactionProofHashtype.
-const (
-	TransactionProofHashtypeSha256    TransactionProofHashtype = "sha256"
-	TransactionProofHashtypeSha512256 TransactionProofHashtype = "sha512_256"
-)
-
-// Defines values for Format.
-const (
-	FormatJson    Format = "json"
-	FormatMsgpack Format = "msgpack"
-)
-
-// Defines values for AccountInformationParamsExclude.
-const (
-	AccountInformationParamsExcludeAll                 AccountInformationParamsExclude = "all"
-	AccountInformationParamsExcludeCreatedAppsParams   AccountInformationParamsExclude = "created-apps-params"
-	AccountInformationParamsExcludeCreatedAssetsParams AccountInformationParamsExclude = "created-assets-params"
-	AccountInformationParamsExcludeNone                AccountInformationParamsExclude = "none"
-)
-
-// Defines values for AccountInformationParamsFormat.
-const (
-	AccountInformationParamsFormatJson    AccountInformationParamsFormat = "json"
-	AccountInformationParamsFormatMsgpack AccountInformationParamsFormat = "msgpack"
-)
-
-// Defines values for AccountApplicationsInformationParamsInclude.
-const (
-	AccountApplicationsInformationParamsIncludeParams AccountApplicationsInformationParamsInclude = "params"
-)
-
-// Defines values for AccountApplicationInformationParamsFormat.
-const (
-	AccountApplicationInformationParamsFormatJson    AccountApplicationInformationParamsFormat = "json"
-	AccountApplicationInformationParamsFormatMsgpack AccountApplicationInformationParamsFormat = "msgpack"
-)
-
-// Defines values for AccountAssetInformationParamsFormat.
-const (
-	AccountAssetInformationParamsFormatJson    AccountAssetInformationParamsFormat = "json"
-	AccountAssetInformationParamsFormatMsgpack AccountAssetInformationParamsFormat = "msgpack"
-)
-
-// Defines values for GetPendingTransactionsByAddressParamsFormat.
-const (
-	GetPendingTransactionsByAddressParamsFormatJson    GetPendingTransactionsByAddressParamsFormat = "json"
-	GetPendingTransactionsByAddressParamsFormatMsgpack GetPendingTransactionsByAddressParamsFormat = "msgpack"
-)
-
-// Defines values for GetApplicationBoxesParamsInclude.
-const (
-	GetApplicationBoxesParamsIncludeValues GetApplicationBoxesParamsInclude = "values"
-)
-
-// Defines values for GetBlockParamsFormat.
-const (
-	GetBlockParamsFormatJson    GetBlockParamsFormat = "json"
-	GetBlockParamsFormatMsgpack GetBlockParamsFormat = "msgpack"
-)
-
-// Defines values for GetTransactionProofParamsHashtype.
-const (
-	GetTransactionProofParamsHashtypeSha256    GetTransactionProofParamsHashtype = "sha256"
-	GetTransactionProofParamsHashtypeSha512256 GetTransactionProofParamsHashtype = "sha512_256"
-)
-
-// Defines values for GetTransactionProofParamsFormat.
-const (
-	GetTransactionProofParamsFormatJson    GetTransactionProofParamsFormat = "json"
-	GetTransactionProofParamsFormatMsgpack GetTransactionProofParamsFormat = "msgpack"
-)
-
-// Defines values for GetLedgerStateDeltaForTransactionGroupParamsFormat.
-const (
-	GetLedgerStateDeltaForTransactionGroupParamsFormatJson    GetLedgerStateDeltaForTransactionGroupParamsFormat = "json"
-	GetLedgerStateDeltaForTransactionGroupParamsFormatMsgpack GetLedgerStateDeltaForTransactionGroupParamsFormat = "msgpack"
-)
-
-// Defines values for GetLedgerStateDeltaParamsFormat.
-const (
-	GetLedgerStateDeltaParamsFormatJson    GetLedgerStateDeltaParamsFormat = "json"
-	GetLedgerStateDeltaParamsFormatMsgpack GetLedgerStateDeltaParamsFormat = "msgpack"
-)
-
-// Defines values for GetTransactionGroupLedgerStateDeltasForRoundParamsFormat.
-const (
-	GetTransactionGroupLedgerStateDeltasForRoundParamsFormatJson    GetTransactionGroupLedgerStateDeltasForRoundParamsFormat = "json"
-	GetTransactionGroupLedgerStateDeltasForRoundParamsFormatMsgpack GetTransactionGroupLedgerStateDeltasForRoundParamsFormat = "msgpack"
-)
-
-// Defines values for GetPendingTransactionsParamsFormat.
-const (
-	GetPendingTransactionsParamsFormatJson    GetPendingTransactionsParamsFormat = "json"
-	GetPendingTransactionsParamsFormatMsgpack GetPendingTransactionsParamsFormat = "msgpack"
-)
-
-// Defines values for PendingTransactionInformationParamsFormat.
-const (
-	PendingTransactionInformationParamsFormatJson    PendingTransactionInformationParamsFormat = "json"
-	PendingTransactionInformationParamsFormatMsgpack PendingTransactionInformationParamsFormat = "msgpack"
-)
-
-// Defines values for SimulateTransactionParamsFormat.
-const (
-	SimulateTransactionParamsFormatJson    SimulateTransactionParamsFormat = "json"
-	SimulateTransactionParamsFormatMsgpack SimulateTransactionParamsFormat = "msgpack"
 )
 
 // Account Account information at a given round.
@@ -228,13 +155,13 @@ type Account struct {
 	// * msig
 	// * lsig
 	// * pqsig
-	SigType *AccountSigType `json:"sig-type,omitempty"`
+	SigType *SigType `json:"sig-type,omitempty"`
 
 	// Status \[onl\] delegation status of the account's MicroAlgos
 	// * Offline - indicates that the associated account is delegated.
 	// *  Online  - indicates that the associated account used as part of the delegation pool.
 	// *   Not Participating - indicates that the associated account is neither a delegator nor a delegate.
-	Status string `json:"status"`
+	Status AccountStatus `json:"status"`
 
 	// TotalAppsOptedIn The count of all applications that have been opted in, equivalent to the count of application local data (AppLocalState objects) stored in this account.
 	TotalAppsOptedIn uint64 `json:"total-apps-opted-in"`
@@ -254,13 +181,6 @@ type Account struct {
 	// TotalCreatedAssets The count of all assets (AssetParams objects) created by this account.
 	TotalCreatedAssets uint64 `json:"total-created-assets"`
 }
-
-// AccountSigType Indicates what type of signature is used by this account, must be one of:
-// * sig
-// * msig
-// * lsig
-// * pqsig
-type AccountSigType string
 
 // AccountApplicationResource AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.
 type AccountApplicationResource struct {
@@ -284,6 +204,9 @@ type AccountApplicationResource struct {
 	// Only present if the account is the creator and `include=params` is specified.
 	Params *ApplicationParams `json:"params,omitempty"`
 }
+
+// AccountApplicationsInclude What account applications information adds to each application.
+type AccountApplicationsInclude string
 
 // AccountAssetHolding AccountAssetHolding describes the account's asset holding and asset parameters (if either exist) for a specific asset ID.
 type AccountAssetHolding struct {
@@ -309,6 +232,9 @@ type AccountDeltas struct {
 	// AssetResources Modified asset parameter and holding records.
 	AssetResources *[]AssetResourceRecord `json:"AssetResources,omitempty"`
 }
+
+// AccountInformationExclude What account information leaves out.
+type AccountInformationExclude string
 
 // AccountParticipation AccountParticipation describes the parameters used by this account in consensus protocol.
 type AccountParticipation struct {
@@ -338,6 +264,9 @@ type AccountStateDelta struct {
 	// Delta Application state delta.
 	Delta StateDelta `json:"delta"`
 }
+
+// AccountStatus The participation status of an account (basics.Status).
+type AccountStatus = string
 
 // AccountTotals Aggregate Algo balances across online, offline, and non-participating accounts.
 type AccountTotals struct {
@@ -1041,6 +970,9 @@ type BoxReference struct {
 	Name []byte `json:"name"`
 }
 
+// BoxesInclude What application boxes adds to each box.
+type BoxesInclude string
+
 // BuildVersion defines model for BuildVersion.
 type BuildVersion struct {
 	Branch      string `json:"branch"`
@@ -1199,6 +1131,9 @@ type IncludedTransactions struct {
 	// LastValid Last valid round of the transaction.
 	LastValid *basics.Round `json:"LastValid,omitempty"`
 }
+
+// JsonResponseFormat The encoding of a response that this spec describes only as JSON, since its MessagePack form has a different schema.
+type JsonResponseFormat string
 
 // KvValueDelta Change to a key/value entry in the ledger KV store (such as application boxes).
 type KvValueDelta struct {
@@ -1810,6 +1745,9 @@ type NodeConfig struct {
 	Version *uint64 `json:"Version,omitempty"`
 }
 
+// OnCompletion What an application call does besides running the approval program.
+type OnCompletion = transactions.OnCompletion
+
 // OneTimeSignature Two-level ephemeral one-time signature used in consensus votes.
 type OneTimeSignature struct {
 	// PK First-level ephemeral Ed25519 public key.
@@ -1870,10 +1808,10 @@ type PeerStatus struct {
 	NetworkType PeerStatusNetworkType `json:"network-type"`
 }
 
-// PeerStatusConnectionType Connection type
+// PeerStatusConnectionType Which side opened a connection to a peer.
 type PeerStatusConnectionType string
 
-// PeerStatusNetworkType Network type
+// PeerStatusNetworkType The network through which this node is connected to a peer.
 type PeerStatusNetworkType string
 
 // PendingTransactionResponse Details about a pending transaction. If the transaction was recently confirmed, includes confirmation details like the round and reward details.
@@ -1920,6 +1858,9 @@ type PendingTransactionResponse struct {
 	// Txn The raw signed transaction.
 	Txn SignedTransaction `json:"txn"`
 }
+
+// ProofHashType The hash function of a transaction proof.
+type ProofHashType string
 
 // ProposalValue Proposed block value in an agreement certificate.
 type ProposalValue struct {
@@ -2107,6 +2048,9 @@ type ResourceRef struct {
 	Asset *basics.AssetIndex `json:"s,omitempty"`
 }
 
+// ResponseFormat The encoding of a response body.
+type ResponseFormat string
+
 // SaltedKeySignature Salted-key (post-quantum or hashed-key) signature structure.
 type SaltedKeySignature struct {
 	// PublicKey Public key bytes for the signature scheme.
@@ -2139,6 +2083,9 @@ type SigSlotCommit struct {
 	// Signature Merkle signature with verifying key and single-leaf proof.
 	Signature *MerkleSignature `json:"s,omitempty"`
 }
+
+// SigType The kind of signature that authorizes an account's transactions.
+type SigType string
 
 // SignedTransaction A signed transaction.
 type SignedTransaction struct {
@@ -2583,7 +2530,7 @@ type Transaction struct {
 	ApplicationArgs *[][]byte `json:"apaa,omitempty"`
 
 	// OnCompletion What the application call does besides running the approval program.
-	OnCompletion *transactions.OnCompletion `json:"apan,omitempty"`
+	OnCompletion *OnCompletion `json:"apan,omitempty"`
 
 	// ApprovalProgram Approval program bytecode.
 	ApprovalProgram *[]byte `json:"apap,omitempty"`
@@ -2712,15 +2659,12 @@ type Transaction struct {
 	XferAsset *basics.AssetIndex `json:"xaid,omitempty"`
 }
 
-// TransactionType Transaction type.
-type TransactionType string
-
 // TransactionProof Proof of transaction in a block.
 type TransactionProof struct {
 	// Hashtype The type of hash function used to create the proof, must be one of:
 	// * sha512_256
 	// * sha256
-	Hashtype TransactionProofHashtype `json:"hashtype"`
+	Hashtype ProofHashType `json:"hashtype"`
 
 	// Idx Index of the transaction in the block's payset.
 	Idx uint64 `json:"idx"`
@@ -2735,10 +2679,8 @@ type TransactionProof struct {
 	Treedepth uint64 `json:"treedepth"`
 }
 
-// TransactionProofHashtype The type of hash function used to create the proof, must be one of:
-// * sha512_256
-// * sha256
-type TransactionProofHashtype string
+// TransactionType The type of a transaction, which decides its other fields.
+type TransactionType string
 
 // TxnEvalDelta Application evaluation delta stored in transaction apply data.
 type TxnEvalDelta struct {
@@ -2808,11 +2750,11 @@ type AssetId = basics.AssetIndex
 // Catchpoint defines model for catchpoint.
 type Catchpoint = string
 
-// Format defines model for format.
-type Format string
+// Format The encoding of a response body.
+type Format = ResponseFormat
 
 // Include defines model for include.
-type Include = []string
+type Include = []AccountApplicationsInclude
 
 // Limit defines model for limit.
 type Limit = uint64
@@ -3178,17 +3120,11 @@ type VersionsResponse = Version
 // AccountInformationParams defines parameters for AccountInformation.
 type AccountInformationParams struct {
 	// Exclude Exclude additional items from the account. Use `all` to exclude asset holdings, application local state, created asset parameters, and created application parameters. Use `created-apps-params` to exclude only the parameters of created applications (returns only application IDs). Use `created-assets-params` to exclude only the parameters of created assets (returns only asset IDs). Multiple values can be comma-separated (e.g., `created-apps-params,created-assets-params`). Note: `all` and `none` cannot be combined with other values. Defaults to `none`.
-	Exclude *[]AccountInformationParamsExclude `form:"exclude,omitempty" json:"exclude,omitempty"`
+	Exclude *[]AccountInformationExclude `form:"exclude,omitempty" json:"exclude,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *AccountInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	// Format Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns the raw AccountData struct without contextual/computed fields (round, address, pending-rewards, amount-without-pending-rewards, min-balance) and ignores exclude=created-apps-params and exclude=created-assets-params.
+	Format *JsonResponseFormat `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// AccountInformationParamsExclude defines parameters for AccountInformation.
-type AccountInformationParamsExclude string
-
-// AccountInformationParamsFormat defines parameters for AccountInformation.
-type AccountInformationParamsFormat string
 
 // AccountApplicationsInformationParams defines parameters for AccountApplicationsInformation.
 type AccountApplicationsInformationParams struct {
@@ -3202,17 +3138,11 @@ type AccountApplicationsInformationParams struct {
 	Include *Include `form:"include,omitempty" json:"include,omitempty"`
 }
 
-// AccountApplicationsInformationParamsInclude defines parameters for AccountApplicationsInformation.
-type AccountApplicationsInformationParamsInclude string
-
 // AccountApplicationInformationParams defines parameters for AccountApplicationInformation.
 type AccountApplicationInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *AccountApplicationInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	// Format Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns AccountApplicationModel without the round field.
+	Format *JsonResponseFormat `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// AccountApplicationInformationParamsFormat defines parameters for AccountApplicationInformation.
-type AccountApplicationInformationParamsFormat string
 
 // AccountAssetsInformationParams defines parameters for AccountAssetsInformation.
 type AccountAssetsInformationParams struct {
@@ -3225,12 +3155,9 @@ type AccountAssetsInformationParams struct {
 
 // AccountAssetInformationParams defines parameters for AccountAssetInformation.
 type AccountAssetInformationParams struct {
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *AccountAssetInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	// Format Configures the response encoding. Only JSON has the documented schema: algod also accepts msgpack, which returns AccountAssetModel without the round field.
+	Format *JsonResponseFormat `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// AccountAssetInformationParamsFormat defines parameters for AccountAssetInformation.
-type AccountAssetInformationParamsFormat string
 
 // GetPendingTransactionsByAddressParams defines parameters for GetPendingTransactionsByAddress.
 type GetPendingTransactionsByAddressParams struct {
@@ -3238,11 +3165,8 @@ type GetPendingTransactionsByAddressParams struct {
 	Max *Max `form:"max,omitempty" json:"max,omitempty"`
 
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetPendingTransactionsByAddressParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetPendingTransactionsByAddressParamsFormat defines parameters for GetPendingTransactionsByAddress.
-type GetPendingTransactionsByAddressParamsFormat string
 
 // GetApplicationBoxByNameParams defines parameters for GetApplicationBoxByName.
 type GetApplicationBoxByNameParams struct {
@@ -3265,14 +3189,11 @@ type GetApplicationBoxesParams struct {
 	Prefix *string `form:"prefix,omitempty" json:"prefix,omitempty"`
 
 	// Include Include additional items in the response. Use `values` to include box values. Multiple values can be comma-separated.
-	Include *[]GetApplicationBoxesParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+	Include *[]BoxesInclude `form:"include,omitempty" json:"include,omitempty"`
 
 	// Round Return box data from the given round. The round must be within the node's available range.
 	Round *basics.Round `form:"round,omitempty" json:"round,omitempty"`
 }
-
-// GetApplicationBoxesParamsInclude defines parameters for GetApplicationBoxes.
-type GetApplicationBoxesParamsInclude string
 
 // GetBlockParams defines parameters for GetBlock.
 type GetBlockParams struct {
@@ -3280,28 +3201,19 @@ type GetBlockParams struct {
 	HeaderOnly *bool `form:"header-only,omitempty" json:"header-only,omitempty"`
 
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetBlockParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetBlockParamsFormat defines parameters for GetBlock.
-type GetBlockParamsFormat string
 
 // GetTransactionProofParams defines parameters for GetTransactionProof.
 type GetTransactionProofParams struct {
 	// Hashtype The type of hash function used to create the proof, must be one of:
 	// * sha512_256
 	// * sha256
-	Hashtype *GetTransactionProofParamsHashtype `form:"hashtype,omitempty" json:"hashtype,omitempty"`
+	Hashtype *ProofHashType `form:"hashtype,omitempty" json:"hashtype,omitempty"`
 
-	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetTransactionProofParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	// Format Configures the response encoding. algod responds with JSON whatever the format.
+	Format *JsonResponseFormat `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetTransactionProofParamsHashtype defines parameters for GetTransactionProof.
-type GetTransactionProofParamsHashtype string
-
-// GetTransactionProofParamsFormat defines parameters for GetTransactionProof.
-type GetTransactionProofParamsFormat string
 
 // StartCatchupParams defines parameters for StartCatchup.
 type StartCatchupParams struct {
@@ -3312,29 +3224,20 @@ type StartCatchupParams struct {
 // GetLedgerStateDeltaForTransactionGroupParams defines parameters for GetLedgerStateDeltaForTransactionGroup.
 type GetLedgerStateDeltaForTransactionGroupParams struct {
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetLedgerStateDeltaForTransactionGroupParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetLedgerStateDeltaForTransactionGroupParamsFormat defines parameters for GetLedgerStateDeltaForTransactionGroup.
-type GetLedgerStateDeltaForTransactionGroupParamsFormat string
 
 // GetLedgerStateDeltaParams defines parameters for GetLedgerStateDelta.
 type GetLedgerStateDeltaParams struct {
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetLedgerStateDeltaParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetLedgerStateDeltaParamsFormat defines parameters for GetLedgerStateDelta.
-type GetLedgerStateDeltaParamsFormat string
 
 // GetTransactionGroupLedgerStateDeltasForRoundParams defines parameters for GetTransactionGroupLedgerStateDeltasForRound.
 type GetTransactionGroupLedgerStateDeltasForRoundParams struct {
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetTransactionGroupLedgerStateDeltasForRoundParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetTransactionGroupLedgerStateDeltasForRoundParamsFormat defines parameters for GetTransactionGroupLedgerStateDeltasForRound.
-type GetTransactionGroupLedgerStateDeltasForRoundParamsFormat string
 
 // ShutdownNode2Params defines parameters for ShutdownNode2.
 type ShutdownNode2Params struct {
@@ -3385,29 +3288,20 @@ type GetPendingTransactionsParams struct {
 	Max *Max `form:"max,omitempty" json:"max,omitempty"`
 
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *GetPendingTransactionsParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// GetPendingTransactionsParamsFormat defines parameters for GetPendingTransactions.
-type GetPendingTransactionsParamsFormat string
 
 // PendingTransactionInformationParams defines parameters for PendingTransactionInformation.
 type PendingTransactionInformationParams struct {
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *PendingTransactionInformationParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// PendingTransactionInformationParamsFormat defines parameters for PendingTransactionInformation.
-type PendingTransactionInformationParamsFormat string
 
 // SimulateTransactionParams defines parameters for SimulateTransaction.
 type SimulateTransactionParams struct {
 	// Format Configures whether the response object is JSON or MessagePack encoded. If not provided, defaults to JSON.
-	Format *SimulateTransactionParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+	Format *Format `form:"format,omitempty" json:"format,omitempty"`
 }
-
-// SimulateTransactionParamsFormat defines parameters for SimulateTransaction.
-type SimulateTransactionParamsFormat string
 
 // TealCompileTextRequestBody defines body for TealCompile for text/plain ContentType.
 type TealCompileTextRequestBody = TealCompileTextBody

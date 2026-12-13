@@ -167,7 +167,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		excludeNone := []model.AccountInformationParamsExclude{"none"}
+		excludeNone := []model.AccountInformationExclude{"none"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &excludeNone})
 		require.NoError(t, err)
 		require.Equal(t, 200, rec.Code)
@@ -184,7 +184,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		excludeParams := []model.AccountInformationParamsExclude{"created-apps-params"}
+		excludeParams := []model.AccountInformationExclude{"created-apps-params"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &excludeParams})
 		require.NoError(t, err)
 		require.Equal(t, 200, rec.Code)
@@ -206,7 +206,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		excludeAll := []model.AccountInformationParamsExclude{"all"}
+		excludeAll := []model.AccountInformationExclude{"all"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &excludeAll})
 		require.NoError(t, err)
 		require.Equal(t, 200, rec.Code)
@@ -226,7 +226,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		invalidExclude := []model.AccountInformationParamsExclude{"invalid-value"}
+		invalidExclude := []model.AccountInformationExclude{"invalid-value"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &invalidExclude})
 		require.NoError(t, err)
 		require.Equal(t, 400, rec.Code)
@@ -236,7 +236,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		excludeParams := []model.AccountInformationParamsExclude{"created-assets-params"}
+		excludeParams := []model.AccountInformationExclude{"created-assets-params"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &excludeParams})
 		require.NoError(t, err)
 		require.Equal(t, 200, rec.Code)
@@ -258,7 +258,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		excludeBoth := []model.AccountInformationParamsExclude{"created-apps-params", "created-assets-params"}
+		excludeBoth := []model.AccountInformationExclude{"created-apps-params", "created-assets-params"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &excludeBoth})
 		require.NoError(t, err)
 		require.Equal(t, 200, rec.Code)
@@ -286,7 +286,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		invalidExclude := []model.AccountInformationParamsExclude{"all", "created-apps-params"}
+		invalidExclude := []model.AccountInformationExclude{"all", "created-apps-params"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &invalidExclude})
 		require.NoError(t, err)
 		require.Equal(t, 400, rec.Code)
@@ -296,7 +296,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 		handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 		defer releasefunc()
 
-		invalidExclude := []model.AccountInformationParamsExclude{"none", "created-apps-params"}
+		invalidExclude := []model.AccountInformationExclude{"none", "created-apps-params"}
 		err := handler.AccountInformation(c, poolAddr, model.AccountInformationParams{Exclude: &invalidExclude})
 		require.NoError(t, err)
 		require.Equal(t, 400, rec.Code)
@@ -306,7 +306,7 @@ func TestAccountInformationExcludeCreatedAppsParams(t *testing.T) {
 func getBlockTest(t *testing.T, blockNum basics.Round, format string, expectedCode int) {
 	handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 	defer releasefunc()
-	err := handler.GetBlock(c, blockNum, model.GetBlockParams{Format: (*model.GetBlockParamsFormat)(&format)})
+	err := handler.GetBlock(c, blockNum, model.GetBlockParams{Format: (*model.ResponseFormat)(&format)})
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
 }
@@ -335,7 +335,7 @@ func getBlockHeaderTest(t *testing.T, blockNum basics.Round, format string, expe
 	a := require.New(t)
 	insertRounds(a, handler, 3)
 
-	err := handler.GetBlock(c, blockNum, model.GetBlockParams{Format: (*model.GetBlockParamsFormat)(&format), HeaderOnly: headerOnly})
+	err := handler.GetBlock(c, blockNum, model.GetBlockParams{Format: (*model.ResponseFormat)(&format), HeaderOnly: headerOnly})
 	if format != "json" && format != "msgpack" {
 		a.NoError(err)
 	}
@@ -401,7 +401,7 @@ func testGetLedgerStateDelta(t *testing.T, round basics.Round, format string, ex
 	handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 	defer releasefunc()
 	insertRounds(require.New(t), handler, 3)
-	err := handler.GetLedgerStateDelta(c, round, model.GetLedgerStateDeltaParams{Format: (*model.GetLedgerStateDeltaParamsFormat)(&format)})
+	err := handler.GetLedgerStateDelta(c, round, model.GetLedgerStateDeltaParams{Format: (*model.ResponseFormat)(&format)})
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
 }
@@ -649,7 +649,7 @@ func TestGetBlockGetBlockHash(t *testing.T) {
 	format := "json"
 
 	// Get block 1
-	err := handler.GetBlock(c, 1, model.GetBlockParams{Format: (*model.GetBlockParamsFormat)(&format)})
+	err := handler.GetBlock(c, 1, model.GetBlockParams{Format: (*model.ResponseFormat)(&format)})
 	a.NoError(err)
 	a.Equal(200, rec.Code)
 	err = protocol.DecodeJSON(rec.Body.Bytes(), &block1)
@@ -657,7 +657,7 @@ func TestGetBlockGetBlockHash(t *testing.T) {
 
 	// Get block 2
 	c, rec = newReq(t)
-	err = handler.GetBlock(c, 2, model.GetBlockParams{Format: (*model.GetBlockParamsFormat)(&format)})
+	err = handler.GetBlock(c, 2, model.GetBlockParams{Format: (*model.ResponseFormat)(&format)})
 	a.NoError(err)
 	a.Equal(200, rec.Code)
 	err = protocol.DecodeJSON(rec.Body.Bytes(), &block2)
@@ -691,7 +691,7 @@ func TestGetBlockJsonEncoding(t *testing.T) {
 
 	// fetch the block and ensure it can be properly decoded with the standard JSON decoder
 	format := "json"
-	err := handler.GetBlock(c, 1, model.GetBlockParams{Format: (*model.GetBlockParamsFormat)(&format)})
+	err := handler.GetBlock(c, 1, model.GetBlockParams{Format: (*model.ResponseFormat)(&format)})
 	require.NoError(t, err)
 	require.Equal(t, 200, rec.Code)
 	body := rec.Body.Bytes()
@@ -1010,7 +1010,7 @@ func pendingTransactionInformationTest(t *testing.T, txidToUse int, format strin
 	if txidToUse >= 0 {
 		txid = stxns[txidToUse].ID().String()
 	}
-	params := model.PendingTransactionInformationParams{Format: (*model.PendingTransactionInformationParamsFormat)(&format)}
+	params := model.PendingTransactionInformationParams{Format: (*model.ResponseFormat)(&format)}
 	err := handler.PendingTransactionInformation(c, txid, params)
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
@@ -1029,7 +1029,7 @@ func TestPendingTransactionInformation(t *testing.T) {
 func getPendingTransactionsTest(t *testing.T, format string, max uint64, expectedCode int) {
 	handler, c, rec, _, _, releasefunc := setupTestForMethodGet(t, cannedStatusReportGolden)
 	defer releasefunc()
-	params := model.GetPendingTransactionsParams{Format: (*model.GetPendingTransactionsParamsFormat)(&format), Max: &max}
+	params := model.GetPendingTransactionsParams{Format: (*model.ResponseFormat)(&format), Max: &max}
 	err := handler.GetPendingTransactions(c, params)
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
@@ -1121,7 +1121,7 @@ func pendingTransactionsByAddressTest(t *testing.T, rootkeyToUse int, format str
 	defer releasefunc()
 
 	address := rootkeys[rootkeyToUse].Address()
-	params := model.GetPendingTransactionsByAddressParams{Format: (*model.GetPendingTransactionsByAddressParamsFormat)(&format)}
+	params := model.GetPendingTransactionsByAddressParams{Format: (*model.ResponseFormat)(&format)}
 	err := handler.GetPendingTransactionsByAddress(c, address, params)
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
@@ -1602,7 +1602,7 @@ func simulateTransactionTest(t *testing.T, txnToUse int, format string, expected
 	}
 	handler, c, rec, releasefunc := prepareTransactionTest(t, txnToUse, txnPrep, config.GetDefaultLocal())
 	defer releasefunc()
-	err := handler.SimulateTransaction(c, model.SimulateTransactionParams{Format: (*model.SimulateTransactionParamsFormat)(&format)})
+	err := handler.SimulateTransaction(c, model.SimulateTransactionParams{Format: (*model.ResponseFormat)(&format)})
 	require.NoError(t, err)
 	require.Equal(t, expectedCode, rec.Code)
 }
@@ -1697,7 +1697,7 @@ func TestPostSimulateTransactionPlaceholderSaltedKeySignatureValidation(t *testi
 		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(protocol.EncodeReflect(&request)))
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(req, rec)
-		format := model.SimulateTransactionParamsFormatJson
+		format := model.ResponseFormatJson
 		require.NoError(t, handler.SimulateTransaction(c, model.SimulateTransactionParams{Format: &format}))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -1945,8 +1945,8 @@ int 1`,
 			}
 			bodyBytes := protocol.EncodeReflect(&request)
 
-			msgpackFormat := model.SimulateTransactionParamsFormatMsgpack
-			jsonFormat := model.SimulateTransactionParamsFormatJson
+			msgpackFormat := model.ResponseFormatMsgpack
+			jsonFormat := model.ResponseFormatJson
 			responseFormats := []struct {
 				name   string
 				params model.SimulateTransactionParams
@@ -2565,7 +2565,7 @@ func TestGetProofDefault(t *testing.T) {
 	var resp model.TransactionProofResponse
 	err = json.Unmarshal(rec.Body.Bytes(), &resp)
 	a.NoError(err)
-	a.Equal(model.TransactionProofHashtypeSha512256, resp.Hashtype)
+	a.Equal(model.ProofHashTypeSha512256, resp.Hashtype)
 
 	l := handler.Node.LedgerForAPI()
 	blkHdr, err := l.BlockHdr(1)
@@ -2985,7 +2985,7 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	tracer.AfterTxnGroup(&logic.EvalParams{TxnGroup: []transactions.SignedTxnWithAD{txn2}}, &delta2, nil)
 
 	// Test /v2/deltas/{round}/txn/group
-	jsonFormatForRound := model.GetTransactionGroupLedgerStateDeltasForRoundParamsFormatJson
+	jsonFormatForRound := model.ResponseFormatJson
 	err = handlers.GetTransactionGroupLedgerStateDeltasForRound(
 		c,
 		1,
@@ -3013,7 +3013,7 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	require.Equal(t, 404, rec.Code)
 
 	// Test /v2/deltas/txn/group/{id}
-	jsonFormatForTxn := model.GetLedgerStateDeltaForTransactionGroupParamsFormatJson
+	jsonFormatForTxn := model.ResponseFormatJson
 	c, rec = newReq(t)
 	// Use TxID
 	err = handlers.GetLedgerStateDeltaForTransactionGroup(

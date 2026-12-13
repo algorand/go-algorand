@@ -395,7 +395,7 @@ func accountInformationResourceLimitsTest(t *testing.T, accountMaker func(int) b
 	handlers, addr, acctData := setupTestForLargeResources(t, acctSize, maxResults, accountMaker)
 	params := model.AccountInformationParams{}
 	if exclude != "" {
-		excludeSlice := []model.AccountInformationParamsExclude{model.AccountInformationParamsExclude(exclude)}
+		excludeSlice := []model.AccountInformationExclude{model.AccountInformationExclude(exclude)}
 		params.Exclude = &excludeSlice
 	}
 	ctx, rec := newReq(t)
@@ -789,7 +789,7 @@ func TestAccountApplicationsInformation(t *testing.T) {
 		0, 0, false)
 
 	// 6a. Invalid limits - larger than configured max (with include=params, max is 1000)
-	includeParams := model.Include{string(model.AccountApplicationsInformationParamsIncludeParams)}
+	includeParams := model.Include{model.AccountApplicationsIncludeParams}
 	ctx, rec := newReq(t)
 	err := handlers.AccountApplicationsInformation(ctx, addr, model.AccountApplicationsInformationParams{
 		Limit: func() *uint64 {
@@ -828,7 +828,7 @@ func TestAccountApplicationsInformation(t *testing.T) {
 	require.Equal(t, "{\"message\":\"limit parameter must be a positive integer\"}\n", rec.Body.String())
 
 	// 7. Test include=params flag
-	includeParamsArray := model.Include{string(model.AccountApplicationsInformationParamsIncludeParams)}
+	includeParamsArray := model.Include{model.AccountApplicationsIncludeParams}
 	ctx, rec = newReq(t)
 	err = handlers.AccountApplicationsInformation(ctx, addr, model.AccountApplicationsInformationParams{
 		Limit:   &limit,
@@ -1023,7 +1023,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 	t.Run("PaginatedWithValues", func(t *testing.T) {
 		ctx, rec := newReq(t)
 		limit := uint64(2)
-		include := []model.GetApplicationBoxesParamsInclude{model.GetApplicationBoxesParamsIncludeValues}
+		include := []model.BoxesInclude{model.BoxesIncludeValues}
 		err := handlers.GetApplicationBoxes(ctx, appID, model.GetApplicationBoxesParams{
 			Limit:   &limit,
 			Include: &include,
@@ -1127,7 +1127,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 	t.Run("ValuesWithoutLimit", func(t *testing.T) {
 		// include=values without limit should use paginated path and return all results with values.
 		ctx, rec := newReq(t)
-		include := []model.GetApplicationBoxesParamsInclude{model.GetApplicationBoxesParamsIncludeValues}
+		include := []model.BoxesInclude{model.BoxesIncludeValues}
 		err := handlers.GetApplicationBoxes(ctx, appID, model.GetApplicationBoxesParams{
 			Include: &include,
 		})
@@ -1149,7 +1149,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 		// box values are not returned despite include being set.
 		ctx, rec := newReq(t)
 		limit := uint64(10)
-		include := []model.GetApplicationBoxesParamsInclude{"bogus"}
+		include := []model.BoxesInclude{"bogus"}
 		err := handlers.GetApplicationBoxes(ctx, appID, model.GetApplicationBoxesParams{
 			Limit:   &limit,
 			Include: &include,
@@ -1253,7 +1253,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 		})
 
 		ctx, rec := newReq(t)
-		include := []model.GetApplicationBoxesParamsInclude{model.GetApplicationBoxesParamsIncludeValues}
+		include := []model.BoxesInclude{model.BoxesIncludeValues}
 		err := bigHandlers.GetApplicationBoxes(ctx, bigAppID, model.GetApplicationBoxesParams{
 			Include: &include,
 		})
@@ -1279,7 +1279,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 		})
 
 		ctx, rec := newReq(t)
-		include := []model.GetApplicationBoxesParamsInclude{model.GetApplicationBoxesParamsIncludeValues}
+		include := []model.BoxesInclude{model.BoxesIncludeValues}
 		err := bigHandlers.GetApplicationBoxes(ctx, bigAppID, model.GetApplicationBoxesParams{
 			Include: &include,
 		})
@@ -1308,7 +1308,7 @@ func TestGetApplicationBoxesPagination(t *testing.T) {
 
 		ctx, rec := newReq(t)
 		limit := uint64(100)
-		include := []model.GetApplicationBoxesParamsInclude{model.GetApplicationBoxesParamsIncludeValues}
+		include := []model.BoxesInclude{model.BoxesIncludeValues}
 		err := bigHandlers.GetApplicationBoxes(ctx, bigAppID, model.GetApplicationBoxesParams{
 			Limit:   &limit,
 			Include: &include,

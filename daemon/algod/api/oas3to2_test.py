@@ -510,6 +510,31 @@ class OpaqueHintTest(unittest.TestCase):
         self.assertEqual(oas2["definitions"]["Wrapper"]["properties"]["sig"], {"type": "object", "description": "s"})
         self.assertNotIn("Sig", oas2["definitions"])
 
+    def test_inlined_enum_schema_keeps_ref_siblings_only(self):
+        doc = hinted_doc()
+        doc["components"]["schemas"]["Kind"] = {
+            "description": "schema doc",
+            "enum": ["a", "b"],
+            "type": "string",
+            "x-enum-descriptions": ["A.", "B."],
+        }
+        doc["components"]["schemas"]["Wrapper"]["properties"]["kind"] = {"$ref": "#/components/schemas/Kind", "description": "k"}
+        doc["components"]["schemas"]["Wrapper"]["properties"]["kinds"] = {
+            "items": {"$ref": "#/components/schemas/Kind"},
+            "type": "array",
+        }
+        oas2 = convert_oas3_to_oas2(doc, inlined_enum_schemas={"Kind"})
+        props = oas2["definitions"]["Wrapper"]["properties"]
+        self.assertEqual(props["kind"], {"description": "k", "enum": ["a", "b"], "type": "string"})
+        self.assertEqual(props["kinds"]["items"], {"enum": ["a", "b"], "type": "string"})
+        self.assertNotIn("Kind", oas2["definitions"])
+
+    def test_rejects_inlined_enum_schema_that_is_not_an_enum(self):
+        for name in ("Wrapper", "Txn", "Missing"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    convert_oas3_to_oas2(hinted_doc(), inlined_enum_schemas={name})
+
     def test_rejects_untyped_schema_with_hint_or_missing(self):
         for name in ("Txn", "Missing"):
             with self.subTest(name=name):
