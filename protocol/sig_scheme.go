@@ -53,6 +53,9 @@ var (
 	// SigSchemeSecp256r1 - r1: ECDSA on secp256r1 (NIST P-256) with SHA-256.
 	SigSchemeSecp256r1 = SigScheme{'r', '1'}
 
+	// SigSchemeMultisig - ms: a weighted policy over salted addresses.
+	SigSchemeMultisig = SigScheme{'m', 's'}
+
 	// SigSchemeLogicSig - ls: a LogicSig account. The program bytes take the place
 	// of the public key, so the account address commits to the program, and the
 	// salt selects among the addresses a single program can have. Authorization is

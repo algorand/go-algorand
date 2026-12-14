@@ -37,6 +37,7 @@ func TestSigSchemes(t *testing.T) {
 		SigSchemeMLDSA87,
 		SigSchemeSecp256k1,
 		SigSchemeSecp256r1,
+		SigSchemeMultisig,
 		SigSchemeLogicSig,
 	}
 
