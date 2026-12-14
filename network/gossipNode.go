@@ -203,7 +203,8 @@ type IncomingMessage struct {
 
 	// Outgoing indicates whether this was received on an outgoing (trusted) connection.
 	// Added to let knowing transaction handler's rate limiters more details about the peer.
-	// Set only for ws net peers since p2p network does not really have trusted outgoing connections.
+	// P2PNetwork sets it only for pubsub messages from a peer it dialed whose peer ID is in the configured
+	// phonebook or the DNS bootstrap records, since it also dials peers discovered through the DHT.
 	Outgoing bool
 
 	// processing is a channel that is used by messageHandlerThread

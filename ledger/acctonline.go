@@ -676,7 +676,6 @@ func (ao *onlineAccounts) lookupOnlineAccountData(rnd basics.Round, addr basics.
 		ao.accountsMu.RLock()
 		needUnlock = true
 		currentDbRound := ao.cachedDBRoundOnline
-		currentDeltaLen := len(ao.deltas)
 		inHistory := false
 		offset, err = ao.roundOffset(rnd)
 		if err != nil {
@@ -759,7 +758,7 @@ func (ao *onlineAccounts) lookupOnlineAccountData(rnd basics.Round, addr basics.
 		// In order to resolve this lookupOnlineHistory returns dbRound value (as validThrough) and determine what happened
 		// So handle cases 3.1 and 3.2 here, and 3.3 below
 		ao.accountsMu.Lock()
-		if validThrough == currentDbRound || currentDbRound >= ao.cachedDBRoundOnline && currentDeltaLen == len(ao.deltas) {
+		if validThrough >= ao.cachedDBRoundOnline {
 			// not advanced or postCommit not called yet, write to the cache and return the value
 			ao.onlineAccountsCache.clear(addr)
 			if ao.onlineAccountsCache.full() {
