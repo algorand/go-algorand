@@ -2496,6 +2496,8 @@ func Eval(ctx context.Context, l LedgerForEvaluator, blk bookkeeping.Block, vali
 	}
 
 	base := eval.state.lookupParent.(*roundCowBase)
+	// validatorDone is txvalidator.done until the loop finds that channel closed, then nil.
+	validatorDone := txvalidator.done
 transactionGroupLoop:
 	for {
 		select {
@@ -2568,10 +2570,15 @@ transactionGroupLoop:
 			}
 		case <-ctx.Done():
 			return ledgercore.StateDelta{}, ctx.Err()
-		case doneErr, open := <-txvalidator.done:
+		case doneErr, open := <-validatorDone:
 			// if we're not validating, then `txvalidator.done` would be nil, in which case this case statement would never be executed.
 			if open && doneErr != nil {
 				return ledgercore.StateDelta{}, doneErr
+			}
+			if !open {
+				// A closed channel is always ready: selecting on it again would keep the loop
+				// from blocking while it waits for preloadedTxnsData.
+				validatorDone = nil
 			}
 		}
 	}
