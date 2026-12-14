@@ -425,7 +425,7 @@ func TestMultisigV2BatchPrep(t *testing.T) {
 	require.ErrorIs(t, MultisigVerify(msg, crypto.Digest(addr), all), errUnknownVersion)
 }
 
-// MultisigBatchPrep verifies a multisig by the rules of its version: version 1 under every
+// TestMultisigBatchPrepVersions checks that version 1 is accepted under every
 // protocol, version 2 under those that enable it, and no other version.
 func TestMultisigBatchPrepVersions(t *testing.T) {
 	partitiontest.PartitionTest(t)
