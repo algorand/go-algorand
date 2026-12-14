@@ -72,9 +72,7 @@ func TestSigSchemeBoundsCoverSchemes(t *testing.T) {
 	}
 }
 
-// TestSigCostFees pins each scheme's fee under both pricings: the fixed
-// surcharges of v43, where Falcon-1024 is live, and the bytes and opcode budget
-// of SigCostPricingEnabled.
+// TestSigCostFees pins the fixed v43 surcharges and the cost-based vFuture fees.
 func TestSigCostFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -88,41 +86,20 @@ func TestSigCostFees(t *testing.T) {
 	require.Equal(t, basics.Micros(50), future.PerSigOpBudgetSurcharge)
 	require.EqualValues(t, 1e6/future.LogicSigMaxCost, future.PerSigOpBudgetSurcharge)
 
-	// A fee is 100 micros for every byte of public key and maximum signature
-	// beyond 64, plus 50 for every unit of opcode budget beyond Ed25519's
-	// (1722 for a 256-byte message, 1902 for 4096 bytes), rounded to the
-	// nearest 50_000. Falcon takes less budget than Ed25519, and salted Ed25519
-	// the same, so they pay only for their bytes. Every scheme needs a row.
+	// ML-DSA-44 exceeds the Ed25519SigCost(256) allowance by 3668 bytes and
+	// 1998 budget units. Its 366_800 + 99_900 micros round to 450_000.
 	covered := make(map[protocol.SigScheme]bool)
 	for _, tc := range []struct {
 		scheme                 protocol.SigScheme
 		fixed, msg256, msg4096 basics.Micros
 	}{
-		// 1793 + 1423 - 64 = 3152 bytes: 315_200
 		{protocol.SigSchemeFalcon1024, 2e6, 300_000, 300_000},
-		// 897 + 713 - 64 = 1546 bytes: 154_600
 		{protocol.SigSchemeFalcon512, 1e6, 150_000, 150_000},
-		// 1312 + 2420 - 64 = 3668 bytes: 366_800
-		// 256: 3720 - 1722 = 1998 units: 99_900, 466_700 in all
-		// 4096: 4020 - 1902 = 2118 units: 105_900, 472_700 in all
 		{protocol.SigSchemeMLDSA44, 2e6, 450_000, 450_000},
-		// 1952 + 3309 - 64 = 5197 bytes: 519_700
-		// 256: 5870 - 1722 = 4148 units: 207_400, 727_100 in all
-		// 4096: 6170 - 1902 = 4268 units: 213_400, 733_100 in all
 		{protocol.SigSchemeMLDSA65, 3e6, 750_000, 750_000},
-		// 2592 + 4627 - 64 = 7155 bytes: 715_500
-		// 256: 9320 - 1722 = 7598 units: 379_900, 1_095_400 in all
-		// 4096: 9620 - 1902 = 7718 units: 385_900, 1_101_400 in all
 		{protocol.SigSchemeMLDSA87, 4e6, 1_100_000, 1_100_000},
-		// 32 + 64 - 64 = 32 bytes: 3_200
 		{protocol.SigSchemeEd25519, 0, 0, 0},
-		// 33 + 64 - 64 = 33 bytes: 3_300
-		// 256: 2362 - 1722 = 640 units: 32_000, 35_300 in all
-		// 4096: 2422 - 1902 = 520 units: 26_000, 29_300 in all
 		{protocol.SigSchemeSecp256k1, 0, 50_000, 50_000},
-		// 33 bytes: 3_300
-		// 256: 4622 - 1722 = 2900 units: 145_000, 148_300 in all
-		// 4096: 4682 - 1902 = 2780 units: 139_000, 142_300 in all
 		{protocol.SigSchemeSecp256r1, 0, 150_000, 150_000},
 		{protocol.SigSchemeLogicSig, 0, 0, 0},
 	} {
@@ -135,25 +112,21 @@ func TestSigCostFees(t *testing.T) {
 		require.True(t, covered[scheme], "%s has no expected fee", scheme)
 	}
 
-	// The fees above hold for every message up to 5504 bytes, which is longer
-	// than most transactions. ML-DSA-44 is the first to change: at 5505 bytes,
-	// 4135 - 1971 = 2164 units add 108_200, for 475_000 in all.
+	// ML-DSA-44 reaches the rounding midpoint of 475_000 micros at 5505 bytes.
 	for n := 0; n <= 5504; n++ {
 		for scheme := range sigSchemes {
 			require.Equal(t, SigSchemeFeeContribution(future, scheme, 256), SigSchemeFeeContribution(future, scheme, n), "%s %d", scheme, n)
 		}
 	}
 	require.Equal(t, basics.Micros(500_000), SigSchemeFeeContribution(future, protocol.SigSchemeMLDSA44, 5505))
-	// ECDSA's sha256 charges 1 unit per 64 bytes, less than Ed25519's 3, so its
-	// budget beyond Ed25519's, and its fee, falls as the message grows. At 6849
-	// bytes, secp256k1's 33 bytes and 2358 + 108 - (1710 + 324) = 432 units
-	// cost 3_300 + 21_600 = 24_900. At 15169 bytes, secp256r1's cost 3_300 +
-	// (4618 + 238 - (1710 + 714)) * 50 = 124_900.
+	// ECDSA fees fall as messages grow because sha256 charges one unit
+	// per 64 bytes while ed25519verify_bare charges three.
 	require.Equal(t, basics.Micros(50_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6848))
 	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6849))
 	require.Equal(t, basics.Micros(150_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15168))
 	require.Equal(t, basics.Micros(100_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15169))
 
+	require.Zero(t, SigSchemeFeeContribution(fixed, protocol.SigScheme{'x', '1'}, 256))
 	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigScheme{'x', '1'}, 256))
 	_, ok := SigSchemeCost(protocol.SigScheme{'x', '1'}, 256)
 	require.False(t, ok)
@@ -161,11 +134,7 @@ func TestSigCostFees(t *testing.T) {
 	require.False(t, ok)
 }
 
-// TestSigSchemeCost pins each scheme's cost, which the rounded fees of
-// TestSigCostFees can hide: bytes of public key and maximum signature, and
-// opcode budget for 0- and 4096-byte messages. TestSigSchemeOpBudget in
-// data/transactions/logic checks the budgets of the schemes that have an
-// opcode against it.
+// TestSigSchemeCost catches changes to byte counts and budgets that fee rounding can hide.
 func TestSigSchemeCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -220,11 +189,8 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.Equal(t, basics.Micros(100_000), SigCostFeeContribution(proto, SigCost{Bytes: 0, OpBudget: 1722 + 2000}, msgLen))
 	require.Equal(t, basics.Micros(200_000), SigCostFeeContribution(proto, SigCost{Bytes: 64 + 1000, OpBudget: 1722 + 2000}, msgLen))
 
-	// The allowance covers one signature. Two salted Ed25519 signatures add
-	// 192 - 64 = 128 bytes and 3444 - 1722 = 1722 units: 12_800 + 86_100 =
-	// 98_900, which rounds up although each alone rounds to zero. Two ML-DSA-65
-	// signatures add 10522 - 64 = 10458 bytes and 11740 - 1722 = 10018 units:
-	// 1_045_800 + 500_900 = 1_546_700.
+	// With one shared allowance, two salted Ed25519 signatures round up from
+	// 98_900 to 100_000 micros even though each alone rounds to zero.
 	edSalted, ok := SigSchemeCost(protocol.SigSchemeEd25519, msgLen)
 	require.True(t, ok)
 	require.Zero(t, SigCostFeeContribution(proto, edSalted, msgLen))

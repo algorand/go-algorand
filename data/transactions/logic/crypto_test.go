@@ -1079,59 +1079,44 @@ func TestVerifyCosts(t *testing.T) {
 	}
 }
 
-// TestSigSchemeOpBudget checks that the opcode budget at which
-// transactions.SigSchemeCost prices each SaltedKeySig scheme, and the budget of
-// transactions.Ed25519SigCost, equal the v14 costs of the AVM opcodes for the
-// scheme's check, by message length. Those budgets are consensus constants, so a
-// later version that reprices an opcode must not change them.
+// TestSigSchemeOpBudget compares signature budgets with v14 opcode costs.
+// Signature budgets stay at v14 costs even if a later AVM version reprices an opcode.
 func TestSigSchemeOpBudget(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	// opCost pushes zero byte strings of the given sizes and runs op on them,
-	// with a budget that lasts through the pushes, which cost 1 per opcode, and
-	// returns the cost op reports when it exceeds the budget.
-	opCost := func(op string, sizes ...int) int {
+	opCost := func(name string, sizes []int, immediateBytes ...byte) int {
 		t.Helper()
-		var pushes []string
-		for _, size := range sizes {
-			pushes = append(pushes, fmt.Sprintf("pushint %d; bzero", size))
+		spec, ok := OpsByName[14][name]
+		require.True(t, ok, name)
+		program := append([]byte{spec.Opcode}, immediateBytes...)
+		require.Len(t, program, spec.Size, name)
+		require.Len(t, sizes, len(spec.Arg.Types), name)
+		stack := make([]stackValue, len(sizes))
+		for i, size := range sizes {
+			stack[i].Bytes = make([]byte, size)
 		}
-		program := testProg(t, strings.Join(pushes, "; ")+"; "+op, 14).Program
-		var txn transactions.SignedTxn
-		txn.Lsig.Logic = program
-		ep := optSigParams(func(p *config.ConsensusParams) { p.LogicSigMaxCost = uint64(2*len(sizes) + 1) }, txn)
-		_, _, err := EvalSignatureProgram(program, nil, 0, ep)
-		require.Error(t, err)
-		prefix := "dynamic cost budget exceeded, executing " + strings.Fields(op)[0] + " ("
-		_, after, found := strings.Cut(err.Error(), prefix)
-		require.True(t, found, err.Error())
-		cost, err := strconv.Atoi(after[:strings.IndexByte(after, ')')])
-		require.NoError(t, err)
-		return cost
+		return spec.Cost(program, 0, stack)
 	}
-	ed25519 := func(n int) int { return opCost("ed25519verify_bare", n, 64, 32) }
-	// The ECDSA verifiers hash the message with SHA-256 and decompress the
-	// public key before they verify.
-	ecdsa := func(curve string) func(n int) int {
+	ed25519 := func(n int) int { return opCost("ed25519verify_bare", []int{n, 64, 32}) }
+	ecdsa := func(curve EcdsaCurve) func(n int) int {
 		return func(n int) int {
-			return opCost("sha256", n) +
-				opCost("ecdsa_pk_decompress "+curve, 33) +
-				opCost("ecdsa_verify "+curve, 32, 32, 32, 32, 32)
+			return opCost("sha256", []int{n}) +
+				opCost("ecdsa_pk_decompress", []int{33}, byte(curve)) +
+				opCost("ecdsa_verify", []int{32, 32, 32, 32, 32}, byte(curve))
 		}
 	}
-	// The budget of each scheme's check, by message length. mldsa_verify also
-	// takes a context, empty here. It cannot take an ML-DSA-87 signature, which
-	// exceeds maxStringSize, so ML-DSA-87 has no entry.
+	// mldsa_verify takes an empty context for native signatures.
 	budgets := map[protocol.SigScheme]func(n int) int{
-		protocol.SigSchemeFalcon1024: func(n int) int { return opCost("falcon_verify FalconDet1024", n, 10, 1793) },
-		protocol.SigSchemeFalcon512:  func(n int) int { return opCost("falcon_verify FalconDet512", n, 10, 897) },
-		protocol.SigSchemeMLDSA44:    func(n int) int { return opCost("mldsa_verify MLDSA44", n, 2420, 1312, 0) },
-		protocol.SigSchemeMLDSA65:    func(n int) int { return opCost("mldsa_verify MLDSA65", n, 3309, 1952, 0) },
+		protocol.SigSchemeFalcon1024: func(n int) int { return opCost("falcon_verify", []int{n, 10, 1793}, byte(FalconDet1024)) },
+		protocol.SigSchemeFalcon512:  func(n int) int { return opCost("falcon_verify", []int{n, 10, 897}, byte(FalconDet512)) },
+		protocol.SigSchemeMLDSA44:    func(n int) int { return opCost("mldsa_verify", []int{n, 2420, 1312, 0}, byte(MLDSA44)) },
+		protocol.SigSchemeMLDSA65:    func(n int) int { return opCost("mldsa_verify", []int{n, 3309, 1952, 0}, byte(MLDSA65)) },
 		protocol.SigSchemeEd25519:    ed25519,
-		protocol.SigSchemeSecp256k1:  ecdsa("Secp256k1"),
-		protocol.SigSchemeSecp256r1:  ecdsa("Secp256r1"),
+		protocol.SigSchemeSecp256k1:  ecdsa(Secp256k1),
+		protocol.SigSchemeSecp256r1:  ecdsa(Secp256r1),
 	}
+	// ML-DSA-87 signatures exceed maxStringSize.
 	noOp := map[protocol.SigScheme]bool{protocol.SigSchemeMLDSA87: true}
 
 	for _, n := range []int{0, 1, 64, 65, 256, maxStringSize} {

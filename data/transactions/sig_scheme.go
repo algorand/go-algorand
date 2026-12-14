@@ -255,10 +255,16 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost, msgLen i
 	if !proto.SigCostPricingEnabled() {
 		return 0
 	}
+	return cost.feeContribution(proto, msgLen)
+}
+
+// Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge can
+// already be nonzero under fixed signature pricing.
+func (c SigCost) feeContribution(proto config.ConsensusParams, msgLen int) basics.Micros {
 	allowance := Ed25519SigCost(msgLen)
 	// MulInt saturates, so an overflow charges the most it can.
-	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, cost.Bytes-allowance.Bytes))
-	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, cost.OpBudget-allowance.OpBudget))
+	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-allowance.Bytes))
+	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-allowance.OpBudget))
 	return roundToSigSchemeFeeStep(basics.AddSaturate(byteFee, budgetFee))
 }
 
@@ -270,18 +276,14 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost, msgLen i
 // transaction will be rejected during verification. So does ls, whose program
 // is priced as a LogicSig's.
 func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme, msgLen int) basics.Micros {
-	s, ok := sigSchemes[scheme]
-	if !ok {
-		return 0
-	}
 	if !proto.SigCostPricingEnabled() {
-		return s.fee
+		return sigSchemes[scheme].fee
 	}
 	cost, ok := SigSchemeCost(scheme, msgLen)
 	if !ok {
 		return 0
 	}
-	return SigCostFeeContribution(proto, cost, msgLen)
+	return cost.feeContribution(proto, msgLen)
 }
 
 // sigSchemeFeeStep is the granularity of SigCostFeeContribution: 0.05 of a min
