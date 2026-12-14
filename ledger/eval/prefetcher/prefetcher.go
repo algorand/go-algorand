@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/algorand/avm-abi/apps"
@@ -505,10 +506,22 @@ func (p *paysetPrefetcher) prefetch(ctx context.Context) {
 
 	var taskIdx atomic.Int64
 	taskIdx.Store(-1)
-	defer taskIdx.Store(tasksCount)
-	// create a few go-routines to asynchronously perform prefetches
-	for range asyncAccountLoadingThreadCount {
-		go p.asyncPrefetchRoutine(tasksQueue, &taskIdx, groupDoneCh)
+	var wg sync.WaitGroup
+	// The close of outChan tells the reader that p.ledger is no longer in use: stop handing out
+	// tasks and wait for the lookups that asyncPrefetchRoutine still has in flight. A routine
+	// cannot block on groupDoneCh, which has room for the one send of each group.
+	defer func() {
+		taskIdx.Store(tasksCount)
+		wg.Wait()
+	}()
+	// create a few go-routines to asynchronously perform prefetches, no more than there are
+	// tasks: an empty block starts none and has nothing to wait for.
+	for range min(int64(asyncAccountLoadingThreadCount), tasksCount) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.asyncPrefetchRoutine(tasksQueue, &taskIdx, groupDoneCh)
+		}()
 	}
 
 	// iterate on the transaction groups tasks. This array retains the original order.
