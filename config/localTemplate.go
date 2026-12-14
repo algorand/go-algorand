@@ -575,6 +575,8 @@ type Local struct {
 	// chunk, so decoding round R may require loading at most N prior rows
 	// in the same window. A value of 0 disables compression; N=1 emits a
 	// fresh zstd frame per row. Allowed values: 0, 1, 2, 4, 8, 16, 32.
+	// When N > 0, each cert vote's sig.p2 and sig.p2s are also stored once
+	// in a separate table and referred to from the cert.
 	BlockDBCompressionWindow uint64 `version[39]:"0"`
 
 	// EnableUsageLog enables 10Hz log of CPU and RAM usage.

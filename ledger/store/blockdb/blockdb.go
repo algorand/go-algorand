@@ -160,6 +160,14 @@ func BlockResetDB(tx *sql.Tx) error {
 			return err
 		}
 	}
+	// certspans is not in blockResetExprs because the catchpoint staging
+	// code rewrites those statements for catchpointblocks, and staging must
+	// not drop rows that the live blocks table refers to. Dropping the table
+	// also restarts its ids, which is safe because the ledger calls this
+	// before creating the Store whose Writer caches them.
+	if _, err := tx.Exec("DROP TABLE IF EXISTS certspans"); err != nil {
+		return fmt.Errorf("blockdb: drop certspans: %w", err)
+	}
 	return nil
 }
 
@@ -242,7 +250,7 @@ func (w *Writer) BlockPut(tx *sql.Tx, blk *bookkeeping.Block, cert *agreement.Ce
 		}
 	}
 
-	blkChunk, certChunk, anchorRound, err := w.encodeBlockCertData(blk, cert)
+	blkChunk, certChunk, anchorRound, err := w.encodeBlockCertData(tx, blk, cert)
 	if err != nil {
 		return err
 	}
@@ -328,7 +336,10 @@ func BlockForgetBefore(tx *sql.Tx, rnd basics.Round) error {
 	}
 
 	_, err = tx.Exec("DELETE FROM blocks WHERE rnd<?", rnd)
-	return err
+	if err != nil {
+		return err
+	}
+	return pruneCertSpans(tx)
 }
 
 // RoundDownRetention aligns a candidate retention boundary to a round that
@@ -403,7 +414,11 @@ func BlockCompleteCatchup(tx *sql.Tx) (err error) {
 	if err != nil {
 		return err
 	}
-	return nil
+	// The staged rows are canonical, so no remaining cert refers to
+	// certspans. Pruning as usual, rather than dropping every row, lets a
+	// Writer reuse the young rows when the new blocks follow closely on the
+	// old ones; BlockForgetBefore removes the rest later.
+	return pruneCertSpans(tx)
 }
 
 // BlockAbortCatchup TODO: unused, either actually implement cleanup on catchpoint failure, or delete this

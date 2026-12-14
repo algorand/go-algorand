@@ -81,15 +81,22 @@ type Writer struct {
 	codec WindowCodec
 	blk   *Encoder
 	cert  *Encoder
+	spans *spanWriter // nil when compression is disabled
 }
 
 // newWriter constructs a writer for normal block-table appends. window
 // must be 0 (disabled) or a divisor of MaxCompressionWindow; production
 // callers get this through config.Local.GetNormalizedBlockDBCompressionWindow,
-// which validates and warns on misconfiguration.
+// which validates and warns on misconfiguration. A window > 0 also stores
+// certs with the certspans table described in certspans.go; with 0 the rows
+// keep the format earlier releases read.
 func newWriter(window uint64) *Writer {
 	c := WindowCodec{N: int(window), Level: defaultCompressionLevel}
-	return &Writer{codec: c, blk: NewEncoder(c), cert: NewEncoder(c)}
+	w := &Writer{codec: c, blk: NewEncoder(c), cert: NewEncoder(c)}
+	if window > 0 {
+		w.spans = &spanWriter{}
+	}
+	return w
 }
 
 // Codec returns the WindowCodec configured for this writer. The caller
@@ -97,13 +104,17 @@ func newWriter(window uint64) *Writer {
 // or NULL when inserting a row.
 func (w *Writer) Codec() WindowCodec { return w.codec }
 
-// Reset drops any in-flight compression window on both columns. The next
-// write will start a fresh frame anchor at whatever round it receives.
+// Reset drops any in-flight compression window on both columns, and the
+// certspans cache, which may name rows from a rolled-back transaction. The
+// next write will start a fresh frame anchor at whatever round it receives.
 // Encoder.Reset releases the underlying C-allocated zstd writer too, so
 // this also serves as the resource-cleanup path.
 func (w *Writer) Reset() {
 	w.blk.Reset()
 	w.cert.Reset()
+	if w.spans != nil {
+		w.spans.reset()
+	}
 }
 
 // Close releases native zstd writer state and leaves the Writer reusable

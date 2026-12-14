@@ -57,11 +57,19 @@ func tableHasColumn(tx *sql.Tx, table, column string) (bool, error) {
 // window_start column value (NULL when compression is disabled). Both
 // columns share an EncoderPair so they always advance their anchors
 // together; only one anchorRound is returned because the two are equal by
-// construction.
-func (w *Writer) encodeBlockCertData(blk *bookkeeping.Block, cert *agreement.Certificate) (blkChunk, certChunk []byte, anchorRound basics.Round, err error) {
+// construction. When compression is enabled, the cert is shrunk
+// before the codec, inserting certspans rows in tx; a cert the span finder
+// cannot parse is stored in canonical form instead.
+func (w *Writer) encodeBlockCertData(tx *sql.Tx, blk *bookkeeping.Block, cert *agreement.Certificate) (blkChunk, certChunk []byte, anchorRound basics.Round, err error) {
 	r := blk.Round()
 	blkBytes := protocol.Encode(blk)
 	certBytes := protocol.Encode(cert)
+	if w.spans != nil {
+		certBytes, err = w.spans.shrink(tx, r, certBytes)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	blkChunk, anchorRound, err = w.blk.EncodeRow(r, blkBytes)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("blockdb: encode blkdata: %w", err)
@@ -84,9 +92,9 @@ func isCompressedChunk(chunk []byte) bool {
 }
 
 // blockGetEncoded returns the raw blkdata (and certdata, unless blkOnly is
-// set) for round rnd, transparently undoing windowed-zstd compression. The
-// Reader's hasWindowStart flag (captured at NewReader time) selects between
-// two read shapes:
+// set) for round rnd, transparently undoing windowed-zstd compression and
+// expanding shrunk certs (see certspans.go). The Reader's hasWindowStart
+// flag (captured at NewReader time) selects between two read shapes:
 //   - true: the windowed SELECT, which lets a single SQL statement find the
 //     row's frame anchor (inner subquery) and pull every row in [anchor,
 //     rnd] (outer range scan). A disabled/raw row or an anchor row
@@ -98,9 +106,18 @@ func isCompressedChunk(chunk []byte) bool {
 //     are raw msgp, so the simple query is correct.
 func (r *Reader) blockGetEncoded(tx *sql.Tx, rnd basics.Round, blkOnly bool) (blk []byte, cert []byte, err error) {
 	if !r.hasWindowStart {
-		return blockGetEncodedSimple(tx, rnd, blkOnly)
+		blk, cert, err = blockGetEncodedSimple(tx, rnd, blkOnly)
+	} else {
+		blk, cert, err = blockGetEncodedWindowed(tx, rnd, blkOnly)
 	}
-	return blockGetEncodedWindowed(tx, rnd, blkOnly)
+	if err != nil || blkOnly {
+		return blk, cert, err
+	}
+	cert, err = expandCert(tx, cert)
+	if err != nil {
+		return nil, nil, fmt.Errorf("blockdb: expand certdata at round %d: %w", rnd, err)
+	}
+	return blk, cert, nil
 }
 
 // blockGetEncodedWindowed runs the unified windowed SELECT and decodes the
