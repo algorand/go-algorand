@@ -39,7 +39,7 @@ type (
 		Signature             crypto.Falcon1024Signature  `codec:"sig"`
 		VectorCommitmentIndex uint64                      `codec:"idx"`
 		Proof                 merklearray.SingleLeafProof `codec:"prf"`
-		VerifyingKey          crypto.Falcon1024Verifier   `codec:"vkey"`
+		VerifyingKey          crypto.Falcon1024Verifier   `codec:"vkey,required"`
 	}
 
 	// Secrets contains the private data needed by the merkle signature scheme.

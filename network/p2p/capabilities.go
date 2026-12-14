@@ -105,6 +105,7 @@ func (c *CapabilitiesDiscovery) PeersForCapability(capability Capability, n int)
 	}
 	for p := range peersChan {
 		if p.ID.Size() > 0 && p.ID != c.Host().ID() {
+			p.Addrs = algoDht.FilterProviderAddrs(p.Addrs)
 			peers = append(peers, p)
 		}
 		if len(peers) >= n {

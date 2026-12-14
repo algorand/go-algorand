@@ -17,6 +17,7 @@
 package network
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"go/ast"
@@ -354,4 +355,64 @@ func TestWsPeerIPAddr(t *testing.T) {
 	peer.wsPeerCore.originAddress = "127.0.0.2"
 	require.Equal(t, []byte{127, 0, 0, 1}, peer.ipAddr())
 	require.Equal(t, []byte{127, 0, 0, 2}, peer.RoutingAddr())
+}
+
+// writeRecordingConn records the messages written to it.
+type writeRecordingConn struct {
+	nopConn
+	written [][]byte
+}
+
+func (c *writeRecordingConn) WriteMessage(_ int, data []byte) error {
+	c.written = append(c.written, data)
+	return nil
+}
+
+// TestWsPeerMessageOfInterestFilter checks that handleMessageOfInterest keeps only the latest
+// filter, without using the send queues, and that writeLoopSendMsg applies it to the next message.
+func TestWsPeerMessageOfInterestFilter(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	conn := &writeRecordingConn{}
+	peer := wsPeer{
+		wsPeerCore:         wsPeerCore{log: logging.TestingLog(t)},
+		conn:               conn,
+		sendBufferHighPrio: make(chan sendMessage, 1),
+		sendBufferBulk:     make(chan sendMessage, 1),
+	}
+	peer.sendMessageTag.Store(&map[protocol.Tag]bool{protocol.TxnTag: true})
+	send := func(tag protocol.Tag) {
+		msg := sendMessage{data: append([]byte(tag), 1), enqueued: time.Now(), ctx: context.Background()}
+		require.Equal(t, disconnectReasonNone, peer.writeLoopSendMsg(msg))
+	}
+
+	// more filters than the send queues hold; writeLoop is not running.
+	updates := [][]protocol.Tag{
+		{protocol.AgreementVoteTag},
+		{protocol.TxnTag, protocol.AgreementVoteTag},
+		{protocol.ProposalPayloadTag},
+	}
+	for _, tags := range updates {
+		close, reason := peer.handleMessageOfInterest(IncomingMessage{Data: marshallMessageOfInterest(tags)})
+		require.False(t, close)
+		require.Equal(t, disconnectReasonNone, reason)
+	}
+	require.Empty(t, peer.sendBufferHighPrio)
+	require.Empty(t, peer.sendBufferBulk)
+
+	// the next message is checked against the last filter only.
+	send(protocol.TxnTag)
+	send(protocol.AgreementVoteTag)
+	send(protocol.ProposalPayloadTag)
+	require.Equal(t, map[protocol.Tag]bool{protocol.ProposalPayloadTag: true}, *peer.sendMessageTag.Load())
+	require.Equal(t, [][]byte{append([]byte(protocol.ProposalPayloadTag), 1)}, conn.written)
+
+	// an invalid message-of-interest closes the connection and leaves the filter as it was.
+	close, reason := peer.handleMessageOfInterest(IncomingMessage{Data: []byte("invalid")})
+	require.True(t, close)
+	require.Equal(t, disconnectBadData, reason)
+	require.Equal(t, map[protocol.Tag]bool{protocol.ProposalPayloadTag: true}, *peer.sendMessageTag.Load())
+	send(protocol.ProposalPayloadTag)
+	require.Len(t, conn.written, 2)
 }

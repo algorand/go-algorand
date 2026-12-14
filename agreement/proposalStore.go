@@ -62,10 +62,20 @@ type blockAssembler struct {
 	// once a period which has started is interested in it (see
 	// proposalStore.resumeHeld).
 	//
-	// held is not serialized to disk.  After a crash, agreement does not
-	// request validation of a held Pipeline, as for a Pipeline whose
-	// validation was in the cryptoVerifier.
+	// held is not serialized to disk.  After a restart,
+	// requestRestoredPayloads has the proposalStore set it again.
 	held bool
+
+	// decodeAttempted is set once player.decodePayloadIfWanted has matched a
+	// payload to this proposal-value's EncodingDigest and is about to decode
+	// it.  The proposer chose that digest, so the payload may not decode, or
+	// may have another proposal-value.  The digest fixes the payload's
+	// contents, so no other copy does better, and readWantedPayloads stops
+	// reporting the proposal-value.
+	//
+	// decodeAttempted is not serialized to disk.  After a restart, one more
+	// payload is decoded for such a proposal-value.
+	decodeAttempted bool
 }
 
 // pipeline adds the given unvalidated proposal to the blockAssembler, returning
@@ -224,8 +234,10 @@ func (store *proposalStore) underlying() listener {
 //
 //   - A readWantedPayloads event is delivered when the player has a
 //     payload it has not decoded yet, to ask which proposal-values from its
-//     original period and proposer could still take a payload. It is handled
-//     exclusively by the proposalStore.
+//     original period and proposer could still take a payload. If the
+//     payload matches one, the event is delivered again with Decoding set,
+//     and the proposalStore marks those proposal-values decodeAttempted. It
+//     is handled exclusively by the proposalStore.
 func (store *proposalStore) handle(r routerHandle, p player, e event) event {
 	if store.Relevant == nil {
 		store.Relevant = make(map[period]proposalValue)
@@ -405,6 +417,15 @@ func (store *proposalStore) handle(r routerHandle, p player, e event) event {
 		return r.dispatch(p, re, proposalMachinePeriod, re.Round, re.Period, 0).(readLowestEvent)
 	case readWantedPayloads:
 		ce := e.(wantedPayloadsEvent)
+		if !ce.Decoding.IsZero() {
+			for pv, ea := range store.Assemblers {
+				if pv.OriginalPeriod == ce.OriginalPeriod && pv.OriginalProposer == ce.OriginalProposer && pv.EncodingDigest == ce.Decoding {
+					ea.decodeAttempted = true
+					store.Assemblers[pv] = ea
+				}
+			}
+			return ce
+		}
 		var filled, assembled bool
 		for pv, ea := range store.Assemblers {
 			if pv.OriginalPeriod != ce.OriginalPeriod || pv.OriginalProposer != ce.OriginalProposer {
@@ -415,6 +436,8 @@ func (store *proposalStore) handle(r routerHandle, p player, e event) event {
 				assembled = true
 			case ea.Filled:
 				filled = true
+			case ea.decodeAttempted:
+				// the payload with its EncodingDigest did not fill it
 			default:
 				ce.EncodingDigests = append(ce.EncodingDigests, pv.EncodingDigest)
 			}
