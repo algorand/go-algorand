@@ -467,6 +467,8 @@ func (node *AlgorandFullNode) startMonitoringRoutines() {
 
 // waitMonitoringRoutines waits for all the monitoring routines to exit. Note that
 // the node.mu must not be taken, and that the node's context should have been canceled.
+// startMonitoringRoutines must not run before it has returned: monitoringRoutinesWaitGroup.Add
+// must not find the counter at zero while a Wait is in progress.
 func (node *AlgorandFullNode) waitMonitoringRoutines() {
 	node.log.Debug("waiting on node monitoring routines to exit")
 	defer node.log.Debug("done waiting on node monitoring routines to exit")
@@ -1285,10 +1287,7 @@ func (node *AlgorandFullNode) SetCatchpointCatchupMode(enable bool) (outCtxCh <-
 		}
 		if enable {
 			// stop..
-			defer func() {
-				node.mu.Unlock()
-				node.waitMonitoringRoutines()
-			}()
+			defer node.mu.Unlock()
 			node.net.ClearHandlers()
 			node.net.ClearValidatorHandlers()
 			node.heartbeatService.Stop()
