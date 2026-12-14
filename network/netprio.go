@@ -44,6 +44,13 @@ func prioResponseHandler(message IncomingMessage) OutgoingMessage {
 		return OutgoingMessage{}
 	}
 
+	// tryConnect sends one priority response per connection. Only the first is verified;
+	// any other is ignored.
+	if !peer.prioResponded.CompareAndSwap(false, true) {
+		networkPrioResponseRepeated.Inc(nil)
+		return OutgoingMessage{}
+	}
+
 	addr, err := wn.prioScheme.VerifyPrioResponse(challenge, message.Data)
 	if err != nil {
 		wn.log.Warnf("prioScheme.VerifyPrioResponse from %s: %v", peer.GetAddress(), err)

@@ -197,8 +197,14 @@ func makeCompactResourceDeltas(stateDeltas []ledgercore.StateDelta, baseRound ba
 		return
 	}
 
-	// the sizes of the maps here aren't super accurate, but would hopefully be a rough estimate for a reasonable starting point.
-	size := stateDeltas[0].Accts.Len()*len(stateDeltas) + 1
+	// start with the largest number of resource changes in a single round: at least that many entries are needed,
+	// and the containers grow from there. Do not extrapolate from the first round times the number of rounds: a
+	// commit can span hundreds of rounds (e.g. the replay after a catchpoint catchup), and a single block can
+	// change tens of thousands of accounts, so that product would reserve gigabytes that are never used.
+	size := 0
+	for i := range stateDeltas {
+		size = max(size, len(stateDeltas[i].Accts.AssetResources)+len(stateDeltas[i].Accts.AppResources))
+	}
 	outResourcesDeltas.cache = make(map[accountCreatable]int, size)
 	outResourcesDeltas.deltas = make([]resourceDelta, 0, size)
 	outResourcesDeltas.misses = make([]int, 0, size)
@@ -412,8 +418,11 @@ func makeCompactAccountDeltas(stateDeltas []ledgercore.StateDelta, baseRound bas
 		return
 	}
 
-	// the sizes of the maps here aren't super accurate, but would hopefully be a rough estimate for a reasonable starting point.
-	size := stateDeltas[0].Accts.Len()*len(stateDeltas) + 1
+	// start with the largest number of account changes in a single round (see makeCompactResourceDeltas).
+	size := 0
+	for i := range stateDeltas {
+		size = max(size, stateDeltas[i].Accts.Len())
+	}
 	outAccountDeltas.cache = make(map[basics.Address]int, size)
 	outAccountDeltas.deltas = make([]accountDelta, 0, size)
 	outAccountDeltas.misses = make([]int, 0, size)
@@ -551,8 +560,11 @@ func makeCompactOnlineAccountDeltas(accountDeltas []ledgercore.AccountDeltas, ba
 		return
 	}
 
-	// the sizes of the maps here aren't super accurate, but would hopefully be a rough estimate for a reasonable starting point.
-	size := accountDeltas[0].Len()*len(accountDeltas) + 1
+	// start with the largest number of account changes in a single round (see makeCompactResourceDeltas).
+	size := 0
+	for i := range accountDeltas {
+		size = max(size, accountDeltas[i].Len())
+	}
 	outAccountDeltas.cache = make(map[basics.Address]int, size)
 	outAccountDeltas.deltas = make([]onlineAccountDelta, 0, size)
 	outAccountDeltas.misses = make([]int, 0, size)

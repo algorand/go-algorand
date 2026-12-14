@@ -494,6 +494,85 @@ func TestP2PRemovePeerHoldsLockAcrossUnprotect(t *testing.T) {
 	require.Equal(t, newPeer, current, "replacement peer should remain mapped")
 }
 
+// TestP2PRemovePeerKeepsOpenPeer checks removePeer for a peer ID with two registered wsPeers.
+// A second gossip stream from one peer registers a second wsPeer, which takes the entry in
+// wsPeers and leaves the first one open. When the second one closes first, the first one must
+// be the peer's entry again: it still carries gossip, and the peer keeps its protection. The
+// entry goes, and the peer is unprotected, only when no open wsPeer of that ID is left.
+func TestP2PRemovePeerKeepsOpenPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	remotePeerID := peer.ID("12D3KooWRemotePeer")
+	otherPeerID := peer.ID("12D3KooWOtherPeer")
+	setup := func() (*P2PNetwork, *mockService, *wsPeer, *wsPeer) {
+		mockSvc := &mockService{id: peer.ID("12D3KooWSelfPeer")}
+		net := &P2PNetwork{
+			log:             logging.TestingLog(t),
+			service:         mockSvc,
+			wsPeers:         make(map[peer.ID]*wsPeer),
+			wsPeersToIDs:    make(map[*wsPeer]peer.ID),
+			identityTracker: noopIdentityTracker{},
+		}
+		first, second, other := &wsPeer{}, &wsPeer{}, &wsPeer{}
+		// as addPeer leaves them: the second wsPeer of the ID has the entry
+		net.wsPeers[remotePeerID] = second
+		net.wsPeersToIDs[first] = remotePeerID
+		net.wsPeersToIDs[second] = remotePeerID
+		net.wsPeers[otherPeerID] = other
+		net.wsPeersToIDs[other] = otherPeerID
+		return net, mockSvc, first, second
+	}
+	entry := func(net *P2PNetwork) *wsPeer {
+		net.wsPeersLock.RLock()
+		defer net.wsPeersLock.RUnlock()
+		return net.wsPeers[remotePeerID]
+	}
+
+	t.Run("newer closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		changes := net.wsPeersChangeCounter.Load()
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Same(t, first, entry(net), "the open wsPeer of the same peer did not take the entry back")
+		require.Zero(t, mockSvc.unprotectCalls.Load(), "a peer with an open wsPeer was unprotected")
+		require.Greater(t, net.wsPeersChangeCounter.Load(), changes)
+		require.NotContains(t, net.wsPeersToIDs, second)
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+		require.Len(t, net.wsPeers, 1, "another peer's entry changed")
+	})
+
+	t.Run("older closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Same(t, second, entry(net))
+		require.Zero(t, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+	})
+
+	t.Run("older is closing", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		// the first wsPeer has begun to close and has not reached removePeer yet
+		first.didSignalClose.Store(1)
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net), "a closing wsPeer took the entry")
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load(), "a wsPeer without the entry unprotected the peer")
+		require.Empty(t, net.wsPeersToIDs[first])
+	})
+}
+
 func TestP2PNetworkAddress(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
@@ -1867,13 +1946,13 @@ func TestP2PVoteCompression(t *testing.T) {
 			require.NoError(t, err)
 			defer netB.Stop()
 
-			// ps is empty, so this is a valid vote
+			// ps is omitted (always-zero legacy field), so this is a valid vote
 			vote1 := map[string]any{
 				"cred": map[string]any{"pf": algocrypto.VrfProof{1}},
 				"r":    map[string]any{"rnd": uint64(2), "snd": [32]byte{3}},
 				"sig": map[string]any{
 					"p": [32]byte{4}, "p1s": [64]byte{5}, "p2": [32]byte{6},
-					"p2s": [64]byte{7}, "ps": [64]byte{}, "s": [64]byte{9},
+					"p2s": [64]byte{7}, "s": [64]byte{9},
 				},
 			}
 			// ps is not empty: vpack compression will fail, but it will still be sent through
@@ -2089,4 +2168,55 @@ func TestP2PPeerRoutingAddr(t *testing.T) {
 	// a peer that is not connected
 	unknown := peer.ID("12345678")
 	require.Equal(t, []byte(unknown), (&gsPeer{peerID: unknown, net: netA}).RoutingAddr())
+}
+
+// TestP2PIsUnlistedPeer checks that IsUnlistedPeer treats a peer as listed when its peer ID is in the
+// configured phonebook or in the last DNS bootstrap result, and reports only P2P peers of the network.
+func TestP2PIsUnlistedPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	newPeerID := func() peer.ID {
+		_, pub, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+		require.NoError(t, err)
+		id, err := peer.IDFromPublicKey(pub)
+		require.NoError(t, err)
+		return id
+	}
+	phonebookID, dnsID, otherID := newPeerID(), newPeerID(), newPeerID()
+
+	cfg := config.GetDefaultLocal()
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	phonebookAddrs := []string{"/ip4/127.0.0.1/tcp/4190/p2p/" + phonebookID.String()}
+	net, err := NewP2PNetwork(log, cfg, "", phonebookAddrs, GenesisInfo{genesisID, config.Devtestnet}, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	defer net.Stop()
+
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: dnsID}})
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+
+	// a later DNS result replaces the earlier one; the phonebook stays
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: otherID}})
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+
+	// a P2P wsPeer is looked up by the peer ID it is registered with, and is unlisted if it is not registered
+	wsp := makeTestPeer(t, net, true)
+	wsp.peerType = peerTypeP2P
+	require.True(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	net.wsPeersToIDs[wsp] = phonebookID
+	net.wsPeersLock.Unlock()
+	require.False(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	delete(net.wsPeersToIDs, wsp)
+	net.wsPeersLock.Unlock()
+
+	// websocket peers and peers of another network are not P2P peers of this network
+	require.False(t, net.IsUnlistedPeer(makeTestPeer(t, net, false)))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID}))
 }

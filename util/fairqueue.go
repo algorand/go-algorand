@@ -82,9 +82,10 @@ func (q *FairQueue[T]) Offer(source string, m T) (dropped bool) {
 		// A tie with the arriving source drops from the arriving source.
 		// The capacity is at least 1, so a full queue always has a victim.
 		victim := source
+		most := len(q.bySource[source])
 		for s, values := range q.bySource {
-			if len(values) > len(q.bySource[victim]) {
-				victim = s
+			if len(values) > most {
+				victim, most = s, len(values)
 			}
 		}
 		q.removeOldest(victim)

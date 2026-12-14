@@ -750,6 +750,13 @@ func (z *Reveal) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []
 					}
 				}
 			}
+			if (*z).SigSlot.Sig.MsgIsZero() {
+				err = errors.New("missing required field: s")
+				if err != nil {
+					err = msgp.WrapError(err, "SigSlot")
+					return
+				}
+			}
 		case "p":
 			bts, err = (*z).Part.UnmarshalMsgWithState(bts, st)
 			if err != nil {
@@ -762,6 +769,13 @@ func (z *Reveal) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []
 				err = msgp.WrapError(err)
 				return
 			}
+		}
+	}
+	if ((*z).SigSlot.Sig.MsgIsZero()) && ((*z).SigSlot.L == 0) {
+		err = errors.New("missing required field: s")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
 		}
 	}
 	if (*z).Part.MsgIsZero() {
@@ -1161,6 +1175,13 @@ func (z *sigslotCommit) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 				err = msgp.WrapError(err)
 				return
 			}
+		}
+	}
+	if (*z).Sig.MsgIsZero() {
+		err = errors.New("missing required field: s")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
 		}
 	}
 	o = bts

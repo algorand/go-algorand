@@ -23,7 +23,10 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -453,6 +456,106 @@ func TestTransactionGroupCorruptedStateRefusesWork(t *testing.T) {
 	vb, err := eval.GenerateBlock(nil)
 	require.ErrorIs(t, err, ledgercore.ErrEvaluatorCorruptedState)
 	require.Nil(t, vb)
+}
+
+// slowLookupLedger delays the LookupWithoutRewards calls for one address by delay, or until
+// stop is closed.
+type slowLookupLedger struct {
+	*evalTestLedger
+	slow  basics.Address
+	delay time.Duration
+	stop  <-chan struct{}
+}
+
+func (l slowLookupLedger) LookupWithoutRewards(rnd basics.Round, addr basics.Address) (ledgercore.AccountData, basics.Round, error) {
+	if addr == l.slow {
+		select {
+		case <-time.After(l.delay):
+		case <-l.stop:
+		}
+	}
+	return l.evalTestLedger.LookupWithoutRewards(rnd, addr)
+}
+
+// doneCountingContext counts the calls of Done and cancels itself when they reach maxCalls.
+type doneCountingContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	calls    atomic.Int64
+	maxCalls int64
+}
+
+func (c *doneCountingContext) Done() <-chan struct{} {
+	if c.calls.Add(1) == c.maxCalls {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// TestEvalBlocksWaitingForPrefetcher checks that Eval blocks while it waits for a transaction
+// group from the prefetcher after evalTxValidator.run has closed txvalidator.done. A closed
+// channel is always ready, so a select that keeps it among its cases never blocks: Eval would
+// loop until the group arrives.
+func TestEvalBlocksWaitingForPrefetcher(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genesisInitState, addrs, keys := ledgertesting.Genesis(10)
+	l := newTestLedger(t, bookkeeping.GenesisBalances{
+		Balances:    genesisInitState.Accounts,
+		FeeSink:     testSinkAddr,
+		RewardsPool: testPoolAddr,
+	})
+
+	// A block of two groups, one payment each, between four accounts, so that only the second
+	// group needs the slow lookup.
+	blkEval := l.nextBlock(t)
+	for _, i := range []int{0, 2} {
+		txn := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender:      addrs[i],
+				Fee:         basics.MicroAlgos{Raw: blkEval.proto.MinTxnFee},
+				FirstValid:  blkEval.Round(),
+				LastValid:   blkEval.Round(),
+				GenesisHash: l.GenesisHash(),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{
+				Receiver: addrs[i+1],
+				Amount:   basics.MicroAlgos{Raw: 100_000},
+			},
+		}
+		require.NoError(t, blkEval.TransactionGroup(txn.Sign(keys[i]).WithAD()))
+	}
+	unfinishedBlock, err := blkEval.GenerateBlock(nil)
+	require.NoError(t, err)
+	// fake agreement's setting of header fields so later validates work
+	blk := unfinishedBlock.UnfinishedBlock().WithProposer(committee.Seed{}, testPoolAddr, true)
+
+	// In the bubble the clock advances only when every goroutine is blocked. The prefetcher
+	// sends the second group after the lookup of its sender, which is delayed: Eval gets that
+	// group only if it blocks while it waits for it.
+	synctest.Test(t, func(t *testing.T) {
+		// When its select blocks, Eval makes about ten calls of ctx.Done() for this block. When
+		// it loops, every pass makes one more, without end: the cancellation at maxCalls ends
+		// that loop.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		countingCtx := &doneCountingContext{Context: ctx, cancel: cancel, maxCalls: 100}
+		// The cancellation also ends the delay: synctest.Test panics when a goroutine of the
+		// bubble is still blocked after this function has returned.
+		const delay = time.Second
+		sl := slowLookupLedger{evalTestLedger: l, slow: addrs[2], delay: delay, stop: ctx.Done()}
+
+		start := time.Now()
+		// The mocked cache knows every signature, so evalTxValidator.run ends at once.
+		delta, err := Eval(countingCtx, sl, blk, true, verify.GetMockedCache(true), nil, nil)
+		require.Less(t, countingCtx.calls.Load(), countingCtx.maxCalls, "Eval looped while it waited for the prefetcher")
+		require.NoError(t, err)
+		require.Len(t, delta.Txids, 2)
+		// Eval waited for the slow lookup.
+		require.GreaterOrEqual(t, time.Since(start), delay)
+	})
 }
 
 // panicFlushLedger panics in FlushCaches, the first call Eval makes.
