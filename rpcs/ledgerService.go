@@ -44,12 +44,56 @@ const (
 	// e.g. .Handle(LedgerServiceLedgerPath, &ls)
 	LedgerServiceLedgerPath = "/v1/{genesisID}/ledger/{round}"
 
-	// maxCatchpointFileSize is the default catchpoint file size, if we can't get a concreate number from the ledger.
-	maxCatchpointFileSize = 512 * 1024 * 1024 // 512MB
+	// catchpointWriteGracePeriod is the time a catchpoint file upload is allowed on top of the time
+	// its bytes take at expectedWorstUploadSpeedBytesPerSecond. It also bounds how long a single
+	// write may block beyond its own bytes' time, which has to cover a catchup client that stops
+	// reading while it processes a chunk (catchup.ledgerFetcher.getPeerLedger).
+	catchpointWriteGracePeriod = 2 * time.Minute
 
 	// expectedWorstUploadSpeedBytesPerSecond defines the worst-case scenario upload speed we expect to get while uploading a catchpoint file
 	expectedWorstUploadSpeedBytesPerSecond = 20 * 1024
 )
+
+// catchpointWriter writes a catchpoint file to an HTTP response. Before each write it sets the write
+// deadline to catchpointWriteGracePeriod plus the time the bytes written so far take at
+// expectedWorstUploadSpeedBytesPerSecond, counted from start. The deadline is capped at
+// catchpointWriteGracePeriod plus the time this write's bytes take, counted from now. Without the
+// cap, a client that reads fast and then stops would hold the connection for as long as its earlier
+// bytes would have taken at the worst-case speed.
+type catchpointWriter struct {
+	response http.ResponseWriter
+	rc       *http.ResponseController
+	start    time.Time
+	now      func() time.Time
+	written  int64
+	// deadlineFailed is set once SetWriteDeadline fails, to log the failure only once.
+	deadlineFailed bool
+}
+
+func makeCatchpointWriter(response http.ResponseWriter, start time.Time) *catchpointWriter {
+	return &catchpointWriter{response: response, rc: http.NewResponseController(response), start: start, now: time.Now}
+}
+
+// uploadTime is the time size bytes take at expectedWorstUploadSpeedBytesPerSecond, rounded down to
+// a whole second.
+func uploadTime(size int64) time.Duration {
+	return time.Duration(size/expectedWorstUploadSpeedBytesPerSecond) * time.Second
+}
+
+// Write implements io.Writer.
+func (cw *catchpointWriter) Write(p []byte) (int, error) {
+	deadline := cw.start.Add(catchpointWriteGracePeriod + uploadTime(cw.written+int64(len(p))))
+	if writeDeadline := cw.now().Add(catchpointWriteGracePeriod + uploadTime(int64(len(p)))); writeDeadline.Before(deadline) {
+		deadline = writeDeadline
+	}
+	if err := cw.rc.SetWriteDeadline(deadline); err != nil && !cw.deadlineFailed {
+		cw.deadlineFailed = true
+		logging.Base().Warnf("LedgerService.ServeHTTP unable to set connection timeout")
+	}
+	n, err := cw.response.Write(p)
+	cw.written += int64(n)
+	return n, err
+}
 
 // LedgerForService defines the ledger interface required for the LedgerService
 type LedgerForService interface {
@@ -201,23 +245,12 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		response.WriteHeader(http.StatusOK)
 		return
 	}
-	rc := http.NewResponseController(response)
-	maxCatchpointFileWritingDuration := 2 * time.Minute
-
-	catchpointFileSize, err := cs.Size()
-	if err != nil || catchpointFileSize <= 0 {
-		maxCatchpointFileWritingDuration += maxCatchpointFileSize * time.Second / expectedWorstUploadSpeedBytesPerSecond
-	} else {
-		maxCatchpointFileWritingDuration += time.Duration(catchpointFileSize) * time.Second / expectedWorstUploadSpeedBytesPerSecond
-	}
-	if wdErr := rc.SetWriteDeadline(time.Now().Add(maxCatchpointFileWritingDuration)); wdErr != nil {
-		logging.Base().Warnf("LedgerService.ServeHTTP unable to set connection timeout")
-	}
+	catchpointResponse := makeCatchpointWriter(response, time.Now())
 
 	requestedCompressedResponse := strings.Contains(request.Header.Get("Accept-Encoding"), "gzip")
 	if requestedCompressedResponse {
 		response.Header().Set("Content-Encoding", "gzip")
-		written, err1 := io.Copy(response, cs)
+		written, err1 := io.Copy(catchpointResponse, cs)
 		if err1 != nil {
 			logging.Base().Infof("LedgerService.ServeHTTP : unable to write compressed catchpoint file for round %d, written bytes %d : %v", round, written, err1)
 		}
@@ -233,7 +266,7 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		return
 	}
 	defer decompressedGzip.Close()
-	written, err := io.Copy(response, decompressedGzip) //nolint:gosec // writing to the network from a local file, no "decompression bomb"
+	written, err := io.Copy(catchpointResponse, decompressedGzip) //nolint:gosec // writing to the network from a local file, no "decompression bomb"
 	if err != nil {
 		logging.Base().Infof("LedgerService.ServeHTTP : unable to write decompressed catchpoint file for round %d, written bytes %d : %v", round, written, err)
 	} else {

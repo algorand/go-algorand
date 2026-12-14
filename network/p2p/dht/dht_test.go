@@ -18,6 +18,8 @@ package dht
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +27,8 @@ import (
 	"github.com/libp2p/go-libp2p"
 	kaddht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/test"
+	"github.com/multiformats/go-multiaddr"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
@@ -125,6 +129,137 @@ func TestDHTBasicAlgodev(t *testing.T) {
 	require.NoError(t, err)
 	err = dht.Bootstrap(context.Background())
 	require.NoError(t, err)
+}
+
+func TestFilterAddrs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	pid, err := test.RandPeerID()
+	require.NoError(t, err)
+
+	accepted := []string{
+		"/ip4/1.2.3.4/tcp/4160",
+		"/ip6/2001:db8::1/tcp/4160",
+		"/dns/relay.example.com/tcp/4160",
+		"/dns4/relay.example.com/tcp/4160",
+		"/dns6/relay.example.com/tcp/4160",
+		"/dns4/" + strings.Repeat("a", maxDNSNameLen) + "/tcp/4160",
+	}
+	rejected := []string{
+		"/dns4/" + strings.Repeat("a", maxDNSNameLen+1) + "/tcp/4160",
+		"/dns4/" + strings.Repeat("a", 200_000) + "/tcp/4160",
+		"/dnsaddr/relay.example.com",
+		"/dnsaddr/relay.example.com/tcp/4160",
+		"/ip4/1.2.3.4",
+		"/ip4/1.2.3.4/udp/4160",
+		"/ip4/1.2.3.4/udp/4160/quic-v1",
+		"/ip4/1.2.3.4/tcp/4160/ws",
+		"/ip4/1.2.3.4/tcp/4160/p2p/" + pid.String(),
+		"/ip4/1.2.3.4/tcp/4160/p2p/" + pid.String() + "/p2p-circuit",
+		"/ip6zone/eth0/ip6/fe80::1/tcp/4160",
+		"/tcp/4160",
+	}
+
+	var addrs []multiaddr.Multiaddr
+	for _, s := range append(append([]string{}, rejected...), accepted...) {
+		addrs = append(addrs, multiaddr.StringCast(s))
+	}
+	// an empty multiaddr must not panic
+	addrs = append(addrs, multiaddr.Multiaddr{})
+
+	var got []string
+	for _, a := range filterAddrs(addrs) {
+		got = append(got, a.String())
+	}
+	require.Equal(t, accepted, got)
+}
+
+// TestDHTProviderAddrsFiltered checks that a DHT server keeps only the addresses
+// accepted by filterAddrs from an ADD_PROVIDER message.
+func TestDHTProviderAddrsFiltered(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ctx := context.Background()
+	const ns = "testcap"
+	const networkID = "devtestnet"
+
+	cfg := config.GetDefaultLocal()
+	cfg.DHTMode = "server"
+
+	tcpAddr := multiaddr.StringCast("/ip4/127.0.0.1/tcp/0")
+	server, err := libp2p.New(libp2p.ListenAddrs(tcpAddr))
+	require.NoError(t, err)
+	defer server.Close()
+	serverDHT, err := MakeDHT(server, networkID, cfg, func() []peer.AddrInfo { return nil }, ns)
+	require.NoError(t, err)
+	defer serverDHT.Close()
+
+	announcer, err := libp2p.New(libp2p.ListenAddrs(tcpAddr))
+	require.NoError(t, err)
+	defer announcer.Close()
+
+	// The announcer does not use MakeDHT, so filterAddrs does not apply to what it sends.
+	// Its address filter adds addresses to announce instead.
+	goodAddr := multiaddr.StringCast("/dns4/relay.example.com/tcp/4160")
+	// The long address is last: kad-dht cuts the record it sends at the first address that
+	// takes it over pb.MaxPeerRecordSize.
+	extra := []multiaddr.Multiaddr{
+		goodAddr,
+		multiaddr.StringCast("/ip4/1.2.3.4/udp/4160/quic-v1"),
+		multiaddr.StringCast("/dns4/" + strings.Repeat("a", 200_000) + "/tcp/4160"),
+	}
+	announcerDHT, err := kaddht.New(announcer,
+		kaddht.Mode(kaddht.ModeClient),
+		kaddht.ProtocolPrefix(dhtProtocolPrefix(networkID)),
+		kaddht.AddressFilter(func(addrs []multiaddr.Multiaddr) []multiaddr.Multiaddr {
+			return append(append([]multiaddr.Multiaddr{}, addrs...), extra...)
+		}),
+	)
+	require.NoError(t, err)
+	defer announcerDHT.Close()
+	require.Len(t, announcerDHT.FilteredAddrs(), len(announcer.Addrs())+len(extra))
+
+	require.NoError(t, announcer.Connect(ctx, peer.AddrInfo{ID: server.ID(), Addrs: server.Addrs()}))
+	disc, err := MakeDiscovery(announcerDHT)
+	require.NoError(t, err)
+
+	// Advertise fails until the server is in the announcer's routing table.
+	// goodAddr is only known from ADD_PROVIDER, so it shows the message was handled.
+	require.Eventually(t, func() bool {
+		if _, err := disc.Advertise(ctx, ns); err != nil {
+			return false
+		}
+		for _, a := range server.Peerstore().Addrs(announcer.ID()) {
+			if a.Equal(goodAddr) {
+				return true
+			}
+		}
+		return false
+	}, 20*time.Second, 100*time.Millisecond)
+
+	for _, a := range server.Peerstore().Addrs(announcer.ID()) {
+		require.True(t, isHostTCPAddr(a), "unexpected address of %d bytes", len(a.Bytes()))
+	}
+}
+
+func TestFilterProviderAddrs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	var addrs []multiaddr.Multiaddr
+	for i := range 2 * maxProviderAddrs {
+		addrs = append(addrs,
+			multiaddr.StringCast(fmt.Sprintf("/ip4/1.2.3.4/udp/%d/quic-v1", 4000+i)),
+			multiaddr.StringCast(fmt.Sprintf("/ip4/1.2.3.4/tcp/%d", 4000+i)),
+		)
+	}
+	got := FilterProviderAddrs(addrs)
+	require.Len(t, got, maxProviderAddrs)
+	for i, a := range got {
+		require.Equal(t, fmt.Sprintf("/ip4/1.2.3.4/tcp/%d", 4000+i), a.String())
+	}
+
+	require.Empty(t, FilterProviderAddrs(nil))
+	require.Len(t, FilterProviderAddrs(addrs[:4]), 2)
 }
 
 // TestDHTProviderNamespaces checks that a DHT server made with namespaces stores provider

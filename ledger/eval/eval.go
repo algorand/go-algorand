@@ -1562,7 +1562,9 @@ func (eval *BlockEvaluator) transaction(txn transactions.SignedTxn, evalParams *
 	if eval.validate && !eval.generate {
 		if eval.proto.ApplyData {
 			if !ad.Equal(applyData) {
-				return fmt.Errorf("transaction %v: applyData mismatch: %v != %v", txid, ad, applyData)
+				// ad comes from the block's proposer and can print as hundreds
+				// of megabytes, so the error names only the transaction.
+				return fmt.Errorf("transaction %v: applyData mismatch", txid)
 			}
 		} else {
 			if !ad.Equal(transactions.ApplyData{}) {
