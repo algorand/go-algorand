@@ -658,6 +658,10 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// MaxSKMultisigBytes limits the policy bytes plus the public key and
+	// maximum signature bytes of all selected members. Zero disables ms.
+	MaxSKMultisigBytes int
+
 	// SigCostVersion selects the signature verification budget table.
 	// Zero keeps Falcon-1024's fixed surcharge of two minimum fees.
 	// Later versions charge for signature bytes and verification separately.

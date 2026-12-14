@@ -24,6 +24,7 @@ import (
 
 	"github.com/algorand/msgp/msgp"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
 )
@@ -86,17 +87,22 @@ func (p SKMultisigPolicy) Encode() ([]byte, error) {
 	return pk, nil
 }
 
+func readSKMultisigHeader(pk []byte) (threshold uint64, n int, err error) {
+	if len(pk) < skPolicyHeaderSize || (len(pk)-skPolicyHeaderSize)%skMemberSize != 0 {
+		return 0, 0, fmt.Errorf("invalid ms policy length %d", len(pk))
+	}
+	threshold = binary.BigEndian.Uint64(pk[1:])
+	n = (len(pk) - skPolicyHeaderSize) / skMemberSize
+	return threshold, n, checkSKMultisigHeader(pk[0], threshold, n)
+}
+
 // DecodeSKMultisigPolicy decodes the fixed-width public key of an ms account.
 func DecodeSKMultisigPolicy(pk []byte) (SKMultisigPolicy, error) {
-	if len(pk) < skPolicyHeaderSize || (len(pk)-skPolicyHeaderSize)%skMemberSize != 0 {
-		return SKMultisigPolicy{}, fmt.Errorf("invalid ms policy length %d", len(pk))
-	}
-	n := (len(pk) - skPolicyHeaderSize) / skMemberSize
-	p := SKMultisigPolicy{Version: pk[0], Threshold: binary.BigEndian.Uint64(pk[1:])}
-	if err := checkSKMultisigHeader(p.Version, p.Threshold, n); err != nil {
+	threshold, n, err := readSKMultisigHeader(pk)
+	if err != nil {
 		return SKMultisigPolicy{}, err
 	}
-	p.Members = make([]SKMultisigMember, n)
+	p := SKMultisigPolicy{Version: pk[0], Threshold: threshold, Members: make([]SKMultisigMember, n)}
 	for i := range p.Members {
 		slot := pk[skPolicyHeaderSize+i*skMemberSize:]
 		p.Members[i] = SKMultisigMember{
@@ -181,4 +187,96 @@ func readSKMultisigProof(sig []byte, members int) ([]SaltedKeySig, error) {
 		return nil, errors.New("trailing bytes in ms proof")
 	}
 	return slots, nil
+}
+
+// Reject a disabled scheme or an oversized policy before decoding the proof.
+func checkSKMultisigPolicy(proto config.ConsensusParams, pk []byte) (threshold uint64, n int, err error) {
+	if proto.MaxSKMultisigBytes <= 0 || !proto.SigCostPricingEnabled() {
+		return 0, 0, ErrSigSchemeNotEnabled
+	}
+	if len(pk) > proto.MaxSKMultisigBytes {
+		return 0, 0, fmt.Errorf("ms policy exceeds %d logical bytes", proto.MaxSKMultisigBytes)
+	}
+	return readSKMultisigHeader(pk)
+}
+
+// SKMultisigPlanCost quotes a signing set for an encoded policy.
+// Each position names the intended scheme or is zero for an unselected member.
+// Only a proof can establish the address bindings.
+func SKMultisigPlanCost(proto config.ConsensusParams, pk []byte, schemes []protocol.SigScheme) (SigCost, error) {
+	threshold, n, err := checkSKMultisigPolicy(proto, pk)
+	if err != nil {
+		return SigCost{}, err
+	}
+	if len(schemes) != n {
+		return SigCost{}, fmt.Errorf("invalid ms plan count %d for %d members", len(schemes), n)
+	}
+	return skMultisigCost(proto, pk, threshold, schemes)
+}
+
+// checkSKMultisig checks the selection and returns the decoded slots.
+// Verification must still check canonical encoding, addresses and signatures.
+func (p SaltedKeySig) checkSKMultisig(proto config.ConsensusParams) ([]SaltedKeySig, SigCost, error) {
+	threshold, n, err := checkSKMultisigPolicy(proto, p.PublicKey)
+	if err != nil {
+		return nil, SigCost{}, err
+	}
+	slots, err := readSKMultisigProof(p.Signature, n)
+	if err != nil {
+		return nil, SigCost{}, err
+	}
+	var schemes [maxMultisig]protocol.SigScheme
+	for i, slot := range slots {
+		if slot.Blank() {
+			continue
+		}
+		s := sigSchemes[slot.Scheme]
+		if s.verifier == nil {
+			return nil, SigCost{}, fmt.Errorf("ms slot %d: %w", i, ErrSigSchemeNotSupported)
+		}
+		if len(slot.PublicKey) != s.maxPublicKeySize() {
+			return nil, SigCost{}, fmt.Errorf("ms slot %d: invalid %s public key size %d", i, slot.Scheme, len(slot.PublicKey))
+		}
+		if len(slot.Signature) == 0 {
+			return nil, SigCost{}, fmt.Errorf("ms slot %d: %w", i, errSaltedKeySigEmpty)
+		}
+		maxSig := s.maxSignatureSize()
+		if size := len(slot.Signature); size > maxSig || (!s.variableSigSize && size != maxSig) {
+			return nil, SigCost{}, fmt.Errorf("ms slot %d: invalid %s signature size %d", i, slot.Scheme, size)
+		}
+		schemes[i] = slot.Scheme
+	}
+	cost, err := skMultisigCost(proto, p.PublicKey, threshold, schemes[:n])
+	if err != nil {
+		return nil, SigCost{}, err
+	}
+	return slots, cost, nil
+}
+
+// Both callers supply one scheme per member of a checked policy.
+func skMultisigCost(proto config.ConsensusParams, pk []byte, threshold uint64, schemes []protocol.SigScheme) (SigCost, error) {
+	cost := SigCost{Bytes: len(pk)}
+	var weight uint64
+	for i, tag := range schemes {
+		if tag == (protocol.SigScheme{}) {
+			continue
+		}
+		leaf, ok := SigSchemeCost(proto, tag)
+		if !ok {
+			return SigCost{}, fmt.Errorf("ms slot %d: %w", i, ErrSigSchemeNotSupported)
+		}
+		if !SigSchemeEnabled(proto, tag) {
+			return SigCost{}, fmt.Errorf("ms slot %d: %w", i, ErrSigSchemeNotEnabled)
+		}
+		if leaf.Bytes > proto.MaxSKMultisigBytes-cost.Bytes {
+			return SigCost{}, fmt.Errorf("ms slot %d exceeds %d logical bytes", i, proto.MaxSKMultisigBytes)
+		}
+		cost = cost.Add(leaf)
+		extra := binary.BigEndian.Uint64(pk[skPolicyHeaderSize+i*skMemberSize:])
+		weight = basics.AddSaturate(weight, basics.AddSaturate(extra, 1))
+	}
+	if weight < threshold {
+		return SigCost{}, fmt.Errorf("ms weight %d below threshold %d", weight, threshold)
+	}
+	return cost, nil
 }

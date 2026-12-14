@@ -54,6 +54,10 @@ type sigScheme struct {
 	// config/bounds, which are computed when consensus parameters are loaded.
 	maxPublicKeySize func() int
 	maxSignatureSize func() int
+
+	// A crypto scheme with variableSigSize can sign with fewer
+	// bytes than maxSignatureSize. Its cost still uses the maximum.
+	variableSigSize bool
 }
 
 func constSize(n int) func() int { return func() int { return n } }
@@ -73,12 +77,14 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnablePQSchemeFalcon1024 },
 		maxPublicKeySize: constSize(crypto.Falcon1024PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon1024MaxSignatureSize),
+		variableSigSize:  true,
 	},
 	protocol.SigSchemeFalcon512: {
 		verifier:         crypto.Falcon512SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeFalcon512 },
 		maxPublicKeySize: constSize(crypto.Falcon512PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon512MaxSignatureSize),
+		variableSigSize:  true,
 	},
 	protocol.SigSchemeMLDSA44: {
 		verifier:         crypto.MLDSA44SchemeVerifier{},
