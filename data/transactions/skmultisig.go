@@ -306,7 +306,6 @@ func (p SaltedKeySig) verifySKMultisig(proto config.ConsensusParams, message cry
 	}
 
 	// Bind every selected key before verifying or enqueueing any signature.
-	var verifiers [maxMultisig]crypto.SigSchemeVerifier
 	for i, slot := range slots {
 		if slot.Blank() {
 			continue
@@ -315,13 +314,13 @@ func (p SaltedKeySig) verifySKMultisig(proto config.ConsensusParams, message cry
 		if err := slot.checkAuthorizer(member.Address); err != nil {
 			return fmt.Errorf("ms slot %d: %w", i, err)
 		}
-		verifiers[i] = sigSchemes[slot.Scheme].verifier
 	}
-	for i, verifier := range verifiers[:len(slots)] {
-		if verifier == nil {
+	for i, slot := range slots {
+		if slot.Blank() {
 			continue
 		}
-		if err := slots[i].verifySignature(verifier, message, batch); err != nil {
+		verifier := sigSchemes[slot.Scheme].verifier
+		if err := slot.verifySignature(verifier, message, batch); err != nil {
 			return fmt.Errorf("ms slot %d: %w", i, err)
 		}
 	}

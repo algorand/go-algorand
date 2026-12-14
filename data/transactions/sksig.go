@@ -198,11 +198,7 @@ func (p SaltedKeySig) verifySignature(verifier crypto.SigSchemeVerifier, message
 
 // Batched reports whether p's scheme has a batch verifier of its own.
 func (p SaltedKeySig) Batched() bool {
-	scheme, ok := sigSchemes[p.Scheme]
-	if !ok {
-		return false
-	}
-	_, ok = scheme.verifier.(crypto.SigSchemeBatchPreparer)
+	_, ok := sigSchemes[p.Scheme].verifier.(crypto.SigSchemeBatchPreparer)
 	return ok
 }
 
