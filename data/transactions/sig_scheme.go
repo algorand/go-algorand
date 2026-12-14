@@ -63,6 +63,10 @@ type sigScheme struct {
 	// config/bounds, which are computed when consensus parameters are loaded.
 	maxPublicKeySize func() int
 	maxSignatureSize func() int
+
+	// A crypto scheme with variableSigSize can sign with fewer
+	// bytes than maxSignatureSize. Its cost still uses the maximum.
+	variableSigSize bool
 }
 
 func constSize(n int) func() int { return func() int { return n } }
@@ -106,6 +110,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		opBudget:         sigOpBudget{base: 1410, perChunk: 5},
 		maxPublicKeySize: constSize(crypto.Falcon1024PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon1024MaxSignatureSize),
+		variableSigSize:  true,
 	},
 	protocol.SigSchemeFalcon512: {
 		verifier:         crypto.Falcon512SchemeVerifier{},
@@ -114,6 +119,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		opBudget:         sigOpBudget{base: 690, perChunk: 5},
 		maxPublicKeySize: constSize(crypto.Falcon512PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon512MaxSignatureSize),
+		variableSigSize:  true,
 	},
 	// ML-DSA's fixed fees follow Falcon's: one min fee per 1608 bytes of public
 	// key and maximum signature (Falcon-1024's 3216 bytes pay 2, Falcon-512's
@@ -242,11 +248,15 @@ func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool
 	if !ok || s.verifier == nil {
 		return SigCost{}, false
 	}
+	return s.cost(msgLen), true
+}
+
+func (s sigScheme) cost(msgLen int) SigCost {
 	return SigCost{
 		Bytes:        s.maxPublicKeySize() + s.maxSignatureSize(),
 		OpBudget:     s.opBudget.of(msgLen),
 		BaseOpBudget: s.opBudget.base,
-	}, true
+	}
 }
 
 // SigCostFeeContribution prices the summed cost of signatures on the same

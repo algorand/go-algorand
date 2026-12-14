@@ -24,6 +24,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
@@ -169,6 +171,201 @@ func TestSKMultisigProofBounds(t *testing.T) {
 	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
 	_, err = DecodeSKMultisigProof(append(sig, 1), 3)
 	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
+}
+
+func makeTestSKMultisig(t *testing.T, policy SKMultisigPolicy, slots []SaltedKeySig) SaltedKeySig {
+	t.Helper()
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	sig, err := EncodeSKMultisigProof(slots)
+	require.NoError(t, err)
+	return SaltedKeySig{Scheme: protocol.SigSchemeMultisig, PublicKey: pk, Signature: sig}
+}
+
+func TestSKMultisigCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.MaxSKMultisigBytes = 27050
+	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
+	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024).sksig
+	policy := SKMultisigPolicy{Version: 1, Threshold: 2, Members: []SKMultisigMember{{}, {ExtraWeight: 1}, {}}}
+
+	for _, tc := range []struct {
+		slots []SaltedKeySig
+		want  SigCost
+	}{
+		{[]SaltedKeySig{ed, {}, ed}, SigCost{Bytes: 321, OpBudget: 3444, BaseOpBudget: 3420}},
+		{[]SaltedKeySig{ed, ed, ed}, SigCost{Bytes: 417, OpBudget: 5166, BaseOpBudget: 5130}},
+		{[]SaltedKeySig{{}, f1, {}}, SigCost{Bytes: 3345, OpBudget: 1430, BaseOpBudget: 1410}},
+		{[]SaltedKeySig{f1, {}, f1}, SigCost{Bytes: 6561, OpBudget: 2860, BaseOpBudget: 2820}},
+		{[]SaltedKeySig{ed, f1, {}}, SigCost{Bytes: 3441, OpBudget: 3152, BaseOpBudget: 3120}},
+	} {
+		ms := makeTestSKMultisig(t, policy, tc.slots)
+		plan := []protocol.SigScheme{tc.slots[0].Scheme, tc.slots[1].Scheme, tc.slots[2].Scheme}
+		quote, err := SKMultisigPlanCost(proto, ms.PublicKey, plan, 256)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, quote)
+		slots, actual, err := ms.checkSKMultisig(proto, 256)
+		require.NoError(t, err)
+		require.Equal(t, tc.slots, slots)
+		require.Equal(t, quote, actual)
+	}
+
+	// Both weight additions saturate, even when the threshold is MaxUint64.
+	policy.Threshold = math.MaxUint64
+	for _, extra := range []uint64{math.MaxUint64, math.MaxUint64 - 1} {
+		policy.Members[1].ExtraWeight = extra
+		ms := makeTestSKMultisig(t, policy, []SaltedKeySig{{}, ed, ed})
+		_, cost, err := ms.checkSKMultisig(proto, 256)
+		require.NoError(t, err)
+		require.Equal(t, SigCost{Bytes: 321, OpBudget: 3444, BaseOpBudget: 3420}, cost)
+	}
+}
+
+func TestSKMultisigMemberSchemes(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	policy := SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]SKMultisigMember, 1)}
+	for _, f := range makeSaltedKeySigTestFixtures(t, 1) {
+		t.Run(f.name, func(t *testing.T) {
+			slot := f.sksig
+			plan := []protocol.SigScheme{slot.Scheme}
+			ms := makeTestSKMultisig(t, policy, []SaltedKeySig{slot})
+			disabled := f.protoWithSchemeDisabled(t)
+			disabled.MaxSKMultisigBytes = 27050
+			_, err := SKMultisigPlanCost(disabled, ms.PublicKey, plan, 65)
+			require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
+			_, _, err = ms.checkSKMultisig(disabled, 65)
+			require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
+
+			leaf, ok := SigSchemeCost(slot.Scheme, 65)
+			require.True(t, ok)
+			want := leaf.Add(SigCost{Bytes: 49})
+			proto := f.proto
+			proto.MaxSKMultisigBytes = want.Bytes
+			quote, err := SKMultisigPlanCost(proto, ms.PublicKey, plan, 65)
+			require.NoError(t, err)
+			require.Equal(t, want, quote)
+			_, cost, err := ms.checkSKMultisig(proto, 65)
+			require.NoError(t, err)
+			require.Equal(t, quote, cost)
+
+			// A Falcon signature keeps the same cost at its maximum length.
+			if slot.Scheme == protocol.SigSchemeFalcon1024 || slot.Scheme == protocol.SigSchemeFalcon512 {
+				slot.Signature = make([]byte, sigSchemes[slot.Scheme].maxSignatureSize())
+				ms = makeTestSKMultisig(t, policy, []SaltedKeySig{slot})
+				_, cost, err = ms.checkSKMultisig(proto, 65)
+				require.NoError(t, err)
+				require.Equal(t, quote, cost)
+			}
+			proto.MaxSKMultisigBytes--
+			_, err = SKMultisigPlanCost(proto, ms.PublicKey, plan, 65)
+			require.Error(t, err)
+			_, _, err = ms.checkSKMultisig(proto, 65)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestSKMultisigLogicalSize(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.MaxSKMultisigBytes = 27050
+	f1 := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeFalcon1024).sksig
+	slots := make([]SaltedKeySig, 33)
+	for i := range slots[:8] {
+		slots[i] = f1
+	}
+	policy := SKMultisigPolicy{Version: 1, Threshold: 8, Members: make([]SKMultisigMember, 32)}
+	ms := makeTestSKMultisig(t, policy, slots[:32])
+	_, cost, err := ms.checkSKMultisig(proto, 0)
+	require.NoError(t, err)
+	require.Equal(t, 27017, cost.Bytes)
+
+	// An unsigned slot still adds 40 policy bytes, taking the total to 27057.
+	policy.Members = append(policy.Members, SKMultisigMember{})
+	ms = makeTestSKMultisig(t, policy, slots)
+	_, _, err = ms.checkSKMultisig(proto, 0)
+	require.ErrorContains(t, err, "27050")
+}
+
+func TestSKMultisigInvalidSelection(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.MaxSKMultisigBytes = 27050
+	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
+	policy := SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]SKMultisigMember, 2)}
+	// The first member meets the threshold. Every additional slot must still be valid.
+	for _, bad := range []SaltedKeySig{
+		{Salt: 1},
+		{Scheme: ed.Scheme},
+		{Scheme: ed.Scheme, PublicKey: ed.PublicKey},
+		{Scheme: ed.Scheme, PublicKey: ed.PublicKey[:31], Signature: ed.Signature},
+		{Scheme: ed.Scheme, PublicKey: make([]byte, 33), Signature: ed.Signature},
+		{Scheme: ed.Scheme, PublicKey: ed.PublicKey, Signature: ed.Signature[:63]},
+		{Scheme: ed.Scheme, PublicKey: ed.PublicKey, Signature: make([]byte, 65)},
+		{Scheme: protocol.SigSchemeFalcon1024, PublicKey: make([]byte, crypto.Falcon1024PublicKeySize), Signature: make([]byte, crypto.Falcon1024MaxSignatureSize+1)},
+		{Scheme: protocol.SigScheme{'x', '1'}},
+		{Scheme: protocol.SigSchemeMultisig},
+		{Scheme: protocol.SigSchemeLogicSig},
+	} {
+		ms := makeTestSKMultisig(t, policy, []SaltedKeySig{ed, bad})
+		_, _, err := ms.checkSKMultisig(proto, 256)
+		require.ErrorContains(t, err, "slot 1")
+	}
+	ms := makeTestSKMultisig(t, policy, []SaltedKeySig{{}, {}})
+	_, _, err := ms.checkSKMultisig(proto, 256)
+	require.ErrorContains(t, err, "threshold")
+	policy.Threshold = 2
+	ms = makeTestSKMultisig(t, policy, []SaltedKeySig{ed, {}})
+	_, _, err = ms.checkSKMultisig(proto, 256)
+	require.ErrorContains(t, err, "threshold")
+	for _, plan := range [][]protocol.SigScheme{
+		nil, {ed.Scheme}, {ed.Scheme, {}}, {ed.Scheme, ed.Scheme, {}},
+		{ed.Scheme, {'x', '1'}}, {ed.Scheme, protocol.SigSchemeMultisig}, {ed.Scheme, protocol.SigSchemeLogicSig},
+	} {
+		_, err = SKMultisigPlanCost(proto, ms.PublicKey, plan, 256)
+		require.Error(t, err)
+	}
+}
+
+func TestSKMultisigCostBounds(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	policy := SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]SKMultisigMember, 32)}
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	plan := make([]protocol.SigScheme, len(policy.Members))
+	for i := range plan {
+		plan[i] = protocol.SigSchemeEd25519
+	}
+
+	// Both checks must fail before attempting to decode the missing proof.
+	ms := SaltedKeySig{Scheme: protocol.SigSchemeMultisig, PublicKey: pk}
+	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.MaxSKMultisigBytes = 0
+	_, _, err = ms.checkSKMultisig(proto, 0)
+	require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
+	proto.MaxSKMultisigBytes = len(pk) - 1
+	_, _, err = ms.checkSKMultisig(proto, 0)
+	require.ErrorContains(t, err, "policy")
+
+	proto.MaxSKMultisigBytes = 27050
+	for _, msgLen := range []int{-1, math.MaxInt, math.MaxInt - sigOpBudgetChunk} {
+		_, err = SKMultisigPlanCost(proto, pk, plan, msgLen)
+		require.Error(t, err)
+	}
+	proto.PerSigOpBudgetSurcharge = 0
+	_, err = SKMultisigPlanCost(proto, pk, plan, 256)
+	require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
 }
 
 func FuzzSKMultisigProof(f *testing.F) {

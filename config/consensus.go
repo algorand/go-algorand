@@ -649,6 +649,10 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// MaxSKMultisigBytes limits the policy bytes plus the public key and
+	// maximum signature bytes of all selected members. Zero disables ms.
+	MaxSKMultisigBytes int
+
 	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
 	// unit of verification budget above one plain Ed25519 signature. Use the
 	// larger excess for the signed message and for an empty message.
