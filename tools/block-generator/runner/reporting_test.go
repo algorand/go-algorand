@@ -32,7 +32,7 @@ const initialRound = 1234
 const entryCount = 10
 
 func makeDummyData() (time.Time, time.Duration, generator.Report, *MetricsCollector) {
-	start := time.Now().Add(-10 * time.Minute)
+	start := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	duration := time.Hour
 	generatorReport := generator.Report{
 		InitialRound: initialRound,
@@ -92,6 +92,8 @@ func TestWriterReport_Good(t *testing.T) {
 	assert.Contains(t, report, fmt.Sprintf("initial_round:%d", initialRound))
 	assert.Contains(t, report, fmt.Sprintf("final_imported_round:%d", entryCount))
 	assert.Contains(t, report, fmt.Sprintf("early_imported_round:%d", entryCount/5))
+	assert.Contains(t, report, "early_uptime_seconds:120.00\n")
+	assert.Contains(t, report, "final_uptime_seconds:600.00\n")
 
 	// counters are reported.
 	for k, v := range generatorReport.Counters {
