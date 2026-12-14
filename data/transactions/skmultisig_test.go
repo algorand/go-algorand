@@ -364,6 +364,84 @@ func TestSKMultisigCostBounds(t *testing.T) {
 	require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
 }
 
+// Both Ed25519 and Falcon call ToBeHashed when checking a signature inline.
+type countedSKMessage struct {
+	Transaction
+	hashes int
+}
+
+func (m *countedSKMessage) ToBeHashed() (protocol.HashID, []byte) {
+	m.hashes++
+	return m.Transaction.ToBeHashed()
+}
+
+func TestSKMultisigVerify(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
+	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024)
+	sig, err := f1.signer.Sign(ed.txn)
+	require.NoError(t, err)
+	f1.sksig.Signature = sig
+	proto := ed.proto
+	proto.MaxSKMultisigBytes = 27050
+	policy := SKMultisigPolicy{Version: 1, Threshold: 2, Members: []SKMultisigMember{
+		{Address: ed.authorizer}, {}, {Address: f1.authorizer}, {Address: ed.authorizer},
+	}}
+	slots := []SaltedKeySig{ed.sksig, {}, f1.sksig, ed.sksig}
+	ms := makeTestSKMultisig(t, policy, slots)
+	root := ms.Address()
+	msg := &countedSKMessage{Transaction: ed.txn}
+	require.NoError(t, ms.Verify(proto, msg, root))
+	require.Equal(t, 3, msg.hashes)
+
+	batch := crypto.MakeBatchVerifier()
+	require.NoError(t, ms.BatchPrep(proto, msg, root, batch))
+	require.Equal(t, 2, batch.GetNumberOfEnqueuedSignatures())
+	require.NoError(t, batch.Verify())
+
+	// Even a surplus approval must sign the original message.
+	slots[3].Signature = make([]byte, len(ed.sksig.Signature))
+	bad := makeTestSKMultisig(t, policy, slots)
+	require.ErrorIs(t, bad.Verify(proto, msg, root), crypto.ErrSigInvalid)
+	batch = crypto.MakeBatchVerifier()
+	require.NoError(t, bad.BatchPrep(proto, msg, root, batch))
+	require.ErrorIs(t, batch.Verify(), crypto.ErrBatchHasFailedSigs)
+
+	// A failure at the last slot must precede both the Ed25519 enqueue
+	// and the inline Falcon check.
+	reject := func(p SaltedKeySig, want string) {
+		t.Helper()
+		msg.hashes = 0
+		batch := crypto.MakeBatchVerifier()
+		require.ErrorContains(t, p.Verify(proto, msg, root), want)
+		require.ErrorContains(t, p.BatchPrep(proto, msg, root, batch), want)
+		require.Zero(t, msg.hashes)
+		require.Zero(t, batch.GetNumberOfEnqueuedSignatures())
+	}
+	wrongRoot := ms
+	wrongRoot.Salt++
+	reject(wrongRoot, errSaltedKeySigAuthorizerMismatch.Error())
+	noncanonical := ms
+	noncanonical.Signature = append([]byte{0xdc, 0, 4}, ms.Signature[1:]...)
+	reject(noncanonical, "noncanonical")
+	slots[3] = ed.sksig
+	slots[3].Salt++
+	reject(makeTestSKMultisig(t, policy, slots), "slot 3")
+	slots[3].Signature = nil
+	reject(makeTestSKMultisig(t, policy, slots), errSaltedKeySigEmpty.Error())
+	reject(makeTestSKMultisig(t, policy, []SaltedKeySig{ed.sksig, {}, {}, {}}), "threshold")
+	proto.MaxSKMultisigBytes = 3500
+	reject(ms, "logical bytes")
+	proto.MaxSKMultisigBytes = 27050
+	proto.EnablePQSchemeFalcon1024 = false
+	reject(ms, ErrSigSchemeNotEnabled.Error())
+	proto.EnablePQSchemeFalcon1024 = true
+	proto.MaxSKMultisigBytes = 0
+	reject(ms, ErrSigSchemeNotEnabled.Error())
+}
+
 func FuzzSKMultisigProof(f *testing.F) {
 	f.Add([]byte{0x91, 0x80}, uint8(1))
 	f.Add([]byte{0x93, 0x80, 0x81, 0xa3, 's', 'l', 't', 1, 0x80}, uint8(3))

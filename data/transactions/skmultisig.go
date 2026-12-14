@@ -25,6 +25,7 @@ import (
 	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
 )
@@ -104,13 +105,17 @@ func DecodeSKMultisigPolicy(pk []byte) (SKMultisigPolicy, error) {
 	}
 	p := SKMultisigPolicy{Version: pk[0], Threshold: threshold, Members: make([]SKMultisigMember, n)}
 	for i := range p.Members {
-		slot := pk[skPolicyHeaderSize+i*skMemberSize:]
-		p.Members[i] = SKMultisigMember{
-			ExtraWeight: binary.BigEndian.Uint64(slot),
-			Address:     basics.Address(slot[8:]),
-		}
+		p.Members[i] = readSKMultisigMember(pk, i)
 	}
 	return p, nil
+}
+
+func readSKMultisigMember(pk []byte, i int) SKMultisigMember {
+	slot := pk[skPolicyHeaderSize+i*skMemberSize:]
+	return SKMultisigMember{
+		ExtraWeight: binary.BigEndian.Uint64(slot),
+		Address:     basics.Address(slot[8:]),
+	}
 }
 
 // EncodeSKMultisigProof encodes one SKsig per policy member in order.
@@ -151,13 +156,20 @@ func DecodeSKMultisigProof(sig []byte, members int) ([]SaltedKeySig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkSKMultisigEncoding(sig, slots); err != nil {
+		return nil, err
+	}
+	return slots, nil
+}
+
+func checkSKMultisigEncoding(sig []byte, slots []SaltedKeySig) error {
 	buf := protocol.GetEncodingBuf()
 	canonical := appendSKMultisigProof(buf.Bytes(), slots)
 	defer protocol.PutEncodingBuf(buf.Update(canonical))
 	if !bytes.Equal(sig, canonical) {
-		return nil, errors.New("noncanonical ms proof")
+		return errors.New("noncanonical ms proof")
 	}
-	return slots, nil
+	return nil
 }
 
 // Check the policy count before allocating. A fresh slot per member also
@@ -272,11 +284,46 @@ func skMultisigCost(proto config.ConsensusParams, pk []byte, threshold uint64, s
 			return SigCost{}, fmt.Errorf("ms slot %d exceeds %d logical bytes", i, proto.MaxSKMultisigBytes)
 		}
 		cost = cost.Add(leaf)
-		extra := binary.BigEndian.Uint64(pk[skPolicyHeaderSize+i*skMemberSize:])
+		extra := readSKMultisigMember(pk, i).ExtraWeight
 		weight = basics.AddSaturate(weight, basics.AddSaturate(extra, 1))
 	}
 	if weight < threshold {
 		return SigCost{}, fmt.Errorf("ms weight %d below threshold %d", weight, threshold)
 	}
 	return cost, nil
+}
+
+func (p SaltedKeySig) verifySKMultisig(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
+	slots, _, err := p.checkSKMultisig(proto)
+	if err != nil {
+		return err
+	}
+	if err := checkSKMultisigEncoding(p.Signature, slots); err != nil {
+		return err
+	}
+	if err := p.checkAuthorizer(authorizer); err != nil {
+		return err
+	}
+
+	// Bind every selected key before verifying or enqueueing any signature.
+	var verifiers [maxMultisig]crypto.SigSchemeVerifier
+	for i, slot := range slots {
+		if slot.Blank() {
+			continue
+		}
+		member := readSKMultisigMember(p.PublicKey, i)
+		if err := slot.checkAuthorizer(member.Address); err != nil {
+			return fmt.Errorf("ms slot %d: %w", i, err)
+		}
+		verifiers[i] = sigSchemes[slot.Scheme].verifier
+	}
+	for i, verifier := range verifiers[:len(slots)] {
+		if verifier == nil {
+			continue
+		}
+		if err := slots[i].verifySignature(verifier, message, batch); err != nil {
+			return fmt.Errorf("ms slot %d: %w", i, err)
+		}
+	}
+	return nil
 }
