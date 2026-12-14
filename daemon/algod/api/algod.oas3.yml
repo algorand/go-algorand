@@ -2770,6 +2770,26 @@
         "title": "algod mutex and blocking profiling state.",
         "type": "object"
       },
+      "DeltaAction": {
+        "description": "The action that a delta performs on a key in a key/value store.",
+        "enum": [
+          1,
+          2,
+          3
+        ],
+        "format": "uint64",
+        "type": "integer",
+        "x-enum-descriptions": [
+          "Stores a byte slice at the key.",
+          "Stores a uint at the key.",
+          "Deletes the key."
+        ],
+        "x-enum-varnames": [
+          "SetBytes",
+          "SetUint",
+          "Delete"
+        ]
+      },
       "EquivocationVoteAuthenticator": {
         "description": "Equivocation vote proof in an agreement certificate.",
         "properties": {
@@ -6176,9 +6196,7 @@
         "description": "A single key/value state change in canonical wire encoding.",
         "properties": {
           "at": {
-            "description": "Delta action (1=SetBytes, 2=SetUint, 3=Delete).",
-            "format": "uint64",
-            "type": "integer",
+            "$ref": "#/components/schemas/DeltaAction",
             "x-go-name": "Action"
           },
           "bs": {
@@ -6194,7 +6212,28 @@
             "x-go-name": "Uint"
           }
         },
-        "type": "object"
+        "type": "object",
+        "x-algorand-tagged": {
+          "tag": "at",
+          "variants": [
+            {
+              "properties": [
+                "bs"
+              ],
+              "value": 1
+            },
+            {
+              "properties": [
+                "ui"
+              ],
+              "value": 2
+            },
+            {
+              "properties": [],
+              "value": 3
+            }
+          ]
+        }
       },
       "Version": {
         "description": "algod version information.",

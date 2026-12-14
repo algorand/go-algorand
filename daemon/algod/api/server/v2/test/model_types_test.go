@@ -21,6 +21,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -817,6 +818,26 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 		require.Equal(t, expected, enumStrings(t, schema), "LogicSigDelegationType enum out of sync with transactions.LogicSig")
 	})
 
+	t.Run("DeltaAction", func(t *testing.T) {
+		// Each value's name is the Go constant's name without "Action".
+		expected := map[basics.DeltaAction]string{
+			basics.SetBytesAction: "SetBytes",
+			basics.SetUintAction:  "SetUint",
+			basics.DeleteAction:   "Delete",
+		}
+		schema := nestedMap(t, oas3, "components", "schemas", "DeltaAction")
+		values, ok := schema["enum"].([]any)
+		require.True(t, ok)
+		names, ok := schema["x-enum-varnames"].([]any)
+		require.True(t, ok, "DeltaAction needs x-enum-varnames")
+		require.Len(t, names, len(values))
+		got := map[basics.DeltaAction]string{}
+		for i, v := range values {
+			got[basics.DeltaAction(v.(float64))] = names[i].(string)
+		}
+		require.Equal(t, expected, got, "DeltaAction enum out of sync with basics.DeltaAction")
+	})
+
 	t.Run("ResourceRefType", func(t *testing.T) {
 		// Each value is a field's codec tag, and its x-enum-varnames entry is the field's name.
 		rr := reflect.TypeFor[transactions.ResourceRef]()
@@ -884,6 +905,62 @@ func TestOpenAPIExclusiveProperties(t *testing.T) {
 		}
 	}
 	require.Equal(t, expected, found, "x-algorand-exclusive must mark exactly the exclusive property sets")
+}
+
+// TestOpenAPITaggedUnions checks that x-algorand-tagged marks exactly the structures whose tag
+// property decides which of their other properties are used: its tag references an enum, it has
+// a variant for each of the enum's values, and the variants use properties of the schema.
+// Without a name, the schema itself is the union, so the tag and the variants' properties must be
+// all of its properties.
+func TestOpenAPITaggedUnions(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	oas3 := loadSpecJSON(t, "algod.oas3.yml")
+	schemas := nestedMap(t, oas3, "components", "schemas")
+	found := map[string]string{}
+	for name, raw := range schemas {
+		schema, ok := raw.(map[string]any)
+		require.True(t, ok)
+		ext, has := schema["x-algorand-tagged"]
+		if !has {
+			continue
+		}
+		union, ok := ext.(map[string]any)
+		require.True(t, ok, "%s: x-algorand-tagged must be an object", name)
+		tag, ok := union["tag"].(string)
+		require.True(t, ok, "%s: x-algorand-tagged needs a tag", name)
+		found[name] = tag
+		props := nestedMap(t, schema, "properties")
+		tagProp := nestedMap(t, props, tag)
+		ref, ok := tagProp["$ref"].(string)
+		require.True(t, ok, "%s: the tag %s must reference an enum", name, tag)
+		enum := nestedMap(t, schemas, strings.TrimPrefix(ref, "#/components/schemas/"))
+		enumValues, ok := enum["enum"].([]any)
+		require.True(t, ok, "%s: the tag %s must reference an enum", name, tag)
+
+		variants, ok := union["variants"].([]any)
+		require.True(t, ok, "%s: x-algorand-tagged needs variants", name)
+		var values []any
+		used := map[string]bool{tag: true}
+		for _, v := range variants {
+			variant, ok := v.(map[string]any)
+			require.True(t, ok)
+			values = append(values, variant["value"])
+			keys, ok := variant["properties"].([]any)
+			require.True(t, ok, "%s: variant %v needs properties", name, variant["value"])
+			for _, k := range keys {
+				require.Contains(t, props, k, "%s: variant %v uses %v, which is not a property", name, variant["value"], k)
+				require.False(t, used[k.(string)], "%s: property %v is used twice", name, k)
+				used[k.(string)] = true
+			}
+		}
+		require.ElementsMatch(t, enumValues, values, "%s: x-algorand-tagged needs one variant per value of %s", name, ref)
+		if _, named := union["name"]; !named {
+			require.Equal(t, mapKeys(props), slices.Sorted(maps.Keys(used)), "%s: an unnamed union must use all properties", name)
+		}
+	}
+	require.Equal(t, map[string]string{"ValueDelta": "at"}, found, "x-algorand-tagged must mark exactly the tagged unions")
 }
 
 func mapKeys(m map[string]any) []string {

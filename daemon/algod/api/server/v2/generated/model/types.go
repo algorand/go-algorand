@@ -27,6 +27,13 @@ const (
 	BoxesIncludeValues BoxesInclude = "values"
 )
 
+// Defines values for DeltaAction.
+const (
+	DeltaActionDelete   DeltaAction = 3
+	DeltaActionSetBytes DeltaAction = 1
+	DeltaActionSetUint  DeltaAction = 2
+)
+
 // Defines values for JsonResponseFormat.
 const (
 	JsonResponseFormatJson JsonResponseFormat = "json"
@@ -1009,6 +1016,9 @@ type DebugSettingsProf struct {
 	// MutexRate The rate of mutex events. On average 1/rate events are reported. To turn off profiling entirely, pass rate 0
 	MutexRate *uint64 `json:"mutex-rate,omitempty"`
 }
+
+// DeltaAction The action that a delta performs on a key in a key/value store.
+type DeltaAction uint64
 
 // EquivocationVoteAuthenticator Equivocation vote proof in an agreement certificate.
 type EquivocationVoteAuthenticator struct {
@@ -2732,8 +2742,8 @@ type UnauthenticatedCredential struct {
 
 // ValueDelta A single key/value state change in canonical wire encoding.
 type ValueDelta struct {
-	// Action Delta action (1=SetBytes, 2=SetUint, 3=Delete).
-	Action *uint64 `json:"at,omitempty"`
+	// Action The action that a delta performs on a key in a key/value store.
+	Action *DeltaAction `json:"at,omitempty"`
 
 	// Bytes Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.
 	Bytes *string `json:"bs,omitempty"`
