@@ -198,7 +198,8 @@ func WrapSignedTxnsWithAD(txgroup []SignedTxn) []SignedTxnWithAD {
 // separate allowance, accounted for by logicSigArgsFeeContribution.
 func logicSigProgramFeeContribution(txgroup []SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
 	programBytes := 0
-	for _, txad := range txgroup {
+	for i := range txgroup {
+		txad := &txgroup[i]
 		programBytes += len(txad.SignedTxn.Lsig.Logic)
 		// An ls-scheme SaltedKeySig carries its program in place of a public key. Those
 		// bytes are priced like any other program's.
@@ -216,7 +217,8 @@ func logicSigProgramFeeContribution(txgroup []SignedTxnWithAD, proto config.Cons
 // surcharge or require args to fit within the allowance during verification.
 func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
 	argsBytes := 0
-	for _, txad := range txgroup {
+	for i := range txgroup {
+		txad := &txgroup[i]
 		argsBytes += txad.SignedTxn.Lsig.ArgsLen()
 		if sksig := txad.SignedTxn.SKsig; sksig.IsLogicSig() {
 			argsBytes += encodedLogicSigArgsLen(sksig.Signature)
@@ -237,7 +239,8 @@ func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usa
 	// best way to do it might be to not count it in `paid`.  The "obvious" way
 	// to do it (by adjusting the KeyReg's FeeFactor() is more difficult because
 	// the 2A fee is not defined in units of MinFee().
-	for _, txad := range txgroup {
+	for i := range txgroup {
+		txad := &txgroup[i]
 		usage = basics.AddSaturate(usage, txad.SignedTxn.FeeFactor(proto))
 		paid = paid.AddSaturate(txad.SignedTxn.Txn.Fee)
 	}
