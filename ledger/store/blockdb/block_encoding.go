@@ -93,17 +93,14 @@ func isCompressedChunk(chunk []byte) bool {
 
 // blockGetEncoded returns the raw blkdata (and certdata, unless blkOnly is
 // set) for round rnd, transparently undoing windowed-zstd compression and
-// expanding shrunk certs (see certspans.go). The Reader's hasWindowStart
-// flag (captured at NewReader time) selects between two read shapes:
-//   - true: the windowed SELECT, which lets a single SQL statement find the
-//     row's frame anchor (inner subquery) and pull every row in [anchor,
-//     rnd] (outer range scan). A disabled/raw row or an anchor row
-//     collapses to one row; a deep continuation reads the anchor plus
-//     everything up through rnd.
-//   - false: a single-row PK lookup. This is the only shape valid on a DB
-//     whose schema has no window_start column, i.e. a DB written entirely
-//     by a release that predates the compression PR. All rows in such a DB
-//     are raw msgp, so the simple query is correct.
+// expanding shrunk certs (see certspans.go). r.hasWindowStart selects the
+// query:
+//   - true: blockGetEncodedWindowed, one SELECT that looks up the row's
+//     window_start and returns every row from there through rnd. That is
+//     one row unless rnd is a later row of a compressed window.
+//   - false: blockGetEncodedSimple, a single-row lookup by rnd. A blocks
+//     table with no window_start column was written only by releases
+//     without block DB compression, so every row is raw msgp.
 func (r *Reader) blockGetEncoded(tx *sql.Tx, rnd basics.Round, blkOnly bool) (blk []byte, cert []byte, err error) {
 	if !r.hasWindowStart {
 		blk, cert, err = blockGetEncodedSimple(tx, rnd, blkOnly)
