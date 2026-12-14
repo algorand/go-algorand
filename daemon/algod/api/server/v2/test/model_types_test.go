@@ -508,7 +508,7 @@ func TestProtocolModelWireRoundTrip(t *testing.T) {
 		raw := encodeJSONStrict(t, stxn)
 		var m model.SignedTransaction
 		decodeStrictJSON(t, raw, &m)
-		require.Equal(t, model.TransactionTypePay, m.Transaction.Type)
+		require.Equal(t, model.TransactionTypePayment, m.Transaction.Type)
 		require.Equal(t, addr.String(), m.Transaction.Sender)
 		require.NotNil(t, m.Transaction.Amount)
 		require.Equal(t, uint64(500), *m.Transaction.Amount)
@@ -773,6 +773,27 @@ func TestOpenAPIEnumsInSync(t *testing.T) {
 
 		txnTypeSchema := nestedMap(t, oas3, "components", "schemas", "TransactionType")
 		require.Equal(t, expected, enumStrings(t, txnTypeSchema), "TransactionType enum out of sync with logic.TxnTypeNames")
+
+		// Each value's name is the protocol constant's name without "Tx".
+		names := map[protocol.TxType]string{
+			protocol.PaymentTx:         "Payment",
+			protocol.KeyRegistrationTx: "KeyRegistration",
+			protocol.AssetConfigTx:     "AssetConfig",
+			protocol.AssetTransferTx:   "AssetTransfer",
+			protocol.AssetFreezeTx:     "AssetFreeze",
+			protocol.ApplicationCallTx: "ApplicationCall",
+			protocol.StateProofTx:      "StateProof",
+			protocol.HeartbeatTx:       "Heartbeat",
+		}
+		values, _ := txnTypeSchema["enum"].([]any)
+		varnames, ok := txnTypeSchema["x-enum-varnames"].([]any)
+		require.True(t, ok, "TransactionType needs x-enum-varnames")
+		require.Len(t, varnames, len(values))
+		got := map[protocol.TxType]string{}
+		for i, v := range values {
+			got[protocol.TxType(v.(string))] = varnames[i].(string)
+		}
+		require.Equal(t, names, got, "TransactionType x-enum-varnames out of sync with the protocol constants")
 	})
 
 	t.Run("AccountStatus", func(t *testing.T) {
@@ -909,9 +930,10 @@ func TestOpenAPIExclusiveProperties(t *testing.T) {
 
 // TestOpenAPITaggedUnions checks that x-algorand-tagged marks exactly the structures whose tag
 // property decides which of their other properties are used: its tag references an enum, it has
-// a variant for each of the enum's values, and the variants use properties of the schema.
-// Without a name, the schema itself is the union, so the tag and the variants' properties must be
-// all of its properties.
+// a variant for each of the enum's values, and each variant uses properties of the schema or one
+// of its allOf parts. Without a name, the schema itself is the union, so the tag and the variants'
+// properties must be all of its properties. For Transaction, each type's variant must be the
+// embedded struct whose fields transactions.Transaction.WellFormed allows for that type.
 func TestOpenAPITaggedUnions(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -941,14 +963,34 @@ func TestOpenAPITaggedUnions(t *testing.T) {
 
 		variants, ok := union["variants"].([]any)
 		require.True(t, ok, "%s: x-algorand-tagged needs variants", name)
+		parts := map[string]bool{}
+		if allOf, ok := schema["allOf"].([]any); ok {
+			for _, p := range allOf {
+				if ref, ok := p.(map[string]any)["$ref"].(string); ok {
+					parts[ref] = true
+				}
+			}
+		}
 		var values []any
 		used := map[string]bool{tag: true}
+		usedParts := map[string]bool{}
 		for _, v := range variants {
 			variant, ok := v.(map[string]any)
 			require.True(t, ok)
 			values = append(values, variant["value"])
+			if part, ok := variant["schema"].(map[string]any); ok {
+				ref, _ := part["$ref"].(string)
+				require.True(t, parts[ref], "%s: variant %v uses %s, which is not an allOf part", name, variant["value"], ref)
+				require.False(t, usedParts[ref], "%s: allOf part %s is used twice", name, ref)
+				usedParts[ref] = true
+				if name == "Transaction" {
+					require.Equal(t, txnTypeFields[protocol.TxType(variant["value"].(string))], strings.TrimPrefix(ref, "#/components/schemas/"),
+						"Transaction: the variant of type %v holds the wrong fields", variant["value"])
+				}
+				continue
+			}
 			keys, ok := variant["properties"].([]any)
-			require.True(t, ok, "%s: variant %v needs properties", name, variant["value"])
+			require.True(t, ok, "%s: variant %v needs properties or a schema", name, variant["value"])
 			for _, k := range keys {
 				require.Contains(t, props, k, "%s: variant %v uses %v, which is not a property", name, variant["value"], k)
 				require.False(t, used[k.(string)], "%s: property %v is used twice", name, k)
@@ -957,10 +999,26 @@ func TestOpenAPITaggedUnions(t *testing.T) {
 		}
 		require.ElementsMatch(t, enumValues, values, "%s: x-algorand-tagged needs one variant per value of %s", name, ref)
 		if _, named := union["name"]; !named {
+			require.Empty(t, parts, "%s: an unnamed union cannot have allOf parts", name)
 			require.Equal(t, mapKeys(props), slices.Sorted(maps.Keys(used)), "%s: an unnamed union must use all properties", name)
+		} else {
+			require.NotEmpty(t, union["description"], "%s: a named union needs a description", name)
 		}
 	}
-	require.Equal(t, map[string]string{"ValueDelta": "at"}, found, "x-algorand-tagged must mark exactly the tagged unions")
+	require.Equal(t, map[string]string{"Transaction": "type", "ValueDelta": "at"}, found, "x-algorand-tagged must mark exactly the tagged unions")
+}
+
+// txnTypeFields names, for each transaction type, the schema of the embedded struct of
+// transactions.Transaction whose fields WellFormed allows for that type. A heartbeat's fields are
+// the hb property instead.
+var txnTypeFields = map[protocol.TxType]string{
+	protocol.PaymentTx:         "PaymentTxnFields",
+	protocol.KeyRegistrationTx: "KeyregTxnFields",
+	protocol.AssetConfigTx:     "AssetConfigTxnFields",
+	protocol.AssetTransferTx:   "AssetTransferTxnFields",
+	protocol.AssetFreezeTx:     "AssetFreezeTxnFields",
+	protocol.ApplicationCallTx: "ApplicationCallTxnFields",
+	protocol.StateProofTx:      "StateProofTxnFields",
 }
 
 func mapKeys(m map[string]any) []string {

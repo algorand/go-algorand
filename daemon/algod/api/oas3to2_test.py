@@ -517,6 +517,7 @@ class OpaqueHintTest(unittest.TestCase):
             "enum": ["a", "b"],
             "type": "string",
             "x-enum-descriptions": ["A.", "B."],
+            "x-enum-varnames": ["Alpha", "Beta"],
         }
         doc["components"]["schemas"]["Wrapper"]["properties"]["kind"] = {"$ref": "#/components/schemas/Kind", "description": "k"}
         doc["components"]["schemas"]["Wrapper"]["properties"]["kinds"] = {

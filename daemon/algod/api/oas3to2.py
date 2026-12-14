@@ -368,7 +368,8 @@ def inline_enum_refs(node, enums: dict):
     """Replace each schema $ref to a name in `enums` with that enum schema.
 
     The inlined schema keeps the siblings of the $ref, such as its description, but not the enum
-    schema's own description and x-enum-descriptions, which the legacy 2.0 spec did not have.
+    schema's own description, x-enum-descriptions, and x-enum-varnames, which the legacy 2.0 spec
+    did not have.
     """
     if isinstance(node, list):
         return [inline_enum_refs(v, enums) for v in node]
@@ -378,7 +379,7 @@ def inline_enum_refs(node, enums: dict):
     if ref.startswith(SCHEMA_REF_PREFIX) and ref[len(SCHEMA_REF_PREFIX):] in enums:
         check_ref_siblings(node)
         schema = enums[ref[len(SCHEMA_REF_PREFIX):]]
-        out = {k: v for k, v in schema.items() if k not in ("description", "x-enum-descriptions")}
+        out = {k: v for k, v in schema.items() if k not in ("description", "x-enum-descriptions", "x-enum-varnames")}
         out.update((k, v) for k, v in node.items() if k != "$ref")
         return out
     return {k: inline_enum_refs(v, enums) for k, v in node.items()}

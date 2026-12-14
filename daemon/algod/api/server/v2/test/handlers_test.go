@@ -1060,7 +1060,7 @@ func TestPendingTransactionLogsEncoding(t *testing.T) {
 		Txn: model.SignedTransaction{
 			Transaction: model.Transaction{
 				Sender: "SENDER",
-				Type:   model.TransactionTypePay,
+				Type:   model.TransactionTypePayment,
 			},
 		},
 		Logs: &[][]byte{

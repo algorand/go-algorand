@@ -91,14 +91,14 @@ const (
 
 // Defines values for TransactionType.
 const (
-	TransactionTypeAcfg   TransactionType = "acfg"
-	TransactionTypeAfrz   TransactionType = "afrz"
-	TransactionTypeAppl   TransactionType = "appl"
-	TransactionTypeAxfer  TransactionType = "axfer"
-	TransactionTypeHb     TransactionType = "hb"
-	TransactionTypeKeyreg TransactionType = "keyreg"
-	TransactionTypePay    TransactionType = "pay"
-	TransactionTypeStpf   TransactionType = "stpf"
+	TransactionTypeApplicationCall TransactionType = "appl"
+	TransactionTypeAssetConfig     TransactionType = "acfg"
+	TransactionTypeAssetFreeze     TransactionType = "afrz"
+	TransactionTypeAssetTransfer   TransactionType = "axfer"
+	TransactionTypeHeartbeat       TransactionType = "hb"
+	TransactionTypeKeyRegistration TransactionType = "keyreg"
+	TransactionTypePayment         TransactionType = "pay"
+	TransactionTypeStateProof      TransactionType = "stpf"
 )
 
 // Account Account information at a given round.
@@ -371,6 +371,51 @@ type Application struct {
 	Params *ApplicationParams `json:"params,omitempty"`
 }
 
+// ApplicationCallTxnFields The fields of an application call transaction.
+type ApplicationCallTxnFields struct {
+	// Access Unified resource access list for the application call.
+	Access *[]ResourceRef `json:"al,omitempty"`
+
+	// ApplicationArgs Application call arguments.
+	ApplicationArgs *[][]byte `json:"apaa,omitempty"`
+
+	// OnCompletion What the application call does besides running the approval program.
+	OnCompletion *OnCompletion `json:"apan,omitempty"`
+
+	// ApprovalProgram Approval program bytecode.
+	ApprovalProgram *[]byte `json:"apap,omitempty"`
+
+	// ForeignAssets Foreign assets available to the application.
+	ForeignAssets *[]basics.AssetIndex `json:"apas,omitempty"`
+
+	// Accounts Foreign accounts available to the application.
+	Accounts *[]string `json:"apat,omitempty"`
+
+	// Boxes Box references available to the application.
+	Boxes *[]BoxRef `json:"apbx,omitempty"`
+
+	// ExtraProgramPages Number of additional program pages requested.
+	ExtraProgramPages *uint64 `json:"apep,omitempty"`
+
+	// ForeignApps Foreign applications available to the application.
+	ForeignApps *[]basics.AppIndex `json:"apfa,omitempty"`
+
+	// GlobalStateSchema Application state schema in canonical wire encoding.
+	GlobalStateSchema *RawStateSchema `json:"apgs,omitempty"`
+
+	// ApplicationID Application index being called (0 for creation).
+	ApplicationID *basics.AppIndex `json:"apid,omitempty"`
+
+	// LocalStateSchema Application state schema in canonical wire encoding.
+	LocalStateSchema *RawStateSchema `json:"apls,omitempty"`
+
+	// RejectVersion Reject application call if current app version is greater than or equal to this value.
+	RejectVersion *uint64 `json:"aprv,omitempty"`
+
+	// ClearStateProgram Clear state program bytecode.
+	ClearStateProgram *[]byte `json:"apsu,omitempty"`
+}
+
 // ApplicationInitialStates An application's initial global/local/box states that were accessed during simulation.
 type ApplicationInitialStates struct {
 	// AppBoxes An application's global/local/box state.
@@ -520,6 +565,27 @@ type Asset struct {
 	Params *AssetParams `json:"params,omitempty"`
 }
 
+// AssetConfigTxnFields The fields of an asset configuration transaction, which creates, reconfigures, or destroys an asset.
+type AssetConfigTxnFields struct {
+	// AssetParams Asset parameters in canonical wire encoding.
+	AssetParams *RawAssetParams `json:"apar,omitempty"`
+
+	// ConfigAsset Asset index being configured or destroyed.
+	ConfigAsset *basics.AssetIndex `json:"caid,omitempty"`
+}
+
+// AssetFreezeTxnFields The fields of an asset freeze transaction.
+type AssetFreezeTxnFields struct {
+	// AssetFrozen New freeze status for the asset holding.
+	AssetFrozen *bool `json:"afrz,omitempty"`
+
+	// FreezeAccount Address whose asset holding is frozen or unfrozen.
+	FreezeAccount *string `json:"fadd,omitempty"`
+
+	// FreezeAsset Asset index being frozen or unfrozen.
+	FreezeAsset *basics.AssetIndex `json:"faid,omitempty"`
+}
+
 // AssetHolding Describes an asset held by an account.
 //
 // Definition:
@@ -628,6 +694,24 @@ type AssetResourceRecord struct {
 
 	// Params Change to an asset's parameters.
 	Params *AssetParamsDelta `json:"Params,omitempty"`
+}
+
+// AssetTransferTxnFields The fields of an asset transfer transaction.
+type AssetTransferTxnFields struct {
+	// AssetAmount Asset amount transferred.
+	AssetAmount *uint64 `json:"aamt,omitempty"`
+
+	// AssetCloseTo Asset close-to account address.
+	AssetCloseTo *string `json:"aclose,omitempty"`
+
+	// AssetReceiver Asset receiver account address.
+	AssetReceiver *string `json:"arcv,omitempty"`
+
+	// AssetSender Asset sender account address for clawback transfers.
+	AssetSender *string `json:"asnd,omitempty"`
+
+	// XferAsset Asset index being transferred.
+	XferAsset *basics.AssetIndex `json:"xaid,omitempty"`
 }
 
 // AvmKeyValue Represents an AVM key-value pair in an application store.
@@ -1162,6 +1246,30 @@ type IncludedTransactions struct {
 
 // JsonResponseFormat The encoding of a response that this spec describes only as JSON, since its MessagePack form has a different schema.
 type JsonResponseFormat string
+
+// KeyregTxnFields The fields of a key registration transaction.
+type KeyregTxnFields struct {
+	// Nonparticipation If true, permanently marks the account as non-participating.
+	Nonparticipation *bool `json:"nonpart,omitempty"`
+
+	// SelectionPK VRF selection public key.
+	SelectionPK *[]byte `json:"selkey,omitempty"`
+
+	// StateProofPK State proof public key.
+	StateProofPK *[]byte `json:"sprfkey,omitempty"`
+
+	// VoteFirst First round the participation key is valid.
+	VoteFirst *basics.Round `json:"votefst,omitempty"`
+
+	// VoteKeyDilution Key dilution for two-level participation keys.
+	VoteKeyDilution *uint64 `json:"votekd,omitempty"`
+
+	// VotePK Root participation public key.
+	VotePK *[]byte `json:"votekey,omitempty"`
+
+	// VoteLast Last round the participation key is valid.
+	VoteLast *basics.Round `json:"votelst,omitempty"`
+}
 
 // KvValueDelta Change to a key/value entry in the ledger KV store (such as application boxes).
 type KvValueDelta struct {
@@ -1825,6 +1933,18 @@ type ParticipationKey struct {
 
 	// LastVote Round when this key was last used to vote.
 	LastVote *basics.Round `json:"last-vote,omitempty"`
+}
+
+// PaymentTxnFields The fields of a payment transaction.
+type PaymentTxnFields struct {
+	// Amount Payment amount in microAlgos.
+	Amount *uint64 `json:"amt,omitempty"`
+
+	// CloseRemainderTo Close-remainder-to account address.
+	CloseRemainderTo *string `json:"close,omitempty"`
+
+	// Receiver Receiver account address.
+	Receiver *string `json:"rcv,omitempty"`
 }
 
 // PeerStatus The status of a connected peer in the P2P network
@@ -2520,6 +2640,18 @@ type StateProofTrackingData struct {
 	VotersCommitment *[]byte `json:"v,omitempty"`
 }
 
+// StateProofTxnFields The fields of a state proof transaction.
+type StateProofTxnFields struct {
+	// StateProof State proof cryptographic payload in canonical wire encoding.
+	StateProof *RawStateProof `json:"sp,omitempty"`
+
+	// StateProofMessage Message attested to by a state proof in canonical wire encoding.
+	StateProofMessage *RawStateProofMessage `json:"spmsg,omitempty"`
+
+	// StateProofType Type of state proof.
+	StateProofType *uint64 `json:"sptype,omitempty"`
+}
+
 // TealKeyValue Represents a key-value pair in an application store.
 type TealKeyValue struct {
 	Key string `json:"key"`
@@ -2691,6 +2823,39 @@ type Transaction struct {
 
 	// XferAsset Asset index being transferred.
 	XferAsset *basics.AssetIndex `json:"xaid,omitempty"`
+}
+
+// TransactionHeader The fields common to every transaction type.
+type TransactionHeader struct {
+	// Fee Transaction fee in microAlgos.
+	Fee *uint64 `json:"fee,omitempty"`
+
+	// FirstValid First valid round.
+	FirstValid *basics.Round `json:"fv,omitempty"`
+
+	// GenesisID Genesis ID.
+	GenesisID *string `json:"gen,omitempty"`
+
+	// GenesisHash Genesis hash.
+	GenesisHash *[]byte `json:"gh,omitempty"`
+
+	// Group Atomic transaction group ID.
+	Group *[]byte `json:"grp,omitempty"`
+
+	// LastValid Last valid round.
+	LastValid *basics.Round `json:"lv,omitempty"`
+
+	// Lease 32-byte transaction lease.
+	Lease *[]byte `json:"lx,omitempty"`
+
+	// Note Free-form note bytes.
+	Note *[]byte `json:"note,omitempty"`
+
+	// RekeyTo Address to rekey the sender account to.
+	RekeyTo *string `json:"rekey,omitempty"`
+
+	// Sender Sender account address.
+	Sender string `json:"snd"`
 }
 
 // TransactionProof Proof of transaction in a block.

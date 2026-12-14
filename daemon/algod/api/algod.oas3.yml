@@ -1647,6 +1647,113 @@
         ],
         "type": "object"
       },
+      "ApplicationCallTxnFields": {
+        "description": "The fields of an application call transaction.",
+        "properties": {
+          "al": {
+            "description": "Unified resource access list for the application call.",
+            "items": {
+              "$ref": "#/components/schemas/ResourceRef"
+            },
+            "type": "array",
+            "x-go-name": "Access"
+          },
+          "apaa": {
+            "description": "Application call arguments.",
+            "items": {
+              "format": "byte",
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+              "type": "string"
+            },
+            "type": "array",
+            "x-go-name": "ApplicationArgs"
+          },
+          "apan": {
+            "$ref": "#/components/schemas/OnCompletion",
+            "description": "What the application call does besides running the approval program.",
+            "x-go-name": "OnCompletion"
+          },
+          "apap": {
+            "description": "Approval program bytecode.",
+            "format": "byte",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "type": "string",
+            "x-go-name": "ApprovalProgram"
+          },
+          "apas": {
+            "description": "Foreign assets available to the application.",
+            "items": {
+              "format": "uint64",
+              "type": "integer",
+              "x-go-type": "basics.AssetIndex"
+            },
+            "type": "array",
+            "x-go-name": "ForeignAssets"
+          },
+          "apat": {
+            "description": "Foreign accounts available to the application.",
+            "items": {
+              "type": "string",
+              "x-algorand-format": "Address"
+            },
+            "type": "array",
+            "x-go-name": "Accounts"
+          },
+          "apbx": {
+            "description": "Box references available to the application.",
+            "items": {
+              "$ref": "#/components/schemas/BoxRef"
+            },
+            "type": "array",
+            "x-go-name": "Boxes"
+          },
+          "apep": {
+            "description": "Number of additional program pages requested.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ExtraProgramPages"
+          },
+          "apfa": {
+            "description": "Foreign applications available to the application.",
+            "items": {
+              "format": "uint64",
+              "type": "integer",
+              "x-go-type": "basics.AppIndex"
+            },
+            "type": "array",
+            "x-go-name": "ForeignApps"
+          },
+          "apgs": {
+            "$ref": "#/components/schemas/RawStateSchema",
+            "x-go-name": "GlobalStateSchema"
+          },
+          "apid": {
+            "description": "Application index being called (0 for creation).",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ApplicationID",
+            "x-go-type": "basics.AppIndex"
+          },
+          "apls": {
+            "$ref": "#/components/schemas/RawStateSchema",
+            "x-go-name": "LocalStateSchema"
+          },
+          "aprv": {
+            "description": "Reject application call if current app version is greater than or equal to this value.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "RejectVersion"
+          },
+          "apsu": {
+            "description": "Clear state program bytecode.",
+            "format": "byte",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "type": "string",
+            "x-go-name": "ClearStateProgram"
+          }
+        },
+        "type": "object"
+      },
       "ApplicationInitialStates": {
         "description": "An application's initial global/local/box states that were accessed during simulation.",
         "properties": {
@@ -1934,6 +2041,47 @@
         ],
         "type": "object"
       },
+      "AssetConfigTxnFields": {
+        "description": "The fields of an asset configuration transaction, which creates, reconfigures, or destroys an asset.",
+        "properties": {
+          "apar": {
+            "$ref": "#/components/schemas/RawAssetParams",
+            "x-go-name": "AssetParams"
+          },
+          "caid": {
+            "description": "Asset index being configured or destroyed.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "ConfigAsset",
+            "x-go-type": "basics.AssetIndex"
+          }
+        },
+        "type": "object"
+      },
+      "AssetFreezeTxnFields": {
+        "description": "The fields of an asset freeze transaction.",
+        "properties": {
+          "afrz": {
+            "description": "New freeze status for the asset holding.",
+            "type": "boolean",
+            "x-go-name": "AssetFrozen"
+          },
+          "fadd": {
+            "description": "Address whose asset holding is frozen or unfrozen.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "FreezeAccount"
+          },
+          "faid": {
+            "description": "Asset index being frozen or unfrozen.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "FreezeAsset",
+            "x-go-type": "basics.AssetIndex"
+          }
+        },
+        "type": "object"
+      },
       "AssetHolding": {
         "description": "Describes an asset held by an account.\n\nDefinition:\ndata/basics/userBalance.go : AssetHolding",
         "properties": {
@@ -2136,6 +2284,43 @@
           },
           "Params": {
             "$ref": "#/components/schemas/AssetParamsDelta"
+          }
+        },
+        "type": "object"
+      },
+      "AssetTransferTxnFields": {
+        "description": "The fields of an asset transfer transaction.",
+        "properties": {
+          "aamt": {
+            "description": "Asset amount transferred.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "AssetAmount"
+          },
+          "aclose": {
+            "description": "Asset close-to account address.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "AssetCloseTo"
+          },
+          "arcv": {
+            "description": "Asset receiver account address.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "AssetReceiver"
+          },
+          "asnd": {
+            "description": "Asset sender account address for clawback transfers.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "AssetSender"
+          },
+          "xaid": {
+            "description": "Asset index being transferred.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "XferAsset",
+            "x-go-type": "basics.AssetIndex"
           }
         },
         "type": "object"
@@ -3155,6 +3340,58 @@
         "x-enum-descriptions": [
           "JSON."
         ]
+      },
+      "KeyregTxnFields": {
+        "description": "The fields of a key registration transaction.",
+        "properties": {
+          "nonpart": {
+            "description": "If true, permanently marks the account as non-participating.",
+            "type": "boolean",
+            "x-go-name": "Nonparticipation"
+          },
+          "selkey": {
+            "description": "VRF selection public key.",
+            "format": "byte",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "type": "string",
+            "x-go-name": "SelectionPK"
+          },
+          "sprfkey": {
+            "description": "State proof public key.",
+            "format": "byte",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "type": "string",
+            "x-go-name": "StateProofPK"
+          },
+          "votefst": {
+            "description": "First round the participation key is valid.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "VoteFirst",
+            "x-go-type": "basics.Round"
+          },
+          "votekd": {
+            "description": "Key dilution for two-level participation keys.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "VoteKeyDilution"
+          },
+          "votekey": {
+            "description": "Root participation public key.",
+            "format": "byte",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "type": "string",
+            "x-go-name": "VotePK"
+          },
+          "votelst": {
+            "description": "Last round the participation key is valid.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "VoteLast",
+            "x-go-type": "basics.Round"
+          }
+        },
+        "type": "object"
       },
       "KvValueDelta": {
         "description": "Change to a key/value entry in the ledger KV store (such as application boxes).",
@@ -4357,6 +4594,30 @@
           "id",
           "key"
         ],
+        "type": "object"
+      },
+      "PaymentTxnFields": {
+        "description": "The fields of a payment transaction.",
+        "properties": {
+          "amt": {
+            "description": "Payment amount in microAlgos.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "Amount"
+          },
+          "close": {
+            "description": "Close-remainder-to account address.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "CloseRemainderTo"
+          },
+          "rcv": {
+            "description": "Receiver account address.",
+            "type": "string",
+            "x-algorand-format": "Address",
+            "x-go-name": "Receiver"
+          }
+        },
         "type": "object"
       },
       "PeerStatus": {
@@ -5686,6 +5947,26 @@
         },
         "type": "object"
       },
+      "StateProofTxnFields": {
+        "description": "The fields of a state proof transaction.",
+        "properties": {
+          "sp": {
+            "$ref": "#/components/schemas/RawStateProof",
+            "x-go-name": "StateProof"
+          },
+          "spmsg": {
+            "$ref": "#/components/schemas/RawStateProofMessage",
+            "x-go-name": "StateProofMessage"
+          },
+          "sptype": {
+            "description": "Type of state proof.",
+            "format": "uint64",
+            "type": "integer",
+            "x-go-name": "StateProofType"
+          }
+        },
+        "type": "object"
+      },
       "TealKeyValue": {
         "description": "Represents a key-value pair in an application store.",
         "properties": {
@@ -5737,174 +6018,108 @@
         "type": "object"
       },
       "Transaction": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TransactionHeader",
+            "x-go-name": "Header"
+          },
+          {
+            "$ref": "#/components/schemas/KeyregTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/PaymentTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/AssetConfigTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/AssetTransferTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/AssetFreezeTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/ApplicationCallTxnFields"
+          },
+          {
+            "$ref": "#/components/schemas/StateProofTxnFields"
+          }
+        ],
         "description": "An Algorand transaction in canonical wire encoding.",
         "properties": {
-          "aamt": {
-            "description": "Asset amount transferred.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "AssetAmount"
+          "hb": {
+            "$ref": "#/components/schemas/HeartbeatTxnFields",
+            "x-go-name": "Heartbeat"
           },
-          "aclose": {
-            "description": "Asset close-to account address.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "AssetCloseTo"
-          },
-          "afrz": {
-            "description": "New freeze status for the asset holding.",
-            "type": "boolean",
-            "x-go-name": "AssetFrozen"
-          },
-          "al": {
-            "description": "Unified resource access list for the application call.",
-            "items": {
-              "$ref": "#/components/schemas/ResourceRef"
+          "type": {
+            "$ref": "#/components/schemas/TransactionType",
+            "description": "Transaction type."
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "x-algorand-tagged": {
+          "description": "The fields of the transaction's type. A node rejects a transaction with fields of another type.",
+          "field": "Fields",
+          "name": "TransactionFields",
+          "tag": "type",
+          "variants": [
+            {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentTxnFields"
+              },
+              "value": "pay"
             },
-            "type": "array",
-            "x-go-name": "Access"
-          },
-          "amt": {
-            "description": "Payment amount in microAlgos.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "Amount"
-          },
-          "apaa": {
-            "description": "Application call arguments.",
-            "items": {
-              "format": "byte",
-              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-              "type": "string"
+            {
+              "schema": {
+                "$ref": "#/components/schemas/KeyregTxnFields"
+              },
+              "value": "keyreg"
             },
-            "type": "array",
-            "x-go-name": "ApplicationArgs"
-          },
-          "apan": {
-            "$ref": "#/components/schemas/OnCompletion",
-            "description": "What the application call does besides running the approval program.",
-            "x-go-name": "OnCompletion"
-          },
-          "apap": {
-            "description": "Approval program bytecode.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "ApprovalProgram"
-          },
-          "apar": {
-            "$ref": "#/components/schemas/RawAssetParams",
-            "x-go-name": "AssetParams"
-          },
-          "apas": {
-            "description": "Foreign assets available to the application.",
-            "items": {
-              "format": "uint64",
-              "type": "integer",
-              "x-go-type": "basics.AssetIndex"
+            {
+              "schema": {
+                "$ref": "#/components/schemas/AssetConfigTxnFields"
+              },
+              "value": "acfg"
             },
-            "type": "array",
-            "x-go-name": "ForeignAssets"
-          },
-          "apat": {
-            "description": "Foreign accounts available to the application.",
-            "items": {
-              "type": "string",
-              "x-algorand-format": "Address"
+            {
+              "schema": {
+                "$ref": "#/components/schemas/AssetTransferTxnFields"
+              },
+              "value": "axfer"
             },
-            "type": "array",
-            "x-go-name": "Accounts"
-          },
-          "apbx": {
-            "description": "Box references available to the application.",
-            "items": {
-              "$ref": "#/components/schemas/BoxRef"
+            {
+              "schema": {
+                "$ref": "#/components/schemas/AssetFreezeTxnFields"
+              },
+              "value": "afrz"
             },
-            "type": "array",
-            "x-go-name": "Boxes"
-          },
-          "apep": {
-            "description": "Number of additional program pages requested.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ExtraProgramPages"
-          },
-          "apfa": {
-            "description": "Foreign applications available to the application.",
-            "items": {
-              "format": "uint64",
-              "type": "integer",
-              "x-go-type": "basics.AppIndex"
+            {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationCallTxnFields"
+              },
+              "value": "appl"
             },
-            "type": "array",
-            "x-go-name": "ForeignApps"
-          },
-          "apgs": {
-            "$ref": "#/components/schemas/RawStateSchema",
-            "x-go-name": "GlobalStateSchema"
-          },
-          "apid": {
-            "description": "Application index being called (0 for creation).",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ApplicationID",
-            "x-go-type": "basics.AppIndex"
-          },
-          "apls": {
-            "$ref": "#/components/schemas/RawStateSchema",
-            "x-go-name": "LocalStateSchema"
-          },
-          "aprv": {
-            "description": "Reject application call if current app version is greater than or equal to this value.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "RejectVersion"
-          },
-          "apsu": {
-            "description": "Clear state program bytecode.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "ClearStateProgram"
-          },
-          "arcv": {
-            "description": "Asset receiver account address.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "AssetReceiver"
-          },
-          "asnd": {
-            "description": "Asset sender account address for clawback transfers.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "AssetSender"
-          },
-          "caid": {
-            "description": "Asset index being configured or destroyed.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "ConfigAsset",
-            "x-go-type": "basics.AssetIndex"
-          },
-          "close": {
-            "description": "Close-remainder-to account address.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "CloseRemainderTo"
-          },
-          "fadd": {
-            "description": "Address whose asset holding is frozen or unfrozen.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "FreezeAccount"
-          },
-          "faid": {
-            "description": "Asset index being frozen or unfrozen.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "FreezeAsset",
-            "x-go-type": "basics.AssetIndex"
-          },
+            {
+              "schema": {
+                "$ref": "#/components/schemas/StateProofTxnFields"
+              },
+              "value": "stpf"
+            },
+            {
+              "properties": [
+                "hb"
+              ],
+              "value": "hb"
+            }
+          ]
+        }
+      },
+      "TransactionHeader": {
+        "description": "The fields common to every transaction type.",
+        "properties": {
           "fee": {
             "description": "Transaction fee in microAlgos.",
             "format": "uint64",
@@ -5938,10 +6153,6 @@
             "x-algorand-format": "Digest",
             "x-go-name": "Group"
           },
-          "hb": {
-            "$ref": "#/components/schemas/HeartbeatTxnFields",
-            "x-go-name": "Heartbeat"
-          },
           "lv": {
             "description": "Last valid round.",
             "format": "uint64",
@@ -5956,22 +6167,11 @@
             "type": "string",
             "x-go-name": "Lease"
           },
-          "nonpart": {
-            "description": "If true, permanently marks the account as non-participating.",
-            "type": "boolean",
-            "x-go-name": "Nonparticipation"
-          },
           "note": {
             "description": "Free-form note bytes.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string"
-          },
-          "rcv": {
-            "description": "Receiver account address.",
-            "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "Receiver"
           },
           "rekey": {
             "description": "Address to rekey the sender account to.",
@@ -5979,82 +6179,15 @@
             "x-algorand-format": "Address",
             "x-go-name": "RekeyTo"
           },
-          "selkey": {
-            "description": "VRF selection public key.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "SelectionPK"
-          },
           "snd": {
             "description": "Sender account address.",
             "type": "string",
             "x-algorand-format": "Address",
             "x-go-name": "Sender"
-          },
-          "sp": {
-            "$ref": "#/components/schemas/RawStateProof",
-            "x-go-name": "StateProof"
-          },
-          "spmsg": {
-            "$ref": "#/components/schemas/RawStateProofMessage",
-            "x-go-name": "StateProofMessage"
-          },
-          "sprfkey": {
-            "description": "State proof public key.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "StateProofPK"
-          },
-          "sptype": {
-            "description": "Type of state proof.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "StateProofType"
-          },
-          "type": {
-            "$ref": "#/components/schemas/TransactionType",
-            "description": "Transaction type."
-          },
-          "votefst": {
-            "description": "First round the participation key is valid.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "VoteFirst",
-            "x-go-type": "basics.Round"
-          },
-          "votekd": {
-            "description": "Key dilution for two-level participation keys.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "VoteKeyDilution"
-          },
-          "votekey": {
-            "description": "Root participation public key.",
-            "format": "byte",
-            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "VotePK"
-          },
-          "votelst": {
-            "description": "Last round the participation key is valid.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "VoteLast",
-            "x-go-type": "basics.Round"
-          },
-          "xaid": {
-            "description": "Asset index being transferred.",
-            "format": "uint64",
-            "type": "integer",
-            "x-go-name": "XferAsset",
-            "x-go-type": "basics.AssetIndex"
           }
         },
         "required": [
-          "snd",
-          "type"
+          "snd"
         ],
         "type": "object"
       },
@@ -6121,6 +6254,16 @@
           "Application call: creates, calls, updates, or deletes an application.",
           "State proof: records a state proof of past rounds.",
           "Heartbeat: shows that an online account's participation keys are in use."
+        ],
+        "x-enum-varnames": [
+          "Payment",
+          "KeyRegistration",
+          "AssetConfig",
+          "AssetTransfer",
+          "AssetFreeze",
+          "ApplicationCall",
+          "StateProof",
+          "Heartbeat"
         ]
       },
       "TxnEvalDelta": {
