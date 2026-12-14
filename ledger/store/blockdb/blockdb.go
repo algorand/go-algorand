@@ -171,9 +171,7 @@ func BlockResetDB(tx *sql.Tx) error {
 	return nil
 }
 
-// BlockGet retrieves a block by a round number. The Reader's hasWindowStart
-// flag (captured by NewReader at open time) selects the read shape so the
-// hot path never introspects the schema; see blockGetEncoded.
+// BlockGet retrieves a block by a round number
 func (r *Reader) BlockGet(tx *sql.Tx, rnd basics.Round) (blk bookkeeping.Block, err error) {
 	buf, _, err := r.blockGetEncoded(tx, rnd, true /*blkOnly*/)
 	if err != nil {
@@ -199,14 +197,12 @@ func BlockGetHdr(tx *sql.Tx, rnd basics.Round) (hdr bookkeeping.BlockHeader, err
 	return
 }
 
-// BlockGetEncodedCert retrieves raw block and cert by a round number.
-// The Reader's hasWindowStart flag selects the read shape; see BlockGet.
+// BlockGetEncodedCert retrieves raw block and cert by a round number
 func (r *Reader) BlockGetEncodedCert(tx *sql.Tx, rnd basics.Round) (blk []byte, cert []byte, err error) {
 	return r.blockGetEncoded(tx, rnd, false)
 }
 
-// BlockGetCert retrieves block and cert by a round number. The Reader's
-// hasWindowStart flag selects the read shape; see BlockGet.
+// BlockGetCert retrieves block and cert by a round number
 func (r *Reader) BlockGetCert(tx *sql.Tx, rnd basics.Round) (blk bookkeeping.Block, cert agreement.Certificate, err error) {
 	blkbuf, certbuf, err := r.BlockGetEncodedCert(tx, rnd)
 	if err != nil {
@@ -258,7 +254,7 @@ func (w *Writer) BlockPut(tx *sql.Tx, blk *bookkeeping.Block, cert *agreement.Ce
 	// When compression is disabled the row is byte-identical to the
 	// pre-compression on-disk layout, so we use the 5-column INSERT and
 	// never touch the window_start column (which may not even exist).
-	if w.Codec().Disabled() {
+	if !w.Codec().Enabled() {
 		_, err = tx.Exec("INSERT INTO blocks (rnd, proto, hdrdata, blkdata, certdata) VALUES (?, ?, ?, ?, ?)",
 			rnd,
 			blk.CurrentProtocol,

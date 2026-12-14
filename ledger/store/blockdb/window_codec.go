@@ -52,8 +52,8 @@ type WindowCodec struct {
 	Level int
 }
 
-// Disabled reports whether compression is off (rows stored uncompressed).
-func (c WindowCodec) Disabled() bool { return c.N == 0 }
+// Enabled reports whether rows are stored compressed.
+func (c WindowCodec) Enabled() bool { return c.N > 0 }
 
 // Encoder is the per-column streaming encoder. Two Encoders are typically
 // used in parallel (one for blkdata, one for certdata). Rounds must be
@@ -160,7 +160,7 @@ func (e *Encoder) closeWriter() {
 // return anchorRound = r, and subsequent continuation rows return the
 // anchor round of the frame they belong to.
 func (e *Encoder) EncodeRow(r basics.Round, payload []byte) ([]byte, basics.Round, error) {
-	if e.c.Disabled() {
+	if !e.c.Enabled() {
 		return payload, 0, nil
 	}
 
