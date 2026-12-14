@@ -278,7 +278,7 @@ func (tbp *txnSigBatchProcessor) preProcessUnverifiedTxns(jobs []execpool.InputJ
 	return bl
 }
 
-// GetNumberOfBatchableItems returns the number of batchable signatures in the txn group
+// GetNumberOfBatchableItems estimates the group's batchable authorization signatures.
 func (ue UnverifiedTxnSigJob) GetNumberOfBatchableItems() (batchSigs uint64, err error) {
 	batchSigs = 0
 	for i := range ue.TxnGroup {
@@ -308,10 +308,7 @@ func getNumberOfBatchableSigsInTxn(stx *transactions.SignedTxn, groupIndex int) 
 	case stateProofTxn:
 		return 0, nil
 	case saltedKeySig:
-		if stx.SKsig.Batched() {
-			return 1, nil
-		}
-		return 0, nil
+		return stx.SKsig.BatchSizeEstimate(), nil
 	default:
 		// this case is impossible
 		return 0, nil

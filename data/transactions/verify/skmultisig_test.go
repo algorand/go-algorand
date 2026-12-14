@@ -1,0 +1,182 @@
+// Copyright (C) 2019-2026 Algorand Foundation Ltd.
+// This file is part of go-algorand
+//
+// go-algorand is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// go-algorand is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
+
+package verify
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/data/transactions/logic"
+	"github.com/algorand/go-algorand/protocol"
+	"github.com/algorand/go-algorand/test/partitiontest"
+	"github.com/algorand/go-algorand/util/execpool"
+)
+
+func TestSKMultisigTransactions(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// Register a test protocol without changing the shipped versions.
+	const version protocol.ConsensusVersion = "test-sksig-ms"
+	proto := config.Consensus[protocol.ConsensusFuture]
+	proto.MaxSKMultisigBytes = 27050
+	config.Consensus[version] = proto
+	defer delete(config.Consensus, version)
+	hdr := createDummyBlockHeader(version)
+	ledger := &DummyLedgerForSignature{}
+
+	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 1, protocol.SigSchemeEd25519)
+	f1Signer, f1Addr, f1 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeFalcon1024)
+	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]transactions.SKMultisigMember, 255)}
+	policy.Members[0].Address = edAddr
+	policy.Members[254].Address = f1Addr
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	ms := transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: 7, PublicKey: pk}
+	root := ms.Address()
+	txn := createPayTransaction(proto.MinTxnFee, 40, 60, 1, root, basics.Address{1})
+
+	proof := func(t *testing.T, first, last transactions.SaltedKeySig) transactions.SaltedKeySig {
+		t.Helper()
+		slots := make([]transactions.SaltedKeySig, len(policy.Members))
+		slots[0], slots[254] = first, last
+		p := ms
+		sig, err := transactions.EncodeSKMultisigProof(slots)
+		require.NoError(t, err)
+		p.Signature = sig
+		return p
+	}
+	ed.Signature, err = edSigner.Sign(txn)
+	require.NoError(t, err)
+	f1.Signature, err = f1Signer.Sign(txn)
+	require.NoError(t, err)
+	var blank transactions.SaltedKeySig
+
+	t.Run("direct", func(t *testing.T) {
+		cache := MakeVerifiedTransactionCache(10)
+		group := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, ed, blank)}}
+		_, err := TxnGroup(group, &hdr, cache, ledger)
+		require.NoError(t, err)
+		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
+
+		// Changing just the selection preserves the transaction ID.
+		other := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, blank, f1)}}
+		require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{other}, spec, version), 1)
+		for _, tc := range []struct {
+			group    []transactions.SignedTxn
+			enqueued int
+		}{{group, 1}, {other, 0}} {
+			estimate, err := UnverifiedTxnSigJob{TxnGroup: tc.group}.GetNumberOfBatchableItems()
+			require.NoError(t, err)
+			require.EqualValues(t, 255, estimate)
+			batch := crypto.MakeBatchVerifier()
+			_, err = txnGroupBatchPrep(tc.group, &hdr, ledger, batch, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.enqueued, batch.GetNumberOfEnqueuedSignatures())
+			require.NoError(t, batch.Verify())
+		}
+	})
+
+	t.Run("delegation", func(t *testing.T) {
+		ops, err := logic.AssembleStringWithVersion("int 1", 1)
+		require.NoError(t, err)
+		msg := logic.SKsigDelegatedProgram{Addr: root, Program: ops.Program}
+		a, b := ed, f1
+		a.Signature, err = edSigner.Sign(msg)
+		require.NoError(t, err)
+		b.Signature, err = f1Signer.Sign(msg)
+		require.NoError(t, err)
+		stx := transactions.SignedTxn{Txn: txn, Lsig: transactions.LogicSig{Logic: ops.Program, SKsig: proof(t, a, b)}}
+		group := []transactions.SignedTxn{stx}
+		estimate, err := UnverifiedTxnSigJob{TxnGroup: group}.GetNumberOfBatchableItems()
+		require.NoError(t, err)
+		require.Zero(t, estimate)
+		cache := MakeVerifiedTransactionCache(10)
+		_, err = TxnGroup(group, &hdr, cache, ledger)
+		require.NoError(t, err)
+		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
+
+		msg.Addr = edAddr
+		a.Signature, err = edSigner.Sign(msg)
+		require.NoError(t, err)
+		stx.Lsig.SKsig = proof(t, a, b)
+		bad := []transactions.SignedTxn{stx}
+		require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{bad}, spec, version), 1)
+		// The delegation must fail before the group batch runs.
+		outer := crypto.MakeBatchVerifier()
+		_, err = txnGroupBatchPrep(bad, &hdr, ledger, outer, nil)
+		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
+		require.Zero(t, outer.GetNumberOfEnqueuedSignatures())
+
+		// A rejecting program runs only after its delegation verifies.
+		reject, err := logic.AssembleStringWithVersion("int 0", 1)
+		require.NoError(t, err)
+		stx.Lsig.Logic = reject.Program
+		stx.Lsig.SKsig = proof(t, a, blank)
+		_, err = TxnGroup([]transactions.SignedTxn{stx}, &hdr, nil, ledger)
+		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
+		a.Signature, err = edSigner.Sign(logic.SKsigDelegatedProgram{Addr: root, Program: reject.Program})
+		require.NoError(t, err)
+		stx.Lsig.SKsig = proof(t, a, blank)
+		_, err = TxnGroup([]transactions.SignedTxn{stx}, &hdr, nil, ledger)
+		require.ErrorContains(t, err, "rejected by logic")
+	})
+
+	t.Run("batch rollback and attribution", func(t *testing.T) {
+		badEd, badF1 := ed, f1
+		badEd.Signature = bytes.Clone(ed.Signature)
+		badEd.Signature[0] ^= 1
+		badF1.Signature = bytes.Clone(f1.Signature)
+		badF1.Signature[0] ^= 1
+		proofs := []transactions.SaltedKeySig{
+			proof(t, ed, f1),
+			proof(t, badEd, badF1), // The inline failure must discard the staged bad Ed25519 signature.
+			proof(t, ed, blank),
+			proof(t, badEd, f1), // Only this group's batch verification fails.
+			proof(t, blank, f1),
+		}
+		jobs := make([]execpool.InputJob, len(proofs))
+		for i, p := range proofs {
+			jobs[i] = &UnverifiedTxnSigJob{TxnGroup: []transactions.SignedTxn{{Txn: txn, SKsig: p}}, BacklogMessage: i}
+		}
+		results := make(chan *VerificationResult, len(jobs))
+		processor := txnSigBatchProcessor{
+			TxnGroupBatchSigVerifier: TxnGroupBatchSigVerifier{
+				cache: MakeVerifiedTransactionCache(10), nbw: MakeNewBlockWatcher(hdr), ledger: ledger,
+			},
+			resultChan: results,
+		}
+		processor.ProcessBatch(jobs)
+		require.Len(t, results, len(jobs))
+		errs := make(map[int]error)
+		for range jobs {
+			result := <-results
+			errs[result.BacklogMessage.(int)] = result.Err
+		}
+		require.Len(t, errs, len(jobs))
+		require.NoError(t, errs[0])
+		require.ErrorIs(t, errs[1], crypto.ErrSigInvalid)
+		require.NoError(t, errs[2])
+		require.ErrorIs(t, errs[3], crypto.ErrBatchHasFailedSigs)
+		require.NoError(t, errs[4])
+	})
+}
