@@ -1742,6 +1742,7 @@
             "description": "Reject application call if current app version is greater than or equal to this value.",
             "format": "uint64",
             "type": "integer",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "RejectVersion"
           },
           "apsu": {
@@ -1982,6 +1983,7 @@
             "description": "Application index created by this transaction.",
             "format": "uint64",
             "type": "integer",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "ApplicationIndex",
             "x-go-type": "basics.AppIndex"
           },
@@ -1995,6 +1997,7 @@
             "description": "Asset index created by this transaction.",
             "format": "uint64",
             "type": "integer",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "ConfigAsset",
             "x-go-type": "basics.AssetIndex"
           },
@@ -2301,6 +2304,7 @@
             "description": "Asset close-to account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "AssetCloseTo"
           },
           "arcv": {
@@ -2313,6 +2317,7 @@
             "description": "Asset sender account address for clawback transfers.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "AssetSender"
           },
           "xaid": {
@@ -2699,6 +2704,7 @@
             "description": "Address of the block proposer.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Proposer"
           },
           "rate": {
@@ -4609,6 +4615,7 @@
             "description": "Close-remainder-to account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "CloseRemainderTo"
           },
           "rcv": {
@@ -4916,6 +4923,8 @@
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
+            "x-algorand-byte-length": 32,
+            "x-algorand-zero-is-none": true,
             "x-go-name": "MetadataHash"
           },
           "an": {
@@ -4934,6 +4943,7 @@
             "description": "Clawback account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Clawback"
           },
           "dc": {
@@ -4951,18 +4961,21 @@
             "description": "Freeze account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Freeze"
           },
           "m": {
             "description": "Manager account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Manager"
           },
           "r": {
             "description": "Reserve account address.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Reserve"
           },
           "t": {
@@ -5301,6 +5314,7 @@
             "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "AuthAddr"
           },
           "sig": {
@@ -6151,6 +6165,7 @@
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
             "x-algorand-format": "Digest",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Group"
           },
           "lv": {
@@ -6165,6 +6180,8 @@
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
+            "x-algorand-byte-length": 32,
+            "x-algorand-zero-is-none": true,
             "x-go-name": "Lease"
           },
           "note": {
@@ -6177,6 +6194,7 @@
             "description": "Address to rekey the sender account to.",
             "type": "string",
             "x-algorand-format": "Address",
+            "x-algorand-zero-is-none": true,
             "x-go-name": "RekeyTo"
           },
           "snd": {

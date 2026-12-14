@@ -280,6 +280,19 @@ func verifySpecHints(t *testing.T, spec, schema map[string]any, srcType reflect.
 		srcType = srcType.Elem()
 	}
 
+	if n, ok := schema["x-algorand-byte-length"]; ok {
+		require.True(t, srcType.Kind() == reflect.Array && srcType.Elem().Kind() == reflect.Uint8,
+			"%s: x-algorand-byte-length is only for a byte array, not %v", path, srcType)
+		require.EqualValues(t, srcType.Len(), n, "%s: x-algorand-byte-length must be the length of %v", path, srcType)
+	}
+	if marked, ok := schema["x-algorand-zero-is-none"]; ok {
+		// Only a fixed-size value has a single zero value that can stand for an unset field: an
+		// address, a digest, a byte array, or an integer such as an application index.
+		require.Equal(t, true, marked, "%s: x-algorand-zero-is-none must be true or absent", path)
+		require.Contains(t, []reflect.Kind{reflect.Array, reflect.Uint64}, srcType.Kind(),
+			"%s: x-algorand-zero-is-none is only for a byte array or an integer, not %v", path, srcType)
+	}
+
 	switch srcType {
 	case wireAddressType:
 		require.Equal(t, "Address", schema["x-algorand-format"], "%s: basics.Address needs x-algorand-format Address", path)
@@ -355,9 +368,9 @@ func verifyOnCompletionEnum(t *testing.T, schema map[string]any, path string) {
 	require.Len(t, descriptions, len(values), "%s: x-enum-descriptions must describe each OnCompletion constant", path)
 }
 
-// TestOpenAPIProtocolHints checks the address, block hash, and map key hints of the schemas
-// that describe protocol and node structs against the structs, and that x-algorand-consensus
-// marks exactly the structures fixed by consensus.
+// TestOpenAPIProtocolHints checks the address, block hash, map key, byte length, and zero-is-none
+// hints of the schemas that describe protocol and node structs against the structs, and that
+// x-algorand-consensus marks exactly the structures fixed by consensus.
 func TestOpenAPIProtocolHints(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
