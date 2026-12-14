@@ -119,12 +119,18 @@ func TestSigCostFees(t *testing.T) {
 		}
 	}
 	require.Equal(t, basics.Micros(500_000), SigSchemeFeeContribution(future, protocol.SigSchemeMLDSA44, 5505))
-	// ECDSA fees fall as messages grow because sha256 charges one unit
-	// per 64 bytes while ed25519verify_bare charges three.
+
+	// Falcon's lower base cost offsets its higher per-chunk cost until
+	// enough chunks accumulate to push the surcharge up a step.
+	require.Equal(t, basics.Micros(300_000), SigSchemeFeeContribution(future, protocol.SigSchemeFalcon1024, 15808))
+	require.Equal(t, basics.Micros(350_000), SigSchemeFeeContribution(future, protocol.SigSchemeFalcon1024, 15809))
+
+	// At these boundaries ECDSA's cheaper hashing would otherwise bring
+	// the surcharge below a rounding midpoint.
 	require.Equal(t, basics.Micros(50_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6848))
-	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6849))
+	require.Equal(t, basics.Micros(50_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256k1, 6849))
 	require.Equal(t, basics.Micros(150_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15168))
-	require.Equal(t, basics.Micros(100_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15169))
+	require.Equal(t, basics.Micros(150_000), SigSchemeFeeContribution(future, protocol.SigSchemeSecp256r1, 15169))
 
 	require.Zero(t, SigSchemeFeeContribution(fixed, protocol.SigScheme{'x', '1'}, 256))
 	require.Zero(t, SigSchemeFeeContribution(future, protocol.SigScheme{'x', '1'}, 256))
@@ -156,18 +162,18 @@ func TestSigSchemeCost(t *testing.T) {
 		covered[tc.scheme] = true
 		cost, ok := SigSchemeCost(tc.scheme, 0)
 		require.True(t, ok, tc.scheme)
-		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget0}, cost, tc.scheme)
+		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget0, BaseOpBudget: tc.budget0}, cost, tc.scheme)
 		cost, ok = SigSchemeCost(tc.scheme, 4096)
 		require.True(t, ok, tc.scheme)
-		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget4096}, cost, tc.scheme)
+		require.Equal(t, SigCost{Bytes: tc.bytes, OpBudget: tc.budget4096, BaseOpBudget: tc.budget0}, cost, tc.scheme)
 	}
 	for scheme := range sigSchemes {
 		if _, ok := SigSchemeCost(scheme, 0); ok {
 			require.True(t, covered[scheme], "%s has no expected cost", scheme)
 		}
 	}
-	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1710}, Ed25519SigCost(0))
-	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1902}, Ed25519SigCost(4096))
+	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1710, BaseOpBudget: 1710}, Ed25519SigCost(0))
+	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1902, BaseOpBudget: 1710}, Ed25519SigCost(4096))
 }
 
 // TestSigCostFeeContribution checks that bytes and opcode budget have separate
@@ -180,7 +186,7 @@ func TestSigCostFeeContribution(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	const msgLen = 256
 	ed := Ed25519SigCost(msgLen)
-	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722}, ed)
+	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722, BaseOpBudget: 1710}, ed)
 	require.Zero(t, SigCostFeeContribution(proto, ed, msgLen))
 
 	// Budget below the allowance does not offset bytes above it, nor the other
@@ -216,6 +222,31 @@ func TestSigCostFeeContribution(t *testing.T) {
 			require.GreaterOrEqual(t, sum, SigCostFeeContribution(proto, b, msgLen), "%v + %v", a, b)
 		}
 	}
+}
+
+func TestSummedSigCostByMessageLength(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	pairFee := func(second protocol.SigScheme, n int) basics.Micros {
+		t.Helper()
+		k1, ok := SigSchemeCost(protocol.SigSchemeSecp256k1, n)
+		require.True(t, ok)
+		other, ok := SigSchemeCost(second, n)
+		require.True(t, ok)
+		return SigCostFeeContribution(proto, k1.Add(other), n)
+	}
+
+	// Two ECDSA checks cost two units per chunk, below Ed25519's three.
+	// The combined surcharge would fall at 1665 bytes without the floor.
+	require.Equal(t, basics.Micros(300_000), pairFee(protocol.SigSchemeSecp256r1, 1664))
+	require.Equal(t, basics.Micros(300_000), pairFee(protocol.SigSchemeSecp256r1, 1665))
+
+	// Together, secp256k1 and ML-DSA-44 cost six units per chunk and pay
+	// for three. Their surcharge crosses 625_000 micros at chunk 208.
+	require.Equal(t, basics.Micros(600_000), pairFee(protocol.SigSchemeMLDSA44, 13248))
+	require.Equal(t, basics.Micros(650_000), pairFee(protocol.SigSchemeMLDSA44, 13249))
 }
 
 func TestRoundToSigSchemeFeeStep(t *testing.T) {

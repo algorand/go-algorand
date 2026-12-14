@@ -649,9 +649,9 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
-	// PerSigOpBudgetSurcharge specifies the fee surcharge per unit of AVM opcode
-	// budget that verifying a transaction's signatures takes beyond what a plain
-	// Ed25519 signature takes. It is expressed in fraction of a basic min fee.
+	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
+	// unit of verification budget above one plain Ed25519 signature. Use the
+	// larger excess for the signed message and for an empty message.
 	// Non-zero prices each SaltedKeySig by the bytes and opcode budget of its
 	// scheme, in place of the scheme's fixed surcharge.
 	PerSigOpBudgetSurcharge basics.Micros

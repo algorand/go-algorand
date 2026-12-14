@@ -206,20 +206,29 @@ func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) b
 // costs of the signatures a transaction carries add up, and
 // SigCostFeeContribution prices their sum.
 type SigCost struct {
-	Bytes    int
-	OpBudget int
+	Bytes        int
+	OpBudget     int // Verification budget for the signed message.
+	BaseOpBudget int // Verification budget for an empty message.
 }
 
 // Add returns the sum of c and o.
 func (c SigCost) Add(o SigCost) SigCost {
-	return SigCost{Bytes: c.Bytes + o.Bytes, OpBudget: c.OpBudget + o.OpBudget}
+	return SigCost{
+		Bytes:        c.Bytes + o.Bytes,
+		OpBudget:     c.OpBudget + o.OpBudget,
+		BaseOpBudget: c.BaseOpBudget + o.BaseOpBudget,
+	}
 }
 
 // Ed25519SigCost is the cost of a plain Ed25519 signature of a msgLen-byte
 // message: its 64 bytes, as its public key is the authorizer's address, and the
 // budget of ed25519verify_bare.
 func Ed25519SigCost(msgLen int) SigCost {
-	return SigCost{Bytes: len(crypto.Signature{}), OpBudget: ed25519OpBudget.of(msgLen)}
+	return SigCost{
+		Bytes:        len(crypto.Signature{}),
+		OpBudget:     ed25519OpBudget.of(msgLen),
+		BaseOpBudget: ed25519OpBudget.base,
+	}
 }
 
 // SigSchemeCost is the cost of one signature with scheme of a msgLen-byte
@@ -234,23 +243,21 @@ func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool
 		return SigCost{}, false
 	}
 	return SigCost{
-		Bytes:    s.maxPublicKeySize() + s.maxSignatureSize(),
-		OpBudget: s.opBudget.of(msgLen),
+		Bytes:        s.maxPublicKeySize() + s.maxSignatureSize(),
+		OpBudget:     s.opBudget.of(msgLen),
+		BaseOpBudget: s.opBudget.base,
 	}, true
 }
 
-// SigCostFeeContribution is the additional fee factor, as a fixed-point
-// multiple of the basic min fee (1e6 == one basic min fee), for the signatures
-// of one transaction, whose costs add up to cost, when each signs a msgLen-byte
-// message. The basic min fee includes one plain Ed25519 signature,
-// Ed25519SigCost(msgLen). Each byte beyond its bytes pays PerByteTxnSurcharge,
-// and each unit of opcode budget beyond its budget pays PerSigOpBudgetSurcharge.
-// The two allowances are separate, so that a scheme that needs less than
-// Ed25519 of one does not offset its charge for the other. The sum is rounded
-// to the nearest sigSchemeFeeStep. Pricing the sum, rather than each signature,
-// applies the allowance once, and keeps charges too small to round up on their
-// own, such as a salted Ed25519 signature's, from each rounding to zero. It is
-// zero unless SigCostPricingEnabled.
+// SigCostFeeContribution prices the summed cost of signatures on the same
+// msgLen-byte message, in millionths of a basic min fee. It returns zero
+// unless SigCostPricingEnabled.
+//
+// The min fee covers one plain Ed25519 signature. Extra bytes and extra
+// verification budget are charged separately. For verification, use the
+// larger excess over Ed25519 on the signed message or on an empty message.
+// Apply the allowance once and round the total once so that small charges,
+// such as the extra bytes of salted Ed25519, do not each round to zero.
 func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost, msgLen int) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		return 0
@@ -262,9 +269,12 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost, msgLen i
 // already be nonzero under fixed signature pricing.
 func (c SigCost) feeContribution(proto config.ConsensusParams, msgLen int) basics.Micros {
 	allowance := Ed25519SigCost(msgLen)
+	// ECDSA hashes each chunk more cheaply than Ed25519. The excess at
+	// zero bytes keeps padding the message from lowering the fee.
+	extraBudget := max(0, c.OpBudget-allowance.OpBudget, c.BaseOpBudget-allowance.BaseOpBudget)
 	// MulInt saturates, so an overflow charges the most it can.
 	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-allowance.Bytes))
-	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-allowance.OpBudget))
+	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(extraBudget)
 	return roundToSigSchemeFeeStep(basics.AddSaturate(byteFee, budgetFee))
 }
 
