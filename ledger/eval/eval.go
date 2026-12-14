@@ -2501,6 +2501,11 @@ transactionGroupLoop:
 		select {
 		case txgroup, ok := <-preloadedTxnsData:
 			if !ok {
+				// When ctx is done, prefetcher.BlockReferences may close preloadedTxnsData before it
+				// has sent every group, and select may take this case rather than ctx.Done().
+				if ctx.Err() != nil {
+					return ledgercore.StateDelta{}, ctx.Err()
+				}
 				break transactionGroupLoop
 			} else if txgroup.Err != nil {
 				logging.Base().Errorf("eval prefetcher error: %v", txgroup.Err)

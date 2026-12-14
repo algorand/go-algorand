@@ -23,7 +23,9 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -478,6 +480,102 @@ func TestEvalRecoversPanic(t *testing.T) {
 	var panicErr ledgercore.EvalPanicError
 	require.ErrorAs(t, err, &panicErr)
 	require.Equal(t, newBlock.Round(), panicErr.Round)
+}
+
+// heldLookupLedger holds the LookupWithoutRewards calls for one address until release is closed.
+type heldLookupLedger struct {
+	*evalTestLedger
+	held    basics.Address
+	release chan struct{}
+}
+
+func (l heldLookupLedger) LookupWithoutRewards(rnd basics.Round, addr basics.Address) (ledgercore.AccountData, basics.Round, error) {
+	if addr == l.held {
+		<-l.release
+	}
+	return l.evalTestLedger.LookupWithoutRewards(rnd, addr)
+}
+
+// beforeTxnGroupTracer runs beforeTxnGroup when the evaluator starts a transaction group.
+type beforeTxnGroupTracer struct {
+	logic.NullEvalTracer
+	beforeTxnGroup func()
+}
+
+func (tr beforeTxnGroupTracer) BeforeTxnGroup(*logic.EvalParams) { tr.beforeTxnGroup() }
+
+// TestEvalCancelledMidBlock checks that Eval returns the error of its context when the context
+// is cancelled before the prefetcher has sent every transaction group. The prefetcher then
+// closes its channel early, and Eval must not read that as the end of the block: it would return
+// the delta of part of the block or, when validating, a txn root mismatch.
+func TestEvalCancelledMidBlock(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genesisInitState, addrs, keys := ledgertesting.Genesis(10)
+	l := newTestLedger(t, bookkeeping.GenesisBalances{
+		Balances:    genesisInitState.Accounts,
+		FeeSink:     testSinkAddr,
+		RewardsPool: testPoolAddr,
+	})
+
+	// A block of two groups, one payment each. The four accounts are distinct, so that the
+	// second group has lookups of its own for the prefetcher to wait for.
+	blkEval := l.nextBlock(t)
+	for _, i := range []int{0, 2} {
+		txn := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender:      addrs[i],
+				Fee:         basics.MicroAlgos{Raw: blkEval.proto.MinTxnFee},
+				FirstValid:  blkEval.Round(),
+				LastValid:   blkEval.Round(),
+				GenesisHash: l.GenesisHash(),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{
+				Receiver: addrs[i+1],
+				Amount:   basics.MicroAlgos{Raw: 100_000},
+			},
+		}
+		require.NoError(t, blkEval.TransactionGroup(txn.Sign(keys[i]).WithAD()))
+	}
+	unfinishedBlock, err := blkEval.GenerateBlock(nil)
+	require.NoError(t, err)
+	// fake agreement's setting of header fields so later validates work
+	blk := unfinishedBlock.UnfinishedBlock().WithProposer(committee.Seed{}, testPoolAddr, true)
+
+	for _, validate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("validate=%t", validate), func(t *testing.T) {
+			// The block evaluates when nothing interrupts.
+			delta, err := Eval(context.Background(), l, blk, validate, verify.GetMockedCache(true), nil, nil)
+			require.NoError(t, err)
+			require.Len(t, delta.Txids, 2)
+
+			// In the bubble, synctest.Wait returns once every other goroutine has exited or is
+			// blocked, so the test does not depend on timing.
+			synctest.Test(t, func(t *testing.T) {
+				// Eval's select picks at random between the closed channel and ctx.Done(), so
+				// a single call would miss a regression half of the time.
+				for range 20 {
+					ctx, cancel := context.WithCancel(context.Background())
+					// The prefetcher cannot send the second group while the lookup of its
+					// sender is held.
+					hl := heldLookupLedger{evalTestLedger: l, held: addrs[2], release: make(chan struct{})}
+					tracer := beforeTxnGroupTracer{beforeTxnGroup: sync.OnceFunc(func() {
+						// Eval is applying the first group. Cancel, let the prefetcher see it, and
+						// release the held lookup, so that the prefetcher has closed its channel
+						// when Eval reads it again, with ctx done.
+						cancel()
+						synctest.Wait()
+						close(hl.release)
+						synctest.Wait()
+					})}
+					_, err := Eval(ctx, hl, blk, validate, verify.GetMockedCache(true), nil, tracer)
+					require.ErrorIs(t, err, context.Canceled)
+				}
+			})
+		})
+	}
 }
 
 // TestEvalAppStateCountsWithTxnGroup ensures txns in a group can't violate app state schema limits
