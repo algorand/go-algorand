@@ -46,8 +46,10 @@ func TestSKMultisigTransactions(t *testing.T) {
 
 	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 1, protocol.SigSchemeEd25519)
 	f1Signer, f1Addr, f1 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeFalcon1024)
+	_, ed2Addr, ed2 := makeSaltedKeySigFieldsForScheme(t, 3, protocol.SigSchemeEd25519)
 	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]transactions.SKMultisigMember, 255)}
 	policy.Members[0].Address = edAddr
+	policy.Members[1].Address = ed2Addr
 	policy.Members[254].Address = f1Addr
 	pk, err := policy.Encode()
 	require.NoError(t, err)
@@ -55,10 +57,10 @@ func TestSKMultisigTransactions(t *testing.T) {
 	root := ms.Address()
 	txn := createPayTransaction(proto.MinTxnFee, 40, 60, 1, root, basics.Address{1})
 
-	proof := func(t *testing.T, first, last transactions.SaltedKeySig) transactions.SaltedKeySig {
+	proof := func(t *testing.T, first, second, last transactions.SaltedKeySig) transactions.SaltedKeySig {
 		t.Helper()
 		slots := make([]transactions.SaltedKeySig, len(policy.Members))
-		slots[0], slots[254] = first, last
+		slots[0], slots[1], slots[254] = first, second, last
 		p := ms
 		sig, err := transactions.EncodeSKMultisigProof(slots)
 		require.NoError(t, err)
@@ -73,13 +75,13 @@ func TestSKMultisigTransactions(t *testing.T) {
 
 	t.Run("direct", func(t *testing.T) {
 		cache := MakeVerifiedTransactionCache(10)
-		group := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, ed, blank)}}
+		group := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, ed, blank, blank)}}
 		_, err := TxnGroup(group, &hdr, cache, ledger)
 		require.NoError(t, err)
 		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
 
 		// Changing just the selection preserves the transaction ID.
-		other := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, blank, f1)}}
+		other := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, blank, blank, f1)}}
 		require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{other}, spec, version), 1)
 		for _, tc := range []struct {
 			group    []transactions.SignedTxn
@@ -105,7 +107,7 @@ func TestSKMultisigTransactions(t *testing.T) {
 		require.NoError(t, err)
 		b.Signature, err = f1Signer.Sign(msg)
 		require.NoError(t, err)
-		stx := transactions.SignedTxn{Txn: txn, Lsig: transactions.LogicSig{Logic: ops.Program, SKsig: proof(t, a, b)}}
+		stx := transactions.SignedTxn{Txn: txn, Lsig: transactions.LogicSig{Logic: ops.Program, SKsig: proof(t, a, blank, b)}}
 		group := []transactions.SignedTxn{stx}
 		estimate, err := UnverifiedTxnSigJob{TxnGroup: group}.GetNumberOfBatchableItems()
 		require.NoError(t, err)
@@ -118,7 +120,7 @@ func TestSKMultisigTransactions(t *testing.T) {
 		msg.Addr = edAddr
 		a.Signature, err = edSigner.Sign(msg)
 		require.NoError(t, err)
-		stx.Lsig.SKsig = proof(t, a, b)
+		stx.Lsig.SKsig = proof(t, a, blank, b)
 		bad := []transactions.SignedTxn{stx}
 		require.Len(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{bad}, spec, version), 1)
 		// The delegation must fail before the group batch runs.
@@ -131,12 +133,12 @@ func TestSKMultisigTransactions(t *testing.T) {
 		reject, err := logic.AssembleStringWithVersion("int 0", 1)
 		require.NoError(t, err)
 		stx.Lsig.Logic = reject.Program
-		stx.Lsig.SKsig = proof(t, a, blank)
+		stx.Lsig.SKsig = proof(t, a, blank, blank)
 		_, err = TxnGroup([]transactions.SignedTxn{stx}, &hdr, nil, ledger)
 		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 		a.Signature, err = edSigner.Sign(logic.SKsigDelegatedProgram{Addr: root, Program: reject.Program})
 		require.NoError(t, err)
-		stx.Lsig.SKsig = proof(t, a, blank)
+		stx.Lsig.SKsig = proof(t, a, blank, blank)
 		_, err = TxnGroup([]transactions.SignedTxn{stx}, &hdr, nil, ledger)
 		require.ErrorContains(t, err, "rejected by logic")
 	})
@@ -147,12 +149,18 @@ func TestSKMultisigTransactions(t *testing.T) {
 		badEd.Signature[0] ^= 1
 		badF1.Signature = bytes.Clone(f1.Signature)
 		badF1.Signature[0] ^= 1
+
+		// The second key carries the first key's signature.
+		badSecond := ed2
+		badSecond.Signature = ed.Signature
 		proofs := []transactions.SaltedKeySig{
-			proof(t, ed, f1),
-			proof(t, badEd, badF1), // The inline failure must discard the staged bad Ed25519 signature.
-			proof(t, ed, blank),
-			proof(t, badEd, f1), // Only this group's batch verification fails.
-			proof(t, blank, f1),
+			proof(t, ed, blank, f1),
+			proof(t, badEd, blank, badF1), // The inline failure must discard the staged bad Ed25519 signature.
+			proof(t, ed, blank, blank),
+			proof(t, badEd, blank, f1),
+			proof(t, blank, blank, f1),
+			proof(t, ed, badSecond, blank),
+			proof(t, ed, blank, blank),
 		}
 		jobs := make([]execpool.InputJob, len(proofs))
 		for i, p := range proofs {
@@ -178,5 +186,7 @@ func TestSKMultisigTransactions(t *testing.T) {
 		require.NoError(t, errs[2])
 		require.ErrorIs(t, errs[3], crypto.ErrBatchHasFailedSigs)
 		require.NoError(t, errs[4])
+		require.ErrorIs(t, errs[5], crypto.ErrBatchHasFailedSigs)
+		require.NoError(t, errs[6])
 	})
 }
