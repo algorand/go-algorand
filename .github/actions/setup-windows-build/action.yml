@@ -9,7 +9,7 @@ runs:
   using: 'composite'
   steps:
     - name: Install msys2
-      uses: msys2/setup-msys2@v2
+      uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
       with:
         # UCRT64 puts MSYS2's packaged gcc first on PATH. Without it, cgo and
         # libsodium fell through (via path-type: inherit) to whatever MinGW the

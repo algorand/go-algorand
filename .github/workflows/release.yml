@@ -666,8 +666,10 @@ jobs:
           done
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
+          # Pinned so the SBOM generator does not change between releases.
+          syft-version: v1.57.2
           path: extracted
           format: spdx-json
           output-file: sbom/sbom_${{ env.CHANNEL }}_${{ matrix.platform }}_${{ env.VERSION }}.spdx.json

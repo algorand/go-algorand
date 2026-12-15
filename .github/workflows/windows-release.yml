@@ -182,8 +182,10 @@ jobs:
           unzip -q dist/*.zip -d extracted
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
+          # Pinned so the SBOM generator does not change between releases.
+          syft-version: v1.57.2
           path: extracted
           format: spdx-json
           output-file: dist/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
