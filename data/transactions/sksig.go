@@ -138,6 +138,13 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
+	// A malformed ms policy can never verify.
+	if p.Scheme == protocol.SigSchemeMultisig {
+		if _, _, err := readSKMultisigHeader(p.PublicKey); err != nil {
+			return nil, err
+		}
+	}
+
 	if err := p.checkAuthorizer(authorizer); err != nil {
 		return nil, err
 	}

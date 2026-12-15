@@ -223,13 +223,20 @@ func TestSKMultisigLegacyBounds(t *testing.T) {
 	signed.Lsig.SKsig = ms
 	require.NoError(t, verifyTxnGroup([]transactions.SignedTxn{signed}, &hdr))
 
+	// One more byte is refused under every protocol without ms.
 	ms.Signature = append(ms.Signature, 0)
 	signed.Lsig.SKsig = ms
 	for _, stxn := range []transactions.SignedTxn{signed, {Txn: signed.Txn, SKsig: ms}} {
 		var decoded transactions.SignedTxn
 		require.NoError(t, protocol.Decode(protocol.Encode(&stxn), &decoded))
-		err := verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr)
-		require.ErrorContains(t, err, "exceeds 17280 bytes")
-		requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+		for version := range config.Consensus {
+			if version == protocol.ConsensusFuture {
+				continue
+			}
+			hdr = createDummyBlockHeader(version)
+			err := verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr)
+			require.ErrorContains(t, err, "exceeds 17280 bytes", version)
+			requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+		}
 	}
 }
