@@ -787,7 +787,7 @@ jobs:
           # 2. database_specific.cvss_score — numeric score included by some
           #    advisory sources. Critical = >= 9.0.
           #
-          # 3. groups[].max_severity — osv-scanner's own highest CVSS base
+          # 3. groups[].max_severity: osv-scanner's own highest CVSS base
           #    score across the group's aliases, so an advisory whose source
           #    rates it lower than an alias does is still caught. Critical =
           #    >= 9.0.
