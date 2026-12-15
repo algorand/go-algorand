@@ -97,15 +97,19 @@ make ci-build-universal > "${W}/build.log" 2>&1
 # 5. Compare with the released files for this platform, then check the local
 # files against the release's signed provenance.
 echo "--- local rebuild vs ${CI}:"
+# A failed ls exits here (set -e, pipefail) rather than leaving the loop
+# empty and reporting success.
+released=$(cd "${CI}" && ls ./*_darwin-universal_*.tar.gz | sed 's|^\./||')
 fail=0
-for f in $(cd "${CI}" && ls ./*_darwin-universal_*.tar.gz | sed 's|^\./||'); do
+for f in ${released}; do
     local_f=$(find tmp/node_pkgs -name "$f" | head -1)
     if [ -n "${local_f}" ] && [ "$(shasum -a 256 "${CI}/$f" | cut -d' ' -f1)" = "$(shasum -a 256 "${local_f}" | cut -d' ' -f1)" ]; then
         echo "SAME $f"
     else
         echo "DIFF $f"; fail=1
     fi
-    if [ -n "${local_f}" ] && gh attestation verify "${local_f}" -R "${REPO}" --signer-workflow "${REPO}/.github/workflows/release.yml" >/dev/null 2>&1; then
+    if [ -n "${local_f}" ] && gh attestation verify "${local_f}" -R "${REPO}" --signer-workflow "${REPO}/.github/workflows/release.yml" \
+        --source-ref "refs/tags/${TAG}" --deny-self-hosted-runners >/dev/null 2>&1; then
         echo "provenance verifies: $f"
     else
         echo "provenance FAILS: $f"; fail=1
