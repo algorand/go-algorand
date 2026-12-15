@@ -53,9 +53,8 @@ func init() {
 		},
 	}
 	create.Flags().StringVarP(&threshold, "threshold", "T", "", "Minimum signed weight (decimal)")
-	create.Flags().StringVarP(&outfile, "outfile", "o", "", "New policy file (must not exist), or - for stdout")
 	mustMarkFlagRequired(create, "threshold")
-	mustMarkFlagRequired(create, "outfile")
+	multisigOutputFlag(create, &outfile)
 
 	var infoFile string
 	info := &cobra.Command{
@@ -147,23 +146,26 @@ func runMultisigSaltedNew(thresholdText string, members []string, outfile string
 		policy:   policy,
 		envelope: transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: key},
 	}
-	data := protocol.Encode(&p.envelope)
+	if err = writeMultisigFile(outfile, protocol.Encode(&p.envelope), out); err != nil {
+		return err
+	}
 	if outfile == stdoutFilenameValue {
-		if _, err = out.Write(data); err != nil {
-			return err
-		}
 		out = warnings
-	} else {
-		f, openErr := os.OpenFile(outfile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if openErr != nil {
-			return openErr
-		}
-		_, writeErr := f.Write(data)
-		if err = errors.Join(writeErr, f.Close()); err != nil {
-			return err
-		}
 	}
 	return p.print(out, warnings)
+}
+
+func writeMultisigFile(filename string, data []byte, out io.Writer) error {
+	if filename == stdoutFilenameValue {
+		_, err := out.Write(data)
+		return err
+	}
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 func memberWeight(m transactions.SKMultisigMember) uint64 {
@@ -208,6 +210,10 @@ func readMultisigPolicy(filename string) (multisigPolicy, error) {
 	if !bytes.Equal(protocol.Encode(&ms), data) {
 		return multisigPolicy{}, errors.New("noncanonical policy or trailing bytes")
 	}
+	return decodeMultisigPolicy(ms)
+}
+
+func decodeMultisigPolicy(ms transactions.SaltedKeySig) (multisigPolicy, error) {
 	policy, err := transactions.DecodeSKMultisigPolicy(ms.PublicKey)
 	if err != nil {
 		return multisigPolicy{}, err
@@ -251,6 +257,14 @@ type multisigPlanOptions struct {
 	rekeyed bool
 }
 
+func multisigSlot(index string, members int) (int, error) {
+	i, err := strconv.ParseUint(index, 10, 8)
+	if err != nil || int(i) >= members {
+		return 0, fmt.Errorf("invalid slot %q, want 0 through %d", index, members-1)
+	}
+	return int(i), nil
+}
+
 func parseMultisigPlan(args []string, members []transactions.SKMultisigMember) ([]protocol.SigScheme, error) {
 	schemes := make([]protocol.SigScheme, len(members))
 	byAddress := make(map[basics.Address]protocol.SigScheme)
@@ -259,9 +273,9 @@ func parseMultisigPlan(args []string, members []transactions.SKMultisigMember) (
 		if !ok {
 			return nil, fmt.Errorf("expected SLOT:SCHEME, got %q", arg)
 		}
-		i, err := strconv.ParseUint(index, 10, 8)
-		if err != nil || int(i) >= len(members) {
-			return nil, fmt.Errorf("invalid slot %q, want 0 through %d", index, len(members)-1)
+		i, err := multisigSlot(index, len(members))
+		if err != nil {
+			return nil, err
 		}
 		if schemes[i] != (protocol.SigScheme{}) {
 			return nil, fmt.Errorf("duplicate slot %d", i)
@@ -310,11 +324,17 @@ func runMultisigSaltedPlan(opts multisigPlanOptions, args []string, out io.Write
 	addr := p.envelope.Address()
 	var group []transactions.SignedTxnWithAD
 	if opts.txfile != "" {
-		group, err = readPlanGroup(opts.txfile, addr, opts.rekeyed, proto)
+		group, err = readMultisigGroup(opts.txfile, proto)
 		if err != nil {
 			return err
 		}
 		for i := range group {
+			if group[i].HasSignature() {
+				return fmt.Errorf("transaction %d already has a signature", i)
+			}
+			if err = checkMultisigSender(&group[i].SignedTxn, addr, opts.rekeyed); err != nil {
+				return err
+			}
 			group[i].Lsig.Logic = program
 		}
 	}
@@ -342,15 +362,9 @@ func runMultisigSaltedPlan(opts multisigPlanOptions, args []string, out io.Write
 	}
 	fmt.Fprintf(&report, "Signature cost: %d microAlgos\n", sigFee.Raw)
 	if len(group) > 0 {
-		// SummarizeFees includes pooled program bytes. Add the planned
-		// signatures before rounding the group's total to microAlgos.
-		base, paid, summaryErr := transactions.SummarizeFees(group, proto)
-		if summaryErr != nil {
-			return summaryErr
-		}
-		required, _, overflow := proto.MinFee().FeeForUsage(basics.AddSaturate(base, surcharge), 1e6, 0)
-		if overflow {
-			return errors.New("group fee overflow")
+		required, paid, feeErr := multisigGroupFees(group, proto, surcharge)
+		if feeErr != nil {
+			return feeErr
 		}
 		fmt.Fprintf(&report, "Transactions: %d\nBase fee: %d microAlgos\nRequired fee: %d microAlgos\nSpecified fee: %d microAlgos\n",
 			len(group), required.SubSaturate(sigFee).Raw, required.Raw, paid.Raw)
@@ -360,6 +374,20 @@ func runMultisigSaltedPlan(opts multisigPlanOptions, args []string, out io.Write
 	}
 	_, err = io.WriteString(out, report.String())
 	return err
+}
+
+// Signed proofs are already priced by SummarizeFees. Add any planned
+// signatures before rounding the group's total to microAlgos.
+func multisigGroupFees(group []transactions.SignedTxnWithAD, proto config.ConsensusParams, planned basics.Micros) (basics.MicroAlgos, basics.MicroAlgos, error) {
+	usage, paid, err := transactions.SummarizeFees(group, proto)
+	if err != nil {
+		return basics.MicroAlgos{}, basics.MicroAlgos{}, err
+	}
+	required, _, overflow := proto.MinFee().FeeForUsage(basics.AddSaturate(usage, planned), 1e6, 0)
+	if overflow {
+		return basics.MicroAlgos{}, basics.MicroAlgos{}, errors.New("group fee overflow")
+	}
+	return required, paid, nil
 }
 
 // planCost returns the logical bytes per proof and the group's signature
@@ -390,7 +418,7 @@ func (p multisigPolicy) planCost(proto config.ConsensusParams, schemes []protoco
 	return logicalBytes, total, nil
 }
 
-func readPlanGroup(filename string, addr basics.Address, rekeyed bool, proto config.ConsensusParams) ([]transactions.SignedTxnWithAD, error) {
+func readMultisigGroup(filename string, proto config.ConsensusParams) ([]transactions.SignedTxnWithAD, error) {
 	data, err := readFile(filename)
 	if err != nil {
 		return nil, err
@@ -402,20 +430,15 @@ func readPlanGroup(filename string, addr basics.Address, rekeyed bool, proto con
 			return nil, fmt.Errorf("group exceeds %d transactions", proto.MaxTxGroupSize)
 		}
 		var stxn transactions.SignedTxn
+		start := dec.Consumed()
 		if err = dec.Decode(&stxn); err != nil {
 			return nil, fmt.Errorf("cannot decode transaction %d: %w", len(group), err)
 		}
 		if stxn.Txn.Type == "" || stxn.Txn.Sender.IsZero() {
 			return nil, fmt.Errorf("transaction %d is missing its type or sender", len(group))
 		}
-		if stxn.HasSignature() {
-			return nil, fmt.Errorf("transaction %d already has a signature", len(group))
-		}
-		if stxn.Txn.Sender != addr && !rekeyed {
-			return nil, fmt.Errorf("sender %s is not multisig %s, use --rekeyed for a rekeyed account", stxn.Txn.Sender, addr)
-		}
-		if !stxn.AuthAddr.IsZero() && (stxn.AuthAddr != addr || stxn.AuthAddr == stxn.Txn.Sender) {
-			return nil, fmt.Errorf("invalid authorizer %s for sender %s and multisig %s", stxn.AuthAddr, stxn.Txn.Sender, addr)
+		if !bytes.Equal(protocol.Encode(&stxn), data[start:dec.Consumed()]) {
+			return nil, fmt.Errorf("noncanonical transaction %d", len(group))
 		}
 		group = append(group, stxn.WithAD())
 	}
@@ -426,4 +449,14 @@ func readPlanGroup(filename string, addr basics.Address, rekeyed bool, proto con
 		return nil, err
 	}
 	return group, nil
+}
+
+func checkMultisigSender(stxn *transactions.SignedTxn, addr basics.Address, rekeyed bool) error {
+	if stxn.Txn.Sender != addr && !rekeyed {
+		return fmt.Errorf("sender %s is not multisig %s, use --rekeyed for a rekeyed account", stxn.Txn.Sender, addr)
+	}
+	if !stxn.AuthAddr.IsZero() && (stxn.AuthAddr != addr || stxn.AuthAddr == stxn.Txn.Sender) {
+		return fmt.Errorf("invalid authorizer %s for sender %s and multisig %s", stxn.AuthAddr, stxn.Txn.Sender, addr)
+	}
+	return nil
 }
