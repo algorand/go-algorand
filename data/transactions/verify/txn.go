@@ -280,6 +280,11 @@ func txnGroupBatchPrep(stxs []transactions.SignedTxn, contextHdr *bookkeeping.Bl
 		}
 	}
 
+	// Only the checks above use evalParams. It keeps the stack and scratch space
+	// of every program evaluated for the group reachable, and callers hold on to
+	// groupCtx until the whole batch it belongs to has been verified, so drop it.
+	groupCtx.evalParams = nil
+
 	return groupCtx, nil
 }
 

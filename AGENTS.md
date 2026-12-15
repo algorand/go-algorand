@@ -176,6 +176,9 @@ Reviewers and future maintainers read comments without any of the context of the
 - Tests may use more narrative comments that summarize what the next few lines set up or check, since test code is often harder to follow.
 - Use plain wording and plain ASCII: no emojis, em dashes, or vague labels like "load-bearing".
 
+### Mutexes
+Use `deadlock.Mutex` and `deadlock.RWMutex` from `github.com/algorand/go-deadlock` instead of `sync.Mutex` and `sync.RWMutex`. They behave the same, but builds with deadlock detection enabled report lock-order inversions and locks held too long. CI fails on any `sync` mutex (`algofix -error` in `scripts/travis/codegen_verification.sh`). `make fix` rewrites them, but it does not remove a `sync` import that is no longer used, so write `deadlock` from the start. A struct field that really needs a `sync` mutex can opt out with the tag `algofix:"allow sync.Mutex"`, which covers `sync.RWMutex` as well.
+
 ### Performance Considerations
 - Tracker pattern enables efficient state caching
 - Asynchronous block writing with in-memory queues

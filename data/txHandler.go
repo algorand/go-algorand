@@ -31,6 +31,7 @@ import (
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/config/bounds"
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/pools"
 	"github.com/algorand/go-algorand/data/transactions"
@@ -62,6 +63,9 @@ var transactionMessagesDupRawMsg = metrics.MakeCounter(metrics.TransactionMessag
 var transactionMessagesDupCanonical = metrics.MakeCounter(metrics.TransactionMessagesDupCanonical)
 var transactionMessagesAppLimiterDrop = metrics.MakeCounter(metrics.TransactionMessagesAppLimiterDrop)
 var transactionMessagesBacklogSizeGauge = metrics.MakeGauge(metrics.TransactionMessagesBacklogSize)
+var transactionMessagesP2PWithinRelayLimits = metrics.MakeCounter(metrics.TransactionMessagesP2PWithinRelayLimits)
+var transactionMessagesP2PNotBridgedAppAddress = metrics.MakeCounter(metrics.TransactionMessagesP2PNotBridgedAppAddress)
+var transactionMessagesP2PNotBridgedSender = metrics.MakeCounter(metrics.TransactionMessagesP2PNotBridgedSender)
 
 var transactionGroupTxSyncHandled = metrics.MakeCounter(metrics.TransactionGroupTxSyncHandled)
 var transactionGroupTxSyncRemember = metrics.MakeCounter(metrics.TransactionGroupTxSyncRemember)
@@ -109,6 +113,15 @@ const txBacklogMaxBytes = 1 << 30
 // txBacklogSliceHeaderSize is the size of a []byte slice header in memory.
 const txBacklogSliceHeaderSize = 24
 
+// p2pAppLimiterBacklogFraction is the fraction of TxBacklogSize above which validateIncomingTxMessage consults
+// the app rate limiter, unless TxBacklogAppRateLimitingCongestionPct is lower. Messages received over pubsub
+// hold a backlog entry only while pubsub validates them, so they fill a smaller part of the backlog than
+// websocket messages do.
+var p2pAppLimiterBacklogFraction = basics.NewPercent(1)
+
+// txBacklogSubsigSize is the size of a transactions.MultisigSubsig in memory.
+const txBacklogSubsigSize = 96
+
 // signedTxnSize estimates the memory held by a decoded, canonically encoded transaction.
 // Msgsize counts every fixed-size field and every slice element of the transaction, and at least as many bytes
 // as they take in memory, except for the elements that hold a slice themselves.
@@ -119,7 +132,9 @@ func signedTxnSize(stxn *transactions.SignedTxn) int64 {
 	for pos := range sp.Reveals {
 		n += len(sp.Reveals[pos].SigSlot.Sig.Proof.Path)
 	}
-	return int64(stxn.Msgsize()) + txBacklogSliceHeaderSize*int64(n)
+	// Msgsize counts an empty multisig subsig as one byte.
+	subsigs := len(stxn.Msig.Subsigs) + len(stxn.Lsig.Msig.Subsigs) + len(stxn.Lsig.LMsig.Subsigs)
+	return int64(stxn.Msgsize()) + txBacklogSliceHeaderSize*int64(n) + txBacklogSubsigSize*int64(subsigs)
 }
 
 // TxHandler handles transaction messages
@@ -148,6 +163,13 @@ type TxHandler struct {
 	appLimiterBacklogThreshold int
 	appLimiterCountERLDrops    bool
 
+	// appLimiterP2PBacklogThreshold is the backlog length above which validateIncomingTxMessage consults appLimiter.
+	appLimiterP2PBacklogThreshold int
+
+	// p2pBridgeLimiter is set when net is a HybridRelayer that relays messages. It limits the groups with
+	// application calls relayed from P2P peers that are not in the relay list, see p2pRelayAllowed.
+	p2pBridgeLimiter *p2pBridgeLimiter
+
 	// batchVerifier provides synchronous verification of transaction groups, used only by pubsub validation in validateIncomingTxMessage.
 	batchVerifier verify.TxnGroupBatchSigVerifier
 }
@@ -164,6 +186,9 @@ type TxHandlerOpts struct {
 // HybridRelayer is an interface for relaying p2p transactions to WS network
 type HybridRelayer interface {
 	BridgeP2PToWS(ctx context.Context, tag protocol.Tag, data []byte, wait bool, except network.Peer) error
+	// IsUnlistedP2PPeer reports whether p is a P2P peer whose peer ID is in neither the configured
+	// phonebook nor the DNS bootstrap records.
+	IsUnlistedP2PPeer(p network.Peer) bool
 }
 
 // MakeTxHandler makes a new handler for transaction messages
@@ -234,8 +259,15 @@ func MakeTxHandler(opts TxHandlerOpts) (*TxHandler, error) {
 			)
 			// set appLimiter triggering threshold at TxBacklogAppRateLimitingCongestionPct (current default is 10) percent of the base backlog size
 			handler.appLimiterBacklogThreshold = int(float64(opts.Config.TxBacklogSize) * float64(opts.Config.TxBacklogAppRateLimitingCongestionPct) / 100)
+			p2pThreshold, _ := p2pAppLimiterBacklogFraction.Divvy(uint64(opts.Config.TxBacklogSize))
+			handler.appLimiterP2PBacklogThreshold = min(handler.appLimiterBacklogThreshold, int(p2pThreshold))
 			handler.appLimiterCountERLDrops = opts.Config.TxBacklogAppRateLimitingCountERLDrops
 		}
+	}
+
+	// a node that does not relay messages has no websocket peers to relay to, and must keep forwarding over P2P
+	if _, ok := opts.Net.(HybridRelayer); ok && (opts.Config.IsListenServer() || opts.Config.ForceRelayMessages) {
+		handler.p2pBridgeLimiter = makeP2PBridgeLimiter()
 	}
 
 	// prepare the batch processor for pubsub synchronous verification
@@ -524,8 +556,27 @@ func (handler *TxHandler) postProcessCheckedTxn(wi *txBacklogMsg) {
 	if err != nil {
 		logging.Base().Infof("unable to pin transaction: %v", err)
 	}
-	// if in synchronous mode, signal the completion of the operation
+
+	// The relay limits are decided here for both pubsub and gossip-stream messages, so that a relay policy
+	// has one call site whichever way the group arrived.
+	hybridNet, isHybrid := handler.net.(HybridRelayer)
+	if isHybrid && !handler.p2pRelayAllowed(hybridNet, verifiedTxGroup, wi.rawmsg.Sender) {
+		// The group stays in the pool. On the synchronous (pubsub) path, Ignore also keeps pubsub from
+		// forwarding it: a relay in the relay list that received it from this node would relay it to
+		// websocket peers without a limit.
+		if wi.syncCh != nil {
+			wi.syncCh <- network.Ignore
+		}
+		return
+	}
+
 	if wi.syncCh != nil {
+		// pubsub forwards the message to P2P peers once the validator accepts it, so only the websocket
+		// side is left to relay to
+		if isHybrid {
+			// validateIncomingTxMessage queues only messages whose rawmsg.Data is the canonical encoding of the group
+			_ = hybridNet.BridgeP2PToWS(handler.ctx, protocol.TxnTag, wi.rawmsg.Data, false, wi.rawmsg.Sender)
+		}
 		wi.syncCh <- network.Accept
 		return
 	}
@@ -815,10 +866,11 @@ func (handler *TxHandler) incomingTxGroupCanonicalDedup(unverifiedTxGroup []tran
 }
 
 // incomingTxGroupAppRateLimit checks if the sender is rate limited by the per-application rate limiter.
-func (handler *TxHandler) incomingTxGroupAppRateLimit(unverifiedTxGroup []transactions.SignedTxn, sender network.DisconnectableAddressablePeer) bool {
+// The limiter is consulted only while the backlog holds more than backlogThreshold messages.
+func (handler *TxHandler) incomingTxGroupAppRateLimit(unverifiedTxGroup []transactions.SignedTxn, sender network.DisconnectableAddressablePeer, backlogThreshold int) bool {
 	// rate limit per application in a group. Limiting any app in a group drops the entire message.
 	if handler.appLimiter != nil {
-		congestedARL := len(handler.backlogQueue) > handler.appLimiterBacklogThreshold
+		congestedARL := len(handler.backlogQueue) > backlogThreshold
 		if congestedARL && handler.appLimiter.shouldDrop(unverifiedTxGroup, sender.RoutingAddr()) {
 			transactionMessagesAppLimiterDrop.Inc(nil)
 			return true
@@ -857,7 +909,7 @@ func (handler *TxHandler) processIncomingTxn(rawmsg network.IncomingMessage) net
 		if handler.appLimiterCountERLDrops {
 			// decode and let ARL count this txgroup, even though ERL is dropping it
 			if unverifiedTxGroup, _, invalid := decodeMsg(rawmsg.Data); !invalid {
-				handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender)
+				handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender, handler.appLimiterBacklogThreshold)
 			}
 		}
 		// this TX message was rate-limited by ERL
@@ -883,7 +935,7 @@ func (handler *TxHandler) processIncomingTxn(rawmsg network.IncomingMessage) net
 		return network.OutgoingMessage{Action: network.Ignore}
 	}
 
-	if handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender) {
+	if handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender, handler.appLimiterBacklogThreshold) {
 		return network.OutgoingMessage{Action: network.Ignore}
 	}
 
@@ -925,7 +977,7 @@ func (handler *TxHandler) validateIncomingTxMessage(rawmsg network.IncomingMessa
 		return network.OutgoingMessage{Action: network.Ignore}
 	}
 
-	if handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender) {
+	if handler.incomingTxGroupAppRateLimit(unverifiedTxGroup, rawmsg.Sender, handler.appLimiterP2PBacklogThreshold) {
 		return network.OutgoingMessage{Action: network.Ignore}
 	}
 
@@ -954,14 +1006,31 @@ func (handler *TxHandler) validateIncomingTxMessage(rawmsg network.IncomingMessa
 		action = network.Ignore
 	}
 
-	if hybridNet, ok := handler.net.(HybridRelayer); ok && action == network.Accept {
-		// rawmsg.Data is the canonical encoding of the group, checked above
-		_ = hybridNet.BridgeP2PToWS(handler.ctx, protocol.TxnTag, rawmsg.Data, false, wi.rawmsg.Sender)
-	}
-
+	// postProcessCheckedTxn has already applied the relay limits and bridged an accepted group to websocket peers
 	return network.OutgoingMessage{
 		Action: action,
 	}
+}
+
+// p2pRelayAllowed reports whether the hybrid relay may relay txgroup, which the pool has accepted from sender.
+// It is false only for a group with an application call from a P2P peer that is not in the relay list, when
+// p2pBridgeLimiter has already counted its limit of groups calling one of the group's applications from the
+// peer's routing address, or of groups from one of the group's senders, within p2pBridgeWindow.
+func (handler *TxHandler) p2pRelayAllowed(hybridNet HybridRelayer, txgroup []transactions.SignedTxn, sender network.DisconnectableAddressablePeer) bool {
+	if handler.p2pBridgeLimiter == nil || sender == nil || !hybridNet.IsUnlistedP2PPeer(sender) {
+		return true
+	}
+	switch handler.p2pBridgeLimiter.check(txgroup, sender.RoutingAddr(), time.Now().UnixNano()) {
+	case p2pBridgeAllowed:
+		transactionMessagesP2PWithinRelayLimits.Inc(nil)
+	case p2pBridgeAppAddressLimited:
+		transactionMessagesP2PNotBridgedAppAddress.Inc(nil)
+		return false
+	case p2pBridgeSenderLimited:
+		transactionMessagesP2PNotBridgedSender.Inc(nil)
+		return false
+	}
+	return true
 }
 
 var errBackLogFullLocal = errors.New("backlog full")
