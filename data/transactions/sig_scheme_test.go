@@ -35,14 +35,15 @@ func TestSigSchemesMatchTestSchemes(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	// SigSchemeTests holds the signing schemes, so it lacks only ls.
-	require.Len(t, sigSchemes, len(basics_testing.SigSchemeTests)+1)
+	// SigSchemeTests holds the signing schemes. ls and ms have no signing key.
+	require.Len(t, sigSchemes, len(basics_testing.SigSchemeTests)+2)
 	for _, ts := range basics_testing.SigSchemeTests {
 		require.True(t, SigSchemeSupported(ts.Scheme), ts.Name)
 	}
 	require.True(t, SigSchemeSupported(protocol.SigSchemeLogicSig))
+	require.True(t, SigSchemeSupported(protocol.SigSchemeMultisig))
 	for tag, s := range sigSchemes {
-		if tag == protocol.SigSchemeLogicSig {
+		if tag == protocol.SigSchemeLogicSig || tag == protocol.SigSchemeMultisig {
 			require.Nil(t, s.verifier)
 		} else {
 			require.NotNil(t, s.verifier, tag)
@@ -103,6 +104,7 @@ func TestSigCostFees(t *testing.T) {
 		protocol.SigSchemeSecp256k1:  13_300,
 		protocol.SigSchemeSecp256r1:  53_800,
 		protocol.SigSchemeLogicSig:   0,
+		protocol.SigSchemeMultisig:   0, // The tag alone has no cost.
 	}
 	for scheme := range sigSchemes {
 		require.Contains(t, expected, scheme)
@@ -113,6 +115,8 @@ func TestSigCostFees(t *testing.T) {
 	_, ok := SigSchemeCost(future, unknown)
 	require.False(t, ok)
 	_, ok = SigSchemeCost(future, protocol.SigSchemeLogicSig)
+	require.False(t, ok)
+	_, ok = SigSchemeCost(future, protocol.SigSchemeMultisig)
 	require.False(t, ok)
 
 	// The version selects the pricing model independently of either rate.

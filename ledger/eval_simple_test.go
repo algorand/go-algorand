@@ -1622,6 +1622,65 @@ func TestRekeying(t *testing.T) {
 	// TODO: More tests
 }
 
+func TestSKMultisigBlock(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// Repeating a member fills the largest all-Ed25519 policy with every
+	// position signed. The proof alone exceeds the old decoder limit.
+	const n = 198
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	policy := transactions.SKMultisigPolicy{
+		Version: transactions.SKMultisigVersion, Threshold: n,
+		Members: slices.Repeat([]transactions.SKMultisigMember{{Address: ed.Address}}, n),
+	}
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeMultisig, pk)
+	require.NoError(t, err)
+	sign := func(msg crypto.Hashable) transactions.SaltedKeySig {
+		t.Helper()
+		sig, err := ed.Signer.Sign(msg)
+		require.NoError(t, err)
+		slot := transactions.SaltedKeySig{Scheme: ed.Scheme, Salt: ed.Salt, PublicKey: ed.PublicKey, Signature: sig}
+		proof, err := transactions.EncodeSKMultisigProof(slices.Repeat([]transactions.SaltedKeySig{slot}, n))
+		require.NoError(t, err)
+		require.Greater(t, len(proof), 17_280)
+		return transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: pk, Signature: proof}
+	}
+
+	genesis, addrs, _ := ledgertesting.GenesisWithProto(1, protocol.ConsensusFuture)
+	const balance = 500_000 // Below one reward unit.
+	genesis.Accounts[root] = basics.AccountData{MicroAlgos: basics.MicroAlgos{Raw: balance}}
+	l, err := OpenLedger(logging.TestingLog(t), t.Name(), true, genesis, config.GetDefaultLocal())
+	require.NoError(t, err)
+	defer l.Close()
+
+	pay := txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: addrs[0], Amount: 1,
+		Fee: 25_000, FirstValid: 1, LastValid: 1, GenesisHash: l.GenesisHash()}
+	direct := pay.SignedTxn()
+	direct.SKsig = sign(direct.Txn)
+	pay.Amount = 2
+	delegated := pay.SignedTxn()
+	delegated.Lsig.Logic = logic.MustAssemble("#pragma version 2\nint 1")
+	delegated.Lsig.SKsig = sign(logic.SKsigDelegatedProgram{Addr: root, Program: delegated.Lsig.Logic})
+
+	block := bookkeeping.MakeBlock(genesis.Block.BlockHeader)
+	eval, err := l.StartEvaluator(block.BlockHeader, 2, 0, nil)
+	require.NoError(t, err)
+	require.NoError(t, eval.TransactionGroup(direct.WithAD()))
+	require.NoError(t, eval.TransactionGroup(delegated.WithAD()))
+	unfinished, err := eval.GenerateBlock(nil)
+	require.NoError(t, err)
+	block = unfinished.FinishBlock(committee.Seed{1}, basics.Address{1}, false)
+	var decoded bookkeeping.Block
+	require.NoError(t, protocol.Decode(protocol.Encode(&block), &decoded))
+	require.NoError(t, l.appendUnvalidated(decoded))
+	account, _, _, err := l.LookupLatest(root)
+	require.NoError(t, err)
+	require.EqualValues(t, balance-2*25_000-3, account.MicroAlgos.Raw)
+}
+
 func signSaltedKeyRekeyTestTxn(t *testing.T, acct basics_testing.SaltedKeySigTestAccount, txn transactions.Transaction, authAddr basics.Address) transactions.SignedTxn {
 	t.Helper()
 

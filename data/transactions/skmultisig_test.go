@@ -166,6 +166,20 @@ func TestSKMultisigProofBounds(t *testing.T) {
 	_, err = DecodeSKMultisigProof(sig, 3)
 	require.NoError(t, err)
 
+	// The outer decoder sees opaque bytes before it knows the scheme.
+	ms := SaltedKeySig{Scheme: protocol.SigSchemeMultisig, PublicKey: make([]byte, 10_209), Signature: sig}
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.NoError(t, ms.ValidateEnvelope(proto, ms.Address()))
+	var decoded SaltedKeySig
+	require.NoError(t, protocol.Decode(protocol.Encode(&ms), &decoded))
+	require.Equal(t, ms, decoded)
+	ms.Signature = append(sig, 1)
+	require.Error(t, protocol.Decode(protocol.Encode(&ms), &decoded))
+	ms.Signature = sig
+	ms.PublicKey = append(ms.PublicKey, 1)
+	require.NoError(t, protocol.Decode(protocol.Encode(&ms), &decoded))
+	require.ErrorIs(t, ms.ValidateEnvelope(proto, ms.Address()), errSaltedKeySigTooLarge)
+
 	slots[2].Signature = append(slots[2].Signature, 1)
 	_, err = EncodeSKMultisigProof(slots)
 	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
@@ -187,7 +201,6 @@ func TestSKMultisigCost(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxSKMultisigBytes = 27050
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024).sksig
 	policy := SKMultisigPolicy{Version: 1, Threshold: 2, Members: []SKMultisigMember{{}, {ExtraWeight: 1}, {}}}
@@ -235,7 +248,6 @@ func TestSKMultisigMemberSchemes(t *testing.T) {
 			plan := []protocol.SigScheme{slot.Scheme}
 			ms := makeTestSKMultisig(t, policy, []SaltedKeySig{slot})
 			disabled := f.protoWithSchemeDisabled(t)
-			disabled.MaxSKMultisigBytes = 27050
 			_, err := SKMultisigPlanCost(disabled, ms.PublicKey, plan)
 			require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
 			_, _, err = ms.checkSKMultisig(disabled)
@@ -275,7 +287,7 @@ func TestSKMultisigLogicalSize(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxSKMultisigBytes = 27050
+	require.Equal(t, 27_050, proto.MaxSKMultisigBytes)
 	f1 := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeFalcon1024).sksig
 	slots := make([]SaltedKeySig, 33)
 	for i := range slots[:8] {
@@ -299,7 +311,6 @@ func TestSKMultisigInvalidSelection(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxSKMultisigBytes = 27050
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	policy := SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]SKMultisigMember, 2)}
 	// The first member meets the threshold. Every additional slot must still be valid.
@@ -358,7 +369,7 @@ func TestSKMultisigCostBounds(t *testing.T) {
 	_, _, err = ms.checkSKMultisig(proto)
 	require.ErrorContains(t, err, "policy")
 
-	proto.MaxSKMultisigBytes = 27050
+	proto = config.Consensus[protocol.ConsensusFuture]
 	proto.SigCostVersion = 0
 	_, err = SKMultisigPlanCost(proto, pk, plan)
 	require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
@@ -369,7 +380,6 @@ func TestSKMultisigFeeFactor(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxSKMultisigBytes = 27050
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024).sksig
 	policy := SKMultisigPolicy{Version: 1, Threshold: 2, Members: make([]SKMultisigMember, 3)}
@@ -453,7 +463,6 @@ func TestSKMultisigVerify(t *testing.T) {
 	require.NoError(t, err)
 	f1.sksig.Signature = sig
 	proto := ed.proto
-	proto.MaxSKMultisigBytes = 27050
 	policy := SKMultisigPolicy{Version: 1, Threshold: 2, Members: []SKMultisigMember{
 		{Address: ed.authorizer}, {}, {Address: f1.authorizer}, {Address: ed.authorizer},
 	}}
@@ -502,7 +511,7 @@ func TestSKMultisigVerify(t *testing.T) {
 	reject(makeTestSKMultisig(t, policy, []SaltedKeySig{ed.sksig, {}, {}, {}}), "threshold")
 	proto.MaxSKMultisigBytes = 3500
 	reject(ms, "logical bytes")
-	proto.MaxSKMultisigBytes = 27050
+	proto = ed.proto
 	proto.EnablePQSchemeFalcon1024 = false
 	reject(ms, ErrSigSchemeNotEnabled.Error())
 	proto.EnablePQSchemeFalcon1024 = true

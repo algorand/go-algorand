@@ -35,12 +35,8 @@ import (
 func TestSKMultisigTransactions(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	// Register a test protocol without changing the shipped versions.
-	const version protocol.ConsensusVersion = "test-sksig-ms"
-	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxSKMultisigBytes = 27050
-	config.Consensus[version] = proto
-	defer delete(config.Consensus, version)
+	const version = protocol.ConsensusFuture
+	proto := config.Consensus[version]
 	hdr := createDummyBlockHeader(version)
 	ledger := &DummyLedgerForSignature{}
 
@@ -79,6 +75,9 @@ func TestSKMultisigTransactions(t *testing.T) {
 		_, err := TxnGroup(group, &hdr, cache, ledger)
 		require.NoError(t, err)
 		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
+		old := createDummyBlockHeader(protocol.ConsensusV43)
+		_, err = TxnGroup(group, &old, cache, ledger)
+		require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 
 		// Changing just the selection preserves the transaction ID.
 		other := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, blank, blank, f1)}}
@@ -96,6 +95,16 @@ func TestSKMultisigTransactions(t *testing.T) {
 			require.Equal(t, tc.enqueued, batch.GetNumberOfEnqueuedSignatures())
 			require.NoError(t, batch.Verify())
 		}
+	})
+
+	t.Run("noncanonical proof in a canonical transaction", func(t *testing.T) {
+		p := proof(t, ed, blank, blank)
+		// Encode the 255 slots with an array32 header instead of array16.
+		p.Signature = append([]byte{0xdd, 0, 0, 0, 255}, p.Signature[3:]...)
+		stx := transactions.SignedTxn{Txn: txn, SKsig: p}
+		var decoded transactions.SignedTxn
+		require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
+		require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), "noncanonical ms proof")
 	})
 
 	t.Run("delegation", func(t *testing.T) {
@@ -116,6 +125,9 @@ func TestSKMultisigTransactions(t *testing.T) {
 		_, err = TxnGroup(group, &hdr, cache, ledger)
 		require.NoError(t, err)
 		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
+		old := createDummyBlockHeader(protocol.ConsensusV43)
+		_, err = TxnGroup(group, &old, cache, ledger)
+		require.ErrorIs(t, err, transactions.ErrSigSchemeNotEnabled)
 
 		msg.Addr = edAddr
 		a.Signature, err = edSigner.Sign(msg)
@@ -189,4 +201,35 @@ func TestSKMultisigTransactions(t *testing.T) {
 		require.ErrorIs(t, errs[5], crypto.ErrBatchHasFailedSigs)
 		require.NoError(t, errs[6])
 	})
+}
+
+func TestSKMultisigLegacyBounds(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for version, proto := range config.Consensus {
+		if version != protocol.ConsensusFuture {
+			require.Zero(t, proto.MaxSKMultisigBytes, version)
+			require.False(t, transactions.SigSchemeEnabled(proto, protocol.SigSchemeMultisig), version)
+		}
+	}
+
+	// v41 ignores the nested envelope without a program. The old decoder
+	// still enforced the same signature limit on both carriers.
+	hdr := createDummyBlockHeader(protocol.ConsensusV41)
+	_, group, _, _ := generateTestObjects(1, 1, 0, 0)
+	signed := group[0]
+	ms := transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Signature: make([]byte, 17_280)}
+	signed.Lsig.SKsig = ms
+	require.NoError(t, verifyTxnGroup([]transactions.SignedTxn{signed}, &hdr))
+
+	ms.Signature = append(ms.Signature, 0)
+	signed.Lsig.SKsig = ms
+	for _, stxn := range []transactions.SignedTxn{signed, {Txn: signed.Txn, SKsig: ms}} {
+		var decoded transactions.SignedTxn
+		require.NoError(t, protocol.Decode(protocol.Encode(&stxn), &decoded))
+		err := verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr)
+		require.ErrorContains(t, err, "exceeds 17280 bytes")
+		requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+	}
 }

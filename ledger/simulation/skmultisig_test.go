@@ -21,7 +21,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
@@ -37,12 +36,6 @@ import (
 func TestSKMultisigFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	// PrepareSimulatorTest creates a ledger running ConsensusFuture.
-	original := config.Consensus[protocol.ConsensusFuture]
-	proto := original
-	proto.MaxSKMultisigBytes = 27050
-	config.Consensus[protocol.ConsensusFuture] = proto
-	defer func() { config.Consensus[protocol.ConsensusFuture] = original }()
 	env := simulationtesting.PrepareSimulatorTest(t)
 	defer env.Close()
 
