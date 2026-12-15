@@ -24,6 +24,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/msgp/msgp"
+
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -169,6 +171,8 @@ func TestSKMultisigProofBounds(t *testing.T) {
 	// The outer decoder sees opaque bytes before it knows the scheme.
 	ms := SaltedKeySig{Scheme: protocol.SigSchemeMultisig, PublicKey: make([]byte, 10_209), Signature: sig}
 	proto := config.Consensus[protocol.ConsensusFuture]
+	require.ErrorContains(t, ms.ValidateEnvelope(proto, ms.Address()), "policy version")
+	ms.PublicKey[0], ms.PublicKey[8] = SKMultisigVersion, 1 // threshold one
 	require.NoError(t, ms.ValidateEnvelope(proto, ms.Address()))
 	var decoded SaltedKeySig
 	require.NoError(t, protocol.Decode(protocol.Encode(&ms), &decoded))
@@ -185,6 +189,12 @@ func TestSKMultisigProofBounds(t *testing.T) {
 	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
 	_, err = DecodeSKMultisigProof(append(sig, 1), 3)
 	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
+
+	// SignedTxn.WellFormed caps protocols without ms at the ls bound.
+	require.Equal(t, 17_280, sigSchemes[protocol.SigSchemeLogicSig].maxSignatureSize())
+	// Any selection within the byte cap fits the ms bound.
+	framing := msgp.ArrayHeaderSize + maxMultisig*(&SaltedKeySig{}).Msgsize()
+	require.LessOrEqual(t, proto.MaxSKMultisigBytes+framing, maxSKMultisigSignatureSize)
 }
 
 func makeTestSKMultisig(t *testing.T, policy SKMultisigPolicy, slots []SaltedKeySig) SaltedKeySig {

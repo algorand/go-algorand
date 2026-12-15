@@ -1299,7 +1299,7 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 
 	evalParams, err := logic.NewAppEvalParams(txgroup, &eval.proto, &eval.specials)
 	if err != nil {
-		return err
+		return &ledgercore.TxGroupMalformedError{Msg: err.Error(), Reason: ledgercore.TxGroupErrorReasonInvalidFee}
 	}
 	// Settle against the same selection that funded the group's app credit.
 	usage, feesPaid := evalParams.GroupUsage, evalParams.GroupFeesPaid

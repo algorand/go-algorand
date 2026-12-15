@@ -295,6 +295,9 @@ func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
 	err = eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...)
 	require.ErrorContains(t, err, "transaction 1 fee")
 	require.ErrorContains(t, err, "logical bytes")
+	var groupErr *ledgercore.TxGroupMalformedError
+	require.ErrorAs(t, err, &groupErr)
+	require.Equal(t, ledgercore.TxGroupErrorReasonInvalidFee, groupErr.Reason)
 	require.Empty(t, tracer.Events)
 	require.Empty(t, eval.block.Payset)
 
