@@ -409,6 +409,8 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 	for accountsAdjusted > 0 {
 		accountsAdjusted = 0
 		adjStart := time.Now()
+		// sent maps the payments of this pass to the accounts they fund.
+		sent := make(map[transactions.Txid]string)
 		for addr, acct := range pps.accounts {
 			if addr == pps.cfg.SrcAccount {
 				continue
@@ -440,6 +442,7 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 				return err
 			}
 			srcFunds -= tx.Fee.Raw
+			sent[tx.ID()] = addr
 			accountsAdjusted++
 			if !pps.cfg.Quiet {
 				fmt.Printf("account balance for key %s will be %d\n", addr, minFund)
@@ -449,18 +452,74 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 		}
 		pps.accounts[pps.cfg.SrcAccount].setBalance(srcFunds)
 		waitStart := time.Now()
-		// wait until all the above transactions are sent, or that we have no more transactions
-		// in our pending transaction pool coming from the source account.
-		err = waitPendingTransactions([]string{pps.cfg.SrcAccount}, client)
-		if err != nil {
-			return err
+		pending, waitErr := waitFundingTransactions(client, pps.cfg.SrcAccount, sent)
+		if waitErr != nil {
+			return waitErr
 		}
 		waitStop := time.Now()
 		if !pps.cfg.Quiet {
 			fmt.Printf("%d sent (%s); waited %s\n", accountsAdjusted, waitStart.Sub(adjStart).String(), waitStop.Sub(waitStart).String())
 		}
+		if pending > 0 {
+			fmt.Printf("%d of %d funding payments still pending after %d rounds; funding their accounts again if short\n", pending, len(sent), fundingWaitRounds)
+		}
+		// A payment can leave the pool without being committed, or still be
+		// pending, so the balances set above are re-read, and the next pass
+		// funds the accounts that are short.
+		for _, addr := range sent {
+			balance, balanceErr := client.GetBalance(addr)
+			if balanceErr != nil {
+				return balanceErr
+			}
+			pps.accounts[addr].setBalance(balance)
+		}
 	}
 	return err
+}
+
+// fundingWaitRounds bounds how long fundAccounts waits for its payments to
+// leave the transaction pool.
+const fundingWaitRounds = 10
+
+// waitFundingTransactions waits until none of the transactions in sent is in
+// the node's transaction pool, or until fundingWaitRounds rounds have passed,
+// and returns how many are still there. Other pingpong processes on the node
+// may send from the same source account, so only sent is waited for. The
+// network can drop a payment after this node accepted it, and nothing sends it
+// again, so it stays in this node's pool until its last valid round.
+func waitFundingTransactions(client *libgoal.Client, src string, sent map[transactions.Txid]string) (int, error) {
+	if len(sent) == 0 {
+		return 0, nil
+	}
+	status, err := client.Status()
+	if err != nil {
+		return 0, err
+	}
+	deadline := status.LastRound + fundingWaitRounds
+	for {
+		pendingTxns, err := client.GetParsedPendingTransactionsByAddress(src, 0)
+		if err != nil {
+			fmt.Printf("failed to check pending transaction pool status : %v\n", err)
+			return 0, err
+		}
+		pending := 0
+		for _, stxn := range pendingTxns.TopTransactions {
+			if _, ok := sent[stxn.ID()]; ok {
+				pending++
+			}
+		}
+		if pending == 0 {
+			return 0, nil
+		}
+		status, err = client.Status()
+		if err != nil {
+			return pending, err
+		}
+		if status.LastRound >= deadline {
+			return pending, nil
+		}
+		waitForNextRoundOrSleep(client, 500*time.Millisecond)
+	}
 }
 
 func (pps *WorkerState) sendPaymentFromSourceAccount(client *libgoal.Client, to string, fee, amount uint64, srcAcct *pingPongAccount) (transactions.Transaction, error) {
