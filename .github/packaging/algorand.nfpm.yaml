@@ -5,11 +5,12 @@
 # Required environment variables:
 #   VERSION         - Package version (e.g., 4.5.0)
 #   CHANNEL         - Release channel (stable, beta, nightly, dev)
-#   PKG_NAME        - Package name: "algorand" for most channels, "algorand-beta" for beta
+#   PKG_NAME        - Package name: "algorand" for stable, "algorand-<channel>" otherwise
 #   DEFAULTNETWORK  - Default genesis network (mainnet, betanet, devnet)
 #   BINDIR              - Directory containing built binaries
-#   CONFLICTS_PKG_NAME  - The opposite channel variant to conflict with
-#                         (e.g., "algorand-beta" when building "algorand", and vice versa)
+#   CONFLICTS_PKG_NAME_1..3 - The other three channels' package names
+#
+# package-names.sh sets the package name variables.
 
 name: ${PKG_NAME}
 arch: ${GOARCH}
@@ -30,9 +31,13 @@ depends:
 recommends:
   - unattended-upgrades
 replaces:
-  - ${CONFLICTS_PKG_NAME}
+  - ${CONFLICTS_PKG_NAME_1}
+  - ${CONFLICTS_PKG_NAME_2}
+  - ${CONFLICTS_PKG_NAME_3}
 conflicts:
-  - ${CONFLICTS_PKG_NAME}
+  - ${CONFLICTS_PKG_NAME_1}
+  - ${CONFLICTS_PKG_NAME_2}
+  - ${CONFLICTS_PKG_NAME_3}
 
 contents:
   # Main binaries (expand: true required for env var expansion in src/dst)

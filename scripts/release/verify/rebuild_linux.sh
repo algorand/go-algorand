@@ -93,11 +93,7 @@ make libsodium > /w/out/build.log 2>&1
 make ci-build >> /w/out/build.log 2>&1
 GOTOOLCHAIN=local go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION} >> /w/out/build.log 2>&1
 export GOARCH=${ARCH}
-if [ "${CHANNEL}" = beta ]; then
-    export PKG_NAME=algorand-beta DEVTOOLS_PKG_NAME=algorand-devtools-beta CONFLICTS_PKG_NAME=algorand CONFLICTS_DEVTOOLS_PKG_NAME=algorand-devtools
-else
-    export PKG_NAME=algorand DEVTOOLS_PKG_NAME=algorand-devtools CONFLICTS_PKG_NAME=algorand-beta CONFLICTS_DEVTOOLS_PKG_NAME=algorand-devtools-beta
-fi
+export \$(.github/packaging/package-names.sh "${CHANNEL}")
 export BINDIR=\$(cd "\$(find tmp/node_pkgs -type d -name bin | head -1)" && pwd)
 export TOOLSDIR=\$(cd "\$(find tmp/node_pkgs -type d -name tools | head -1)" && pwd)
 bash /w/steps/generate_debian_copyright_file.sh

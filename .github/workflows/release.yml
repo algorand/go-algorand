@@ -276,26 +276,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
 
       - name: Compute package names
-        id: pkgname
-        run: |
-          # Only beta channel uses algorand-beta, others use algorand
-          if [ "$CHANNEL" = "beta" ]; then
-            PKG_NAME="algorand-beta"
-            DEVTOOLS_PKG_NAME="algorand-devtools-beta"
-            CONFLICTS_PKG_NAME="algorand"
-            CONFLICTS_DEVTOOLS_PKG_NAME="algorand-devtools"
-          else
-            PKG_NAME="algorand"
-            DEVTOOLS_PKG_NAME="algorand-devtools"
-            CONFLICTS_PKG_NAME="algorand-beta"
-            CONFLICTS_DEVTOOLS_PKG_NAME="algorand-devtools-beta"
-          fi
-          echo "pkg_name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "devtools_pkg_name=${DEVTOOLS_PKG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "conflicts_pkg_name=${CONFLICTS_PKG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "conflicts_devtools_pkg_name=${CONFLICTS_DEVTOOLS_PKG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Package name: ${PKG_NAME}"
-          echo "Devtools package name: ${DEVTOOLS_PKG_NAME}"
+        run: .github/packaging/package-names.sh "$CHANNEL" | tee -a "$GITHUB_ENV"
 
       - name: Locate binaries
         id: binaries
@@ -361,10 +342,6 @@ jobs:
           BINDIR: ${{ steps.binaries.outputs.bindir }}
           TOOLSDIR: ${{ steps.binaries.outputs.toolsdir }}
           SRCDIR: ${{ github.workspace }}
-          PKG_NAME: ${{ steps.pkgname.outputs.pkg_name }}
-          DEVTOOLS_PKG_NAME: ${{ steps.pkgname.outputs.devtools_pkg_name }}
-          CONFLICTS_PKG_NAME: ${{ steps.pkgname.outputs.conflicts_pkg_name }}
-          CONFLICTS_DEVTOOLS_PKG_NAME: ${{ steps.pkgname.outputs.conflicts_devtools_pkg_name }}
         run: |
           mkdir -p dist
 
@@ -388,10 +365,6 @@ jobs:
           BINDIR: ${{ steps.binaries.outputs.bindir }}
           TOOLSDIR: ${{ steps.binaries.outputs.toolsdir }}
           SRCDIR: ${{ github.workspace }}
-          PKG_NAME: ${{ steps.pkgname.outputs.pkg_name }}
-          DEVTOOLS_PKG_NAME: ${{ steps.pkgname.outputs.devtools_pkg_name }}
-          CONFLICTS_PKG_NAME: ${{ steps.pkgname.outputs.conflicts_pkg_name }}
-          CONFLICTS_DEVTOOLS_PKG_NAME: ${{ steps.pkgname.outputs.conflicts_devtools_pkg_name }}
         run: |
           # Build main algorand package
           nfpm pkg \
@@ -514,29 +487,24 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
+      - name: Checkout package name script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/packaging/package-names.sh
+          sparse-checkout-cone-mode: false
+
       - name: Download packages
         uses: actions/download-artifact@v7
         with:
           name: packages-linux-${{ matrix.arch }}
           path: packages/
 
-      - name: Compute package name
-        id: pkgname
-        run: |
-          if [ "$CHANNEL" = "beta" ]; then
-            PKG_NAME="algorand-beta"
-            DEVTOOLS_PKG_NAME="algorand-devtools-beta"
-          else
-            PKG_NAME="algorand"
-            DEVTOOLS_PKG_NAME="algorand-devtools"
-          fi
-          echo "pkg_name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "devtools_pkg_name=${DEVTOOLS_PKG_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Compute package names
+        run: .github/packaging/package-names.sh "$CHANNEL" | tee -a "$GITHUB_ENV"
 
       - name: Test Debian package installation
         if: matrix.pkg_type == 'deb'
         run: |
-          PKG_NAME="${{ steps.pkgname.outputs.pkg_name }}"
           DEB_FILE="packages/algorand_${CHANNEL}_linux-${{ matrix.arch }}_${VERSION}.deb"
 
           echo "Testing: ${DEB_FILE}"
@@ -546,8 +514,22 @@ jobs:
             set -e
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
+
+            # Install an empty stand-in for another channel's package, which
+            # installing this channel's package must replace.
+            mkdir -p /tmp/other/DEBIAN
+            printf 'Package: %s\\nVersion: 0.0.1\\nArchitecture: all\\nMaintainer: test <test@localhost>\\nDescription: other channel stand-in\\n' ${CONFLICTS_PKG_NAME_1} > /tmp/other/DEBIAN/control
+            dpkg-deb --build /tmp/other /tmp/other.deb
+            dpkg -i /tmp/other.deb
+
             # Use --no-install-recommends to skip unattended-upgrades (pulls in systemd-resolved which fails in containers)
             apt-get install -y --no-install-recommends /packages/algorand_${CHANNEL}_linux-${{ matrix.arch }}_${VERSION}.deb
+
+            # Verify the package name and that it replaced the other channel's package
+            test \"\$(dpkg-query -W -f='\${db:Status-Abbrev}' ${PKG_NAME})\" = 'ii '
+            if dpkg-query -W -f='\${db:Status-Abbrev}' ${CONFLICTS_PKG_NAME_1} 2>/dev/null | grep -q '^ii'; then
+              echo '${CONFLICTS_PKG_NAME_1} is still installed'; exit 1
+            fi
 
             # Verify binaries are installed
             command -v algod
@@ -578,8 +560,6 @@ jobs:
       - name: Test RPM package installation
         if: matrix.pkg_type == 'rpm'
         run: |
-          PKG_NAME="${{ steps.pkgname.outputs.pkg_name }}"
-          DEVTOOLS_PKG_NAME="${{ steps.pkgname.outputs.devtools_pkg_name }}"
           RPM_ARCH="${{ matrix.arch == 'amd64' && 'x86_64' || 'aarch64' }}"
           RPM_FILE="packages/${PKG_NAME}-${VERSION}-1.${RPM_ARCH}.rpm"
 
