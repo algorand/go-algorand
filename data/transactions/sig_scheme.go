@@ -39,8 +39,7 @@ var (
 
 // sigScheme is everything the protocol knows about one SaltedKeySig scheme.
 type sigScheme struct {
-	// verifier checks the scheme's signature bytes. It is nil for ls, which
-	// authorizes by evaluating a program, so callers must ask IsLogicSig first.
+	// verifier is nil for ls (program evaluation) and ms (member verification).
 	verifier crypto.SigSchemeVerifier
 
 	// enabled reports the consensus parameter that turns the scheme on. The
@@ -55,7 +54,7 @@ type sigScheme struct {
 	fee basics.Micros
 
 	// opBudget is the AVM opcode budget a LogicSig spends to check one of the
-	// scheme's signatures. It is zero for ls, which has no signature to check.
+	// scheme's signatures. ls and ms have no signature check of their own.
 	opBudget sigOpBudget
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
@@ -95,8 +94,7 @@ var ed25519OpBudget = sigOpBudget{base: 1710, perChunk: 3}
 // sigSchemes lists every SaltedKeySig scheme. To add one:
 //   - add its protocol.SigScheme tag,
 //   - add an entry here, with a crypto.SigSchemeVerifier (implementing
-//     crypto.SigSchemeBatchPreparer if the scheme is batch-verified) unless, like ls,
-//     it does not authorize by checking signature bytes,
+//     crypto.SigSchemeBatchPreparer if the scheme is batch-verified) for a signing scheme,
 //   - give it the opBudget of the AVM opcodes for its check, and add it to
 //     TestSigSchemeOpBudget in data/transactions/logic,
 //   - add its config.ConsensusParams enable flag,
@@ -179,6 +177,13 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
+	protocol.SigSchemeMultisig: {
+		enabled: func(proto config.ConsensusParams) bool {
+			return proto.MaxSKMultisigBytes > 0 && proto.SigCostPricingEnabled()
+		},
+		maxPublicKeySize: constSize(skPolicyHeaderSize + maxMultisig*skMemberSize),
+		maxSignatureSize: constSize(maxSKMultisigSignatureSize),
+	},
 	protocol.SigSchemeLogicSig: {
 		enabled: func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeLogicSig },
 		// No surcharge. A surcharge here would make the off-curve form cost
@@ -241,8 +246,8 @@ func Ed25519SigCost(msgLen int) SigCost {
 // message: the scheme's public key and maximum signature bytes, and the budget a
 // LogicSig spends on the AVM opcodes for the scheme's check. The maximum
 // signature size is charged, rather than the actual one, so that the fee is
-// known before signing. ok is false for an unknown scheme and for ls, which has
-// no signature to check.
+// known before signing. ok is false for unknown schemes, ls and ms. Use
+// SKMultisigPlanCost to price the selected members of an ms policy.
 func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool) {
 	s, ok := sigSchemes[scheme]
 	if !ok || s.verifier == nil {
@@ -294,7 +299,8 @@ func (c SigCost) feeContribution(proto config.ConsensusParams, msgLen int) basic
 // fee). Unless SigCostPricingEnabled, it is the scheme's fixed fee, and msgLen
 // is unused. An unknown scheme contributes zero, which is safe because the
 // transaction will be rejected during verification. So does ls, whose program
-// is priced as a LogicSig's.
+// is priced as a LogicSig's. An ms tag alone contributes zero. FeeFactor
+// prices the policy and selected members together.
 func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme, msgLen int) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		return sigSchemes[scheme].fee

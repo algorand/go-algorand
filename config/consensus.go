@@ -1637,6 +1637,7 @@ func initConsensusProtocols() {
 	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
 	// LogicSigMaxCost, so 20000 units cost one min fee.
 	vFuture.PerSigOpBudgetSurcharge = 50
+	vFuture.MaxSKMultisigBytes = 27_050
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

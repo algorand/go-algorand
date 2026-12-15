@@ -204,7 +204,7 @@ func readSKMultisigProof(sig []byte, members int) ([]SaltedKeySig, error) {
 
 // Reject a disabled scheme or an oversized policy before decoding the proof.
 func checkSKMultisigPolicy(proto config.ConsensusParams, pk []byte) (threshold uint64, n int, err error) {
-	if proto.MaxSKMultisigBytes <= 0 || !proto.SigCostPricingEnabled() {
+	if !SigSchemeEnabled(proto, protocol.SigSchemeMultisig) {
 		return 0, 0, ErrSigSchemeNotEnabled
 	}
 	if len(pk) > proto.MaxSKMultisigBytes {

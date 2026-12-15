@@ -1155,7 +1155,7 @@ func (eval *BlockEvaluator) TestTransactionGroup(txgroup []transactions.SignedTx
 	}
 
 	for _, txn := range txgroup {
-		wfErr := txn.Txn.WellFormed(eval.specials, eval.proto)
+		wfErr := txn.WellFormed(eval.specials, eval.proto)
 		if wfErr != nil {
 			txnErr := ledgercore.TxnNotWellFormedError(fmt.Sprintf("transaction %v: malformed: %v", txn.ID(), wfErr))
 			return &txnErr
@@ -1322,7 +1322,7 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 
 	if eval.validate {
 		for _, txad := range txgroup {
-			err = txad.Txn.WellFormed(eval.specials, eval.proto)
+			err = txad.WellFormed(eval.specials, eval.proto)
 			if err != nil {
 				err0 := ledgercore.TxnNotWellFormedError(fmt.Sprintf("transaction %v: malformed: %v", txad.ID(), err))
 				return &err0
