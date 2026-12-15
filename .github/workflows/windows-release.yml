@@ -55,11 +55,17 @@ jobs:
 
       - name: Parse version and channel
         id: parse
+        # Inputs are passed through env so their values are never parsed as
+        # shell; both are validated below before use.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             # Manual trigger - use inputs directly
-            VERSION="${{ inputs.version }}"
-            CHANNEL="${{ inputs.channel }}"
+            VERSION="$INPUT_VERSION"
+            CHANNEL="$INPUT_CHANNEL"
           else
             # Tag trigger - parse from tag
             # Expected format: v{major}.{minor}.{patch}-{channel}
@@ -70,20 +76,19 @@ jobs:
             # Extract channel (last component after final hyphen): v4.5.0-beta -> beta
             CHANNEL="${TAG##*-}"
 
-            # Validate channel first
-            case "$CHANNEL" in
-              beta|stable|nightly|dev) ;;
-              *)
-                echo "Error: Tag must end with -beta, -stable, -nightly, or -dev"
-                echo "Got: ${TAG}"
-                exit 1
-                ;;
-            esac
-
             # Extract version: v4.5.0-beta -> 4.5.0
             VERSION="${TAG#v}"
             VERSION="${VERSION%-${CHANNEL}}"
           fi
+
+          case "$CHANNEL" in
+            beta|stable|nightly|dev) ;;
+            *)
+              echo "Error: Channel must be beta, stable, nightly, or dev (tags must end with -beta, -stable, -nightly, or -dev)"
+              echo "Got: ${CHANNEL}"
+              exit 1
+              ;;
+          esac
 
           # Validate version format (major.minor.patch)
           if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
