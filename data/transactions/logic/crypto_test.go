@@ -1146,7 +1146,8 @@ func TestSKsigDelegationFeeMessageLen(t *testing.T) {
 	var stxn transactions.SignedTxn
 	stxn.Txn.Type = protocol.PaymentTx
 	stxn.Txn.Sender = basics.Address{1}
-	base := stxn.FeeFactor(proto)
+	base, err := stxn.FeeFactor(proto)
+	require.NoError(t, err)
 	prefix := len(crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer()}))
 	for _, tc := range []struct {
 		msgLen    int
@@ -1155,7 +1156,9 @@ func TestSKsigDelegationFeeMessageLen(t *testing.T) {
 		program := make([]byte, tc.msgLen-prefix)
 		require.Len(t, crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}), tc.msgLen)
 		stxn.Lsig = transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeMLDSA44}}
-		require.Equal(t, base+tc.surcharge, stxn.FeeFactor(proto), tc.msgLen)
+		stxnFactor, err := stxn.FeeFactor(proto)
+		require.NoError(t, err)
+		require.Equal(t, base+tc.surcharge, stxnFactor, tc.msgLen)
 	}
 
 	// Every scheme pays its surcharge for a direct signature and for a
@@ -1165,8 +1168,12 @@ func TestSKsigDelegationFeeMessageLen(t *testing.T) {
 	for _, ts := range basics_testing.SigSchemeTests {
 		direct := transactions.SignedTxn{Txn: stxn.Txn, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}
 		delegated := transactions.SignedTxn{Txn: stxn.Txn, Lsig: transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}}
-		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, len(crypto.HashRep(stxn.Txn))), direct.FeeFactor(proto), ts.Name)
-		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, delegatedLen), delegated.FeeFactor(proto), ts.Name)
+		directFactor, err := direct.FeeFactor(proto)
+		require.NoError(t, err)
+		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, len(crypto.HashRep(stxn.Txn))), directFactor, ts.Name)
+		delegatedFactor, err := delegated.FeeFactor(proto)
+		require.NoError(t, err)
+		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, delegatedLen), delegatedFactor, ts.Name)
 	}
 }
 

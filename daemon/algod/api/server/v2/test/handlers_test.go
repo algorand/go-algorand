@@ -113,14 +113,17 @@ func omitEmpty[T comparable](val T) *T {
 	return &val
 }
 
-func simulateFeeStats(tx v2.PreEncodedTxInfo, proto config.ConsensusParams) (usage uint64, feesPaid uint64) {
-	usage = uint64(tx.Txn.FeeFactor(proto))
+func simulateFeeStats(t *testing.T, tx v2.PreEncodedTxInfo, proto config.ConsensusParams) (usage uint64, feesPaid uint64) {
+	t.Helper()
+	factor, err := tx.Txn.FeeFactor(proto)
+	require.NoError(t, err)
+	usage = uint64(factor)
 	feesPaid = tx.Txn.Txn.Fee.Raw
 	if tx.Inners == nil {
 		return usage, feesPaid
 	}
 	for _, inner := range *tx.Inners {
-		innerUsage, innerFeesPaid := simulateFeeStats(inner, proto)
+		innerUsage, innerFeesPaid := simulateFeeStats(t, inner, proto)
 		usage += innerUsage
 		feesPaid += innerFeesPaid
 	}
@@ -2001,9 +2004,9 @@ int 1`,
 					}
 					proto := config.Consensus[cannedStatusReportGolden.LastVersion]
 					txn0 := makePendingTxnResponse(t, stxns[0].WithAD())
-					txn0Usage, txn0FeesPaid := simulateFeeStats(txn0, proto)
+					txn0Usage, txn0FeesPaid := simulateFeeStats(t, txn0, proto)
 					txn1 := makePendingTxnResponse(t, stxns[1].WithAD(scenario.ExpectedSimulationAD))
-					txn1Usage, txn1FeesPaid := simulateFeeStats(txn1, proto)
+					txn1Usage, txn1FeesPaid := simulateFeeStats(t, txn1, proto)
 					groupUsage := txn0Usage + txn1Usage
 					groupFeesPaid := txn0FeesPaid + txn1FeesPaid
 					expectedBody := v2.PreEncodedSimulateResponse{

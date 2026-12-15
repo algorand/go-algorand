@@ -161,14 +161,17 @@ func summarizeTxnFeesPaid(txn transactions.SignedTxnWithAD) (feesPaid basics.Mic
 	return feesPaid
 }
 
-func summarizeTxnGroupFeeUsage(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) (usage basics.Micros, feesPaid basics.MicroAlgos) {
-	usage, feesPaid = transactions.SummarizeFees(txgroup, proto)
-	for _, txn := range txgroup {
-		innerUsage, innerFeesPaid := summarizeTxnGroupFeeUsage(txn.ApplyData.EvalDelta.InnerTxns, proto)
-		usage = basics.AddSaturate(usage, innerUsage)
-		feesPaid = feesPaid.AddSaturate(innerFeesPaid)
+func summarizeTxnGroupFeeUsage(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
+	usage, _, err := transactions.SummarizeFees(txgroup, proto)
+	if err != nil {
+		// A failed simulation can include an invalid ms proof. Fees paid are still known.
+		return 0
 	}
-	return usage, feesPaid
+	for _, txn := range txgroup {
+		innerUsage := summarizeTxnGroupFeeUsage(txn.ApplyData.EvalDelta.InnerTxns, proto)
+		usage = basics.AddSaturate(usage, innerUsage)
+	}
+	return usage
 }
 
 func populateFeeUsage(result *Result, proto config.ConsensusParams) {
@@ -176,6 +179,7 @@ func populateFeeUsage(result *Result, proto config.ConsensusParams) {
 		group := &result.TxnGroups[gi]
 		txgroup := make([]transactions.SignedTxnWithAD, len(group.Txns))
 
+		var feesPaid basics.MicroAlgos
 		for ti := range group.Txns {
 			txgroup[ti] = group.Txns[ti].Txn
 			// Per-transaction usage is intentionally not reported: fees pool across
@@ -183,8 +187,10 @@ func populateFeeUsage(result *Result, proto config.ConsensusParams) {
 			// actionable at the group level. FeesPaid is just a factual report of
 			// what the transaction (and its inners) actually paid.
 			group.Txns[ti].FeesPaid = summarizeTxnFeesPaid(group.Txns[ti].Txn)
+			feesPaid = feesPaid.AddSaturate(group.Txns[ti].FeesPaid)
 		}
-		group.GroupUsage, group.GroupFeesPaid = summarizeTxnGroupFeeUsage(txgroup, proto)
+		group.GroupUsage = summarizeTxnGroupFeeUsage(txgroup, proto)
+		group.GroupFeesPaid = feesPaid
 	}
 }
 

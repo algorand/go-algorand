@@ -188,28 +188,45 @@ func (s SignedTxn) HasSignature() bool {
 // SigCostPricingEnabled and the scheme is not ls, which signs nothing. A
 // LogicSig.SKsig delegation signs logic.SKsigDelegatedProgram, the authorizer
 // and the program.
-func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics.Micros {
-	if !s.SKsig.Blank() {
-		msgLen := 0
-		if proto.SigCostPricingEnabled() && !s.SKsig.IsLogicSig() {
-			msgLen = s.Txn.HashRepLen()
+func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) (basics.Micros, error) {
+	sig := s.SKsig
+	msgLen := 0
+	if sig.Blank() {
+		sig = s.Lsig.SKsig
+		if sig.Blank() {
+			return 0, nil
 		}
-		return SigSchemeFeeContribution(proto, s.SKsig.Scheme, msgLen)
+		// Before size pricing a program-less LogicSig could carry ignored
+		// fields. The then-unknown ms tag contributed no surcharge.
+		if sig.Scheme == protocol.SigSchemeMultisig && !s.Lsig.HasProgram() && !proto.TxnSizePricingEnabled() {
+			return 0, nil
+		}
+		msgLen = len(protocol.PostQuantumDelegatedProgram) + len(basics.Address{}) + len(s.Lsig.Logic)
+	} else if proto.SigCostPricingEnabled() && !sig.IsLogicSig() {
+		msgLen = s.Txn.HashRepLen()
 	}
-	if !s.Lsig.SKsig.Blank() {
-		msgLen := len(protocol.PostQuantumDelegatedProgram) + len(basics.Address{}) + len(s.Lsig.Logic)
-		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme, msgLen)
+	if sig.Scheme != protocol.SigSchemeMultisig {
+		return SigSchemeFeeContribution(proto, sig.Scheme, msgLen), nil
 	}
-	return 0
+	_, cost, err := sig.checkSKMultisig(proto, msgLen)
+	if err != nil {
+		return 0, err
+	}
+	return SigCostFeeContribution(proto, cost, msgLen), nil
 }
 
 // FeeFactor is the factor by which the base transaction fee is multiplied. Some
 // transactions are free, others might cost more because they use extra
 // expensive features (e.g., large Note fields, large app programs, quantum
 // sigs).  It is expressed as a fixed-point integer with 6 digits of
-// precision. So 1e6 is a normal base fee transaction.
-func (s SignedTxn) FeeFactor(proto config.ConsensusParams) basics.Micros {
-	return basics.AddSaturate(s.signatureFeeContribution(proto), s.Txn.feeFactor(proto))
+// precision. So 1e6 is a normal base fee transaction. An ms proof must
+// supply a valid selection within the logical byte limit.
+func (s SignedTxn) FeeFactor(proto config.ConsensusParams) (basics.Micros, error) {
+	surcharge, err := s.signatureFeeContribution(proto)
+	if err != nil {
+		return 0, err
+	}
+	return basics.AddSaturate(surcharge, s.Txn.feeFactor(proto)), nil
 }
 
 // AssembleSignedTxn assembles a multisig-signed transaction from a transaction an optional sig, and an optional multisig.
@@ -283,16 +300,20 @@ func logicSigProgramFeeContribution(txgroup []SignedTxnWithAD, proto config.Cons
 // SummarizeFees takes a group and returns the required fee usage and the total
 // amount paid. The returned `usage` expresses how many basic transaction fees
 // must be paid by the group.
-func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usage basics.Micros, paid basics.MicroAlgos) {
+func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usage basics.Micros, paid basics.MicroAlgos, err error) {
 	// TODO: We want to prevent the 2A fee paid to become incentive eligible
 	// from being reused for inners. Since that is expressed as a fixed fee, the
 	// best way to do it might be to not count it in `paid`.  The "obvious" way
 	// to do it (by adjusting the KeyReg's FeeFactor() is more difficult because
 	// the 2A fee is not defined in units of MinFee().
-	for _, txad := range txgroup {
-		usage = basics.AddSaturate(usage, txad.SignedTxn.FeeFactor(proto))
+	for i, txad := range txgroup {
+		factor, err := txad.SignedTxn.FeeFactor(proto)
+		if err != nil {
+			return 0, basics.MicroAlgos{}, fmt.Errorf("transaction %d fee: %w", i, err)
+		}
+		usage = basics.AddSaturate(usage, factor)
 		paid = paid.AddSaturate(txad.SignedTxn.Txn.Fee)
 	}
 	usage = basics.AddSaturate(usage, logicSigProgramFeeContribution(txgroup, proto))
-	return usage, paid
+	return usage, paid, nil
 }
