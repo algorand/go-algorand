@@ -370,6 +370,11 @@ type EvalParams struct {
 	// evaluated in TxnGroup.
 	minAvmVersion uint64
 
+	// GroupUsage and GroupFeesPaid hold the top-level totals used for
+	// fee credit and settlement. Both are zero for inner groups.
+	GroupUsage    basics.Micros
+	GroupFeesPaid basics.MicroAlgos
+
 	// Amount "overpaid" by the transactions of the group.  Often 0.  When
 	// positive, it can be spent by inner transactions.  Shared across a group's
 	// txns, so that it can be updated (including upward, by overpaying inner
@@ -512,7 +517,11 @@ func NewSigEvalParams(txgroup []transactions.SignedTxn, proto *config.ConsensusP
 }
 
 // NewAppEvalParams creates an EvalParams to use while evaluating a top-level txgroup.
-func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.ConsensusParams, specials *transactions.SpecialAddresses) *EvalParams {
+func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.ConsensusParams, specials *transactions.SpecialAddresses) (*EvalParams, error) {
+	usage, paid, err := transactions.SummarizeFees(txgroup, *proto)
+	if err != nil {
+		return nil, err
+	}
 	apps := 0
 	for _, tx := range txgroup {
 		if tx.Txn.Type == protocol.ApplicationCallTx {
@@ -526,7 +535,7 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 	var residue uint64
 	if apps > 0 { // none of these allocations needed if no apps
 		credit = new(basics.MicroAlgos)
-		*credit, residue = feeCredit(txgroup, *proto)
+		*credit, residue = feeCredit(usage, paid, *proto)
 
 		if proto.EnableAppCostPooling {
 			pooledApplicationBudget = new(int)
@@ -545,6 +554,8 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 		Proto:                   proto,
 		Specials:                specials,
 		minAvmVersion:           computeMinAvmVersion(txgroup),
+		GroupUsage:              usage,
+		GroupFeesPaid:           paid,
 		FeeCredit:               credit,
 		feeResidue:              residue,
 		CostMultiplier:          1e6,
@@ -552,7 +563,7 @@ func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.Cons
 		pooledAllowedInners:     pooledAllowedInners,
 		appAddrCache:            make(map[basics.AppIndex]basics.Address),
 		EvalConstants:           RuntimeEvalConstants(),
-	}
+	}, nil
 }
 
 func (ep *EvalParams) computeAvailability() *resources {
@@ -607,8 +618,7 @@ func (cx *EvalContext) considerBudgetProgramWrites() error {
 // up. The residue seeds EvalParams.feeResidue so that inner groups round up only
 // once in aggregate with the top-level group. feeCredit should not be used on
 // inner groups.
-func feeCredit(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) (credit basics.MicroAlgos, residue uint64) {
-	usage, feesPaid := transactions.SummarizeFees(txgroup, proto)
+func feeCredit(usage basics.Micros, feesPaid basics.MicroAlgos, proto config.ConsensusParams) (credit basics.MicroAlgos, residue uint64) {
 	feeNeeded, residue, _ := proto.MinFee().FeeForUsage(usage, 1e6, 0)
 	return feesPaid.SubSaturate(feeNeeded), residue // If FeeForUsage saturates, credit is 0
 }
@@ -6060,7 +6070,10 @@ func addInnerTxn(cx *EvalContext) error {
 	}
 
 	// Check fees in the existing group first. Allows fee pooling in inner groups.
-	usage, groupPaid := transactions.SummarizeFees(cx.subtxns, *cx.Proto)
+	usage, groupPaid, err := transactions.SummarizeFees(cx.subtxns, *cx.Proto)
+	if err != nil {
+		return err
+	}
 	usage = basics.AddSaturate(usage, 1e6) // +1e6 because we're adding a txn
 	// Populating a default fee must not consume the residue: this txn might never
 	// be submitted, or its fee might be changed. itxn_submit does the real charge.
@@ -6487,7 +6500,10 @@ func opItxnSubmit(cx *EvalContext) (err error) {
 	}
 
 	// Check fees across the group first. Allows fee pooling in inner groups.
-	usage, groupPaid := transactions.SummarizeFees(cx.subtxns, *cx.Proto)
+	usage, groupPaid, err := transactions.SummarizeFees(cx.subtxns, *cx.Proto)
+	if err != nil {
+		return err
+	}
 	// Charge against the running residue so this group rounds up only if the
 	// fractions accumulated from earlier groups can't absorb it.
 	groupFee, residue, o := cx.Proto.MinFee().FeeForUsage(usage, cx.EvalParams.CostMultiplier, cx.feeResidue)

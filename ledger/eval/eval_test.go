@@ -239,15 +239,68 @@ func TestCheckGroupFeesSingletonHeartbeatWithLargeArgs(t *testing.T) {
 				Lsig: transactions.LogicSig{Logic: program, Args: args},
 			}
 
-			usage, paid := transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			usage, paid, err := transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			require.NoError(t, err)
 			require.Equal(t, test.usage, usage)
 			require.Error(t, CheckGroupFees(paid, usage, proto.MinFee()))
 
 			heartbeat.Txn.Fee.Raw = test.fee
-			usage, paid = transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			usage, paid, err = transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			require.NoError(t, err)
 			require.NoError(t, CheckGroupFees(paid, usage, proto.MinFee()))
 		})
 	}
+}
+
+func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 1, Members: []transactions.SKMultisigMember{{Address: ed.Address}}}
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeMultisig, pk)
+	require.NoError(t, err)
+
+	genesis, addrs, keys := ledgertesting.Genesis(1)
+	genesis.Accounts[root] = basics.AccountData{MicroAlgos: basics.MicroAlgos{Raw: 1_000_000}}
+	l := newTestLedger(t, bookkeeping.GenesisBalances{
+		Balances: genesis.Accounts, FeeSink: testSinkAddr, RewardsPool: testPoolAddr,
+	})
+	hdr, err := l.BlockHdr(0)
+	require.NoError(t, err)
+	block := bookkeeping.MakeBlock(hdr)
+	eval, err := l.StartEvaluator(block.BlockHeader, 0, 0, nil)
+	require.NoError(t, err)
+	tracer := &mocktracer.Tracer{}
+	eval.Tracer = tracer
+	eval.proto.MaxSKMultisigBytes = 144
+
+	// The second transaction needs 49 policy bytes and 96 signer bytes.
+	// The first transaction's overpayment cannot buy another byte.
+	app := txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], Fee: 1_000_000, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
+	pay := txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: addrs[0], Fee: 0, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
+	app.FillDefaults(eval.proto)
+	pay.FillDefaults(eval.proto)
+	group := txntest.Group(&app, &pay)
+	group[0] = group[0].Txn.Sign(keys[0])
+	sig, err := ed.Signer.Sign(group[1].Txn)
+	require.NoError(t, err)
+	proof, err := transactions.EncodeSKMultisigProof([]transactions.SaltedKeySig{{
+		Scheme: ed.Scheme, Salt: ed.Salt, PublicKey: ed.PublicKey, Signature: sig,
+	}})
+	require.NoError(t, err)
+	group[1].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: pk, Signature: proof}
+	err = eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...)
+	require.ErrorContains(t, err, "transaction 1 fee")
+	require.ErrorContains(t, err, "logical bytes")
+	require.Empty(t, tracer.Events)
+	require.Empty(t, eval.block.Payset)
+
+	eval.proto.MaxSKMultisigBytes = 145
+	require.NoError(t, eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...))
+	require.Len(t, eval.block.Payset, 2)
 }
 
 func TestBlockEvaluatorFeeSink(t *testing.T) {

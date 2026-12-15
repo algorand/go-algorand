@@ -126,6 +126,12 @@ func MakeSimulator(ledger *data.Ledger, developerAPI bool) *Simulator {
 	}
 }
 
+// An ms policy alone cannot identify or price the selected signers.
+func isPlaceholderEnvelope(sig transactions.SaltedKeySig) bool {
+	return !sig.Blank() && len(sig.Signature) == 0 &&
+		!sig.IsLogicSig() && sig.Scheme != protocol.SigSchemeMultisig
+}
+
 // isPlaceholderSaltedKeySig reports whether txn carries a placeholder SaltedKeySig:
 // a non-blank SaltedKeySig envelope with empty signature bytes and no other signature
 // category set. There are two placeholders forms:
@@ -137,9 +143,7 @@ func MakeSimulator(ledger *data.Ledger, developerAPI bool) *Simulator {
 // proxy signature. Nothing is missing from it, either, since the address
 // commits to the program and the program is what the fee is charged for.
 func isPlaceholderSaltedKeySig(txn transactions.SignedTxn) bool {
-	return txn.Sig.Blank() && txn.Msig.Blank() && txn.Lsig.Blank() &&
-		!txn.SKsig.Blank() && len(txn.SKsig.Signature) == 0 &&
-		!txn.SKsig.IsLogicSig()
+	return txn.Sig.Blank() && txn.Msig.Blank() && txn.Lsig.Blank() && isPlaceholderEnvelope(txn.SKsig)
 }
 
 func validatePlaceholderSaltedKeySig(proto config.ConsensusParams, sksig transactions.SaltedKeySig, authorizer basics.Address, fixSigners bool) error {
@@ -162,8 +166,7 @@ func isPlaceholderDelegatedSaltedKeySig(txn transactions.SignedTxn) bool {
 	return txn.Sig.Blank() && txn.Msig.Blank() && txn.SKsig.Blank() &&
 		txn.Lsig.HasProgram() && txn.Lsig.Sig.Blank() &&
 		txn.Lsig.Msig.Blank() && txn.Lsig.LMsig.Blank() &&
-		!txn.Lsig.SKsig.Blank() && len(txn.Lsig.SKsig.Signature) == 0 &&
-		!txn.Lsig.SKsig.IsLogicSig()
+		isPlaceholderEnvelope(txn.Lsig.SKsig)
 }
 
 func txnNeedsSyntheticSignature(txn transactions.SignedTxn) bool {

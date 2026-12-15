@@ -36,7 +36,8 @@ func TestAppAccounts(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	txns := make([]transactions.SignedTxnWithAD, 1)
 	txns[0].Txn.Type = protocol.ApplicationCallTx
-	ep := logic.NewAppEvalParams(txns, &proto, nil)
+	ep, err := logic.NewAppEvalParams(txns, &proto, nil)
+	require.NoError(t, err)
 
 	appID := basics.AppIndex(12345)
 	appAccount := appID.Address()
@@ -89,7 +90,8 @@ func TestGlobalVsLocalResources(t *testing.T) {
 	txns[0].Txn.Type = protocol.ApplicationCallTx
 	txns[1].Txn.Type = protocol.ApplicationCallTx
 	txns[2].Txn.Type = protocol.ApplicationCallTx
-	ep := logic.NewAppEvalParams(txns, &proto, nil)
+	ep, err := logic.NewAppEvalParams(txns, &proto, nil)
+	require.NoError(t, err)
 
 	// For this test, we assume only the txn at index 1 supports group sharing.
 

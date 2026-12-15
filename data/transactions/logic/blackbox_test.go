@@ -81,7 +81,8 @@ func TestNewAppEvalParams(t *testing.T) {
 		for j, testCase := range cases {
 			t.Run(fmt.Sprintf("i=%d,j=%d", i, j), func(t *testing.T) {
 				t.Parallel()
-				ep := logic.NewAppEvalParams(testCase.group, &param, nil)
+				ep, err := logic.NewAppEvalParams(testCase.group, &param, nil)
+				require.NoError(t, err)
 				require.NotNil(t, ep)
 				require.Equal(t, ep.TxnGroup, testCase.group)
 				require.Equal(t, *ep.Proto, param)
