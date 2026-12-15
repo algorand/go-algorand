@@ -195,13 +195,6 @@ contents:
     file_info:
       mode: 0644
 
-# Maintainer scripts (unified - detect deb vs rpm at runtime)
-scripts:
-  preinstall: .github/packaging/scripts/algorand-preinstall.sh
-  postinstall: .github/packaging/scripts/algorand-postinstall.sh
-  preremove: .github/packaging/scripts/algorand-preremove.sh
-  postremove: .github/packaging/scripts/algorand-postremove.sh
-
 # Debian-specific configuration
 deb:
   compression: xz
@@ -216,8 +209,21 @@ rpm:
   compression: gzip
   summary: Algorand node software
 
+# Maintainer scripts are per packager because dpkg and rpm pass different
+# arguments, and a host can have both tools installed.
 overrides:
+  deb:
+    scripts:
+      preinstall: .github/packaging/scripts/deb/preinst.sh
+      postinstall: .github/packaging/scripts/deb/postinst.sh
+      preremove: .github/packaging/scripts/deb/prerm.sh
+      postremove: .github/packaging/scripts/deb/postrm.sh
   rpm:
+    scripts:
+      preinstall: .github/packaging/scripts/rpm/pre.sh
+      postinstall: .github/packaging/scripts/rpm/post.sh
+      preremove: .github/packaging/scripts/rpm/preun.sh
+      postremove: .github/packaging/scripts/rpm/postun.sh
     depends:
       - systemd
       - shadow-utils
