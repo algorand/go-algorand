@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -259,4 +260,94 @@ func TestLedgerServiceP2P(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+// writeDeadlineRecorder is a ResponseRecorder that records the write deadlines set through http.ResponseController.
+type writeDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (r *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	return nil
+}
+
+// TestCatchpointWriter checks the write deadline catchpointWriter sets before each write.
+func TestCatchpointWriter(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	start := time.Unix(1_700_000_000, 0)
+	recorder := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	cw := makeCatchpointWriter(recorder, start)
+	now := start
+	cw.now = func() time.Time { return now }
+
+	// second is the number of bytes that take one second at expectedWorstUploadSpeedBytesPerSecond.
+	const second = expectedWorstUploadSpeedBytesPerSecond
+	writes := []struct {
+		at       time.Duration // when the write starts, after start
+		size     int
+		deadline time.Duration // the expected write deadline, after start
+	}{
+		// The first 4 seconds' worth of bytes are written at once, faster than the worst-case
+		// speed, so each deadline is capped at catchpointWriteGracePeriod plus that write's own
+		// time.
+		{at: 0, size: second / 2, deadline: catchpointWriteGracePeriod},
+		{at: 0, size: second / 2, deadline: catchpointWriteGracePeriod},
+		{at: 0, size: 3 * second, deadline: catchpointWriteGracePeriod + 3*time.Second},
+		// One second later the client is still ahead: the total budget would allow
+		// catchpointWriteGracePeriod+5s, but the cap from now is catchpointWriteGracePeriod+2s.
+		{at: time.Second, size: second, deadline: catchpointWriteGracePeriod + 2*time.Second},
+		// After a minute-long pause the client is behind the worst-case speed, so the total
+		// budget from start applies.
+		{at: time.Minute, size: second, deadline: catchpointWriteGracePeriod + 6*time.Second},
+	}
+	var expected []time.Time
+	for _, w := range writes {
+		now = start.Add(w.at)
+		n, err := cw.Write(make([]byte, w.size))
+		require.NoError(t, err)
+		require.Equal(t, w.size, n)
+		expected = append(expected, start.Add(w.deadline))
+	}
+	require.Equal(t, expected, recorder.deadlines)
+	require.Equal(t, int64(6*second), cw.written)
+	require.Equal(t, 6*second, recorder.Body.Len())
+}
+
+// TestLedgerServiceWriteDeadline checks that LedgerService.ServeHTTP writes the catchpoint file, compressed
+// or not, through a catchpointWriter.
+func TestLedgerServiceWriteDeadline(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	genesisID := "testGenesisID"
+	cfg := config.GetDefaultLocal()
+	cfg.EnableLedgerService = true
+	fnet := fakeNetwork{router: http.NewServeMux(), Mock: &mock.Mock{}}
+	fnet.On("RegisterHTTPHandler", LedgerServiceLedgerPath, mock.Anything).Return()
+	ledgerService := MakeLedgerService(cfg, &mockLedgerForService{}, &fnet, genesisID)
+	ledgerService.Start()
+	defer ledgerService.Stop()
+
+	for _, acceptEncoding := range []string{"gzip", ""} {
+		t.Run("Accept-Encoding="+acceptEncoding, func(t *testing.T) {
+			req, err := http.NewRequest("GET", fmt.Sprintf("/v1/%s/ledger/0", genesisID), nil)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", acceptEncoding)
+			recorder := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+
+			before := time.Now()
+			fnet.router.ServeHTTP(recorder, req)
+			after := time.Now()
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, acceptEncoding, recorder.Header().Get("Content-Encoding"))
+			require.NotEmpty(t, recorder.deadlines)
+			for _, deadline := range recorder.deadlines {
+				require.False(t, deadline.Before(before.Add(catchpointWriteGracePeriod)))
+				require.False(t, deadline.After(after.Add(catchpointWriteGracePeriod)))
+			}
+		})
+	}
 }

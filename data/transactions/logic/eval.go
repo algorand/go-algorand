@@ -6386,17 +6386,19 @@ func (cx *EvalContext) stackIntoTxnField(sv stackValue, fs *txnFieldSpec, txn *t
 		if len(sv.Bytes) > maxPossible {
 			return fmt.Errorf("%s may not exceed %d bytes", fs.field, maxPossible)
 		}
-		// Limit the capacity because ApprovalProgramPages appends to this
-		// slice, which would overwrite the bytes beyond sv.Bytes if it was
-		// sliced from a longer value. With no spare capacity, append copies.
-		txn.ApprovalProgram = slices.Clip(sv.Bytes)
+		// Copy, as Note and ApplicationArgs do. The inner transaction outlives
+		// the evaluation (in the EvalDelta), and sv.Bytes may be sliced from a
+		// much longer value, such as a box, that would be kept alive with it.
+		// A copy also has no bytes beyond sv.Bytes for ApprovalProgramPages
+		// to append into.
+		txn.ApprovalProgram = slices.Clone(sv.Bytes)
 	case ClearStateProgram:
 		maxPossible := cx.Proto.MaxAppProgramLen * (1 + cx.Proto.MaxAbsoluteExtraProgramPages)
 		if len(sv.Bytes) > maxPossible {
 			return fmt.Errorf("%s may not exceed %d bytes", fs.field, maxPossible)
 		}
-		// Limit the capacity for the same reason as ApprovalProgram
-		txn.ClearStateProgram = slices.Clip(sv.Bytes)
+		// Copy for the same reasons as ApprovalProgram
+		txn.ClearStateProgram = slices.Clone(sv.Bytes)
 	case ApprovalProgramPages:
 		maxPossible := cx.Proto.MaxAppProgramLen * (1 + cx.Proto.MaxAbsoluteExtraProgramPages)
 		txn.ApprovalProgram = append(txn.ApprovalProgram, sv.Bytes...)
@@ -6657,6 +6659,13 @@ func opItxnSubmit(cx *EvalContext) (err error) {
 		}
 
 		if err != nil {
+			txn := &ep.TxnGroup[i].Txn
+			if txn.Type == protocol.ApplicationCallTx && txn.ApplicationID == 0 {
+				// Match the approval-program-hash in simulation traces.
+				digest := crypto.Hash(txn.ApprovalProgram)
+				hash := base64.StdEncoding.EncodeToString(digest[:])
+				err = basics.Annotate(err, "approval-program-hash", hash)
+			}
 			return basics.Wrap(err, fmt.Sprintf("inner tx %d failed: %s", i, err.Error()), "inner")
 		}
 
