@@ -95,6 +95,11 @@ type trackingResponseWriter struct {
 	contentLen int
 }
 
+// Unwrap lets http.ResponseController set deadlines on the underlying connection.
+func (trw *trackingResponseWriter) Unwrap() http.ResponseWriter {
+	return trw.writer
+}
+
 func (trw *trackingResponseWriter) Header() http.Header {
 	return trw.writer.Header()
 }

@@ -1212,6 +1212,16 @@ func recordActive(record ParticipationRecord, on basics.Round) bool {
 //	to be used, so effective first/last is updated just-in-time. It
 //	would be better to update them when the KeyRegistration occurs.
 func (db *participationDB) Register(id ParticipationID, on basics.Round) error {
+	// node.VotingKeys calls Register for each voting key every round. A key
+	// that is already active must not wait for a producer that holds
+	// writeQueueMutex while blocked on a full writeQueue.
+	db.mutex.RLock()
+	active := recordActive(db.cache[id], on)
+	db.mutex.RUnlock()
+	if active {
+		return nil
+	}
+
 	db.writeQueueMutex.Lock()
 	defer db.writeQueueMutex.Unlock()
 
@@ -1221,7 +1231,8 @@ func (db *participationDB) Register(id ParticipationID, on basics.Round) error {
 		return ErrParticipationIDNotFound
 	}
 
-	// No-op If the record is already active
+	// A Register of the same key may have completed while this call waited
+	// for writeQueueMutex.
 	if recordActive(recordToRegister, on) {
 		return nil
 	}
@@ -1335,6 +1346,13 @@ func (db *participationDB) Flush(timeout time.Duration) error {
 	timeoutCh := time.After(timeout)
 	writeRecord := makeOpRequestWithError(&flushOp{}, resultCh)
 
+	// Flush takes writeQueueMutex so that its flushOp is not queued between
+	// Register's send and its cache merge, or between Insert's cache update
+	// and its send. A flushOp applied there to a dirty record writes the
+	// cached registration window over the registerOp's, or finds no row for
+	// the inserted key, and clears the dirty flag either way. timeout does
+	// not bound the wait for writeQueueMutex, which lasts until the producer
+	// holding it has sent.
 	db.writeQueueMutex.Lock()
 	select {
 	case db.writeQueue <- writeRecord:
