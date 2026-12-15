@@ -118,7 +118,6 @@ func TestMultisigSaltedReadPolicy(t *testing.T) {
 	ms := p.envelope
 	for _, bad := range []transactions.SaltedKeySig{
 		{Scheme: protocol.SigSchemeEd25519, PublicKey: ms.PublicKey},
-		{Scheme: ms.Scheme, Salt: ms.Salt + 1, PublicKey: ms.PublicKey},
 		{Scheme: ms.Scheme, Salt: ms.Salt, PublicKey: ms.PublicKey[:8]},
 		{Scheme: ms.Scheme, Salt: ms.Salt, PublicKey: ms.PublicKey, Signature: []byte{0x91, 0x80}},
 	} {
@@ -129,6 +128,25 @@ func TestMultisigSaltedReadPolicy(t *testing.T) {
 	require.NoError(t, os.WriteFile(filename, append(protocol.Encode(&ms), 0x80), 0600))
 	_, err = readMultisigPolicy(filename)
 	require.ErrorContains(t, err, "trailing")
+
+	// Nodes accept any salt, so only one that puts the address on the curve is refused.
+	var onCurve, offCurve int
+	for salt := range 256 {
+		other := ms
+		other.Salt = basics.AddressSalt(salt)
+		require.NoError(t, os.WriteFile(filename, protocol.Encode(&other), 0600))
+		q, err := readMultisigPolicy(filename)
+		if other.Address().IsOffEd25519Curve() {
+			require.NoError(t, err)
+			require.Equal(t, other.Address(), q.envelope.Address())
+			offCurve++
+		} else {
+			require.ErrorIs(t, err, errSaltOnCurve)
+			onCurve++
+		}
+	}
+	require.Greater(t, offCurve, 1)
+	require.Positive(t, onCurve)
 }
 
 func TestMultisigSaltedPlanFees(t *testing.T) {
@@ -265,8 +283,10 @@ func TestMultisigSaltedPlanRekey(t *testing.T) {
 		require.NoError(t, os.WriteFile(opts.txfile, protocol.Encode(&stxn), 0600))
 		return runMultisigSaltedPlan(opts, []string{"0:ed"}, io.Discard)
 	}
+	require.ErrorContains(t, plan(), "no transaction of multisig")
+	opts.rekeyed = []string{"bad"}
 	require.ErrorContains(t, plan(), "--rekeyed")
-	opts.rekeyed = true
+	opts.rekeyed = []string{basics.Address{2}.String()}
 	require.NoError(t, plan())
 	stxn.AuthAddr = basics.Address{3}
 	require.ErrorContains(t, plan(), "authorizer")

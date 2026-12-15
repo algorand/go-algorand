@@ -18,9 +18,11 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -103,7 +105,9 @@ func TestMultisigProofWorkflow(t *testing.T) {
 					s.program = input
 				} else {
 					s.txfile = input
-					s.rekeyed = kind == "rekeyed"
+					if kind == "rekeyed" {
+						s.rekeyed = []string{tx.Txn.Sender.String()}
+					}
 				}
 				require.NoError(t, runMultisigSign(*s))
 				partials = append(partials, s.outfile)
@@ -244,7 +248,7 @@ func TestMultisigProofRefusals(t *testing.T) {
 	second := b
 	second.outfile = filepath.Join(dir, "second")
 	require.NoError(t, runMultisigSign(second))
-	require.ErrorContains(t, runMultisigMerge([]string{b.outfile, second.outfile}, false, out), "conflicting approval")
+	require.ErrorContains(t, runMultisigMerge([]string{b.outfile, second.outfile}, false, out), second.outfile+": conflicting approval at proof 0 slot 1")
 	require.NoFileExists(t, out)
 	require.ErrorIs(t, runMultisigMerge([]string{a.outfile, b.outfile}, false, a.outfile), os.ErrExist)
 	require.ErrorIs(t, runMultisigPrune(b.outfile, "", []string{"1"}, a.outfile, io.Discard), os.ErrExist)
@@ -258,28 +262,73 @@ func TestMultisigProofGroup(t *testing.T) {
 
 	dir := t.TempDir()
 	addr, signers := multisigSigners(t, dir)
+	proto := config.Consensus[multisigProtocol()]
+	// The group holds a payment of the multisig, one of an account rekeyed to
+	// it, and one that another signer has already signed.
+	secrets := crypto.GenerateSignatureSecrets(crypto.Seed{9})
+	rekeyed, other := basics.Address{1}, basics.Address(secrets.SignatureVerifier)
 	group := txntest.Group(
-		&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: addr, Fee: 4000},
-		&txntest.Txn{Type: protocol.PaymentTx, Sender: basics.Address{1}, Receiver: addr},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: addr, Fee: 6000},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: rekeyed, Receiver: addr},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: other, Receiver: addr},
 	)
-	b := signers[1]
+	group[2] = group[2].Txn.Sign(secrets)
+	unsigned, theirs := protocol.Encode(&group[1]), protocol.Encode(&group[2])
+	a, b := signers[0], signers[1]
 	b.txfile = filepath.Join(dir, "group")
-	require.NoError(t, os.WriteFile(b.txfile, append(protocol.Encode(&group[0]), protocol.Encode(&group[1])...), 0600))
-	require.ErrorContains(t, runMultisigSign(b), "--rekeyed")
-	require.NoFileExists(t, b.outfile)
-	b.rekeyed = true
+	require.NoError(t, os.WriteFile(b.txfile, slices.Concat(protocol.Encode(&group[0]), unsigned, theirs), 0600))
+
+	// A sender that is not named is left to another signer.
+	b.outfile = filepath.Join(dir, "unnamed")
 	require.NoError(t, runMultisigSign(b))
-	out := filepath.Join(dir, "group.pruned")
-	require.NoError(t, runMultisigPrune(b.outfile, "", []string{"1"}, out, io.Discard))
-	signed, err := readMultisigGroup(out, config.Consensus[multisigProtocol()])
+	signed, err := readMultisigGroup(b.outfile, proto)
 	require.NoError(t, err)
-	require.Len(t, signed, 2)
+	require.False(t, signed[0].SKsig.Blank())
+	require.Equal(t, unsigned, protocol.Encode(&signed[1].SignedTxn))
+	require.Equal(t, theirs, protocol.Encode(&signed[2].SignedTxn))
+
+	b.rekeyed = []string{rekeyed.String()}
+	b.outfile = filepath.Join(dir, "named")
+	require.NoError(t, runMultisigSign(b))
+	// B naming the sender does not let A sign for it.
+	a.txfile, a.policy = b.outfile, ""
+	require.ErrorContains(t, runMultisigSign(a), "name it with --rekeyed")
+	require.NoFileExists(t, a.outfile)
+	a.rekeyed = b.rekeyed
+	require.NoError(t, runMultisigSign(a))
+
+	var report bytes.Buffer
+	out := filepath.Join(dir, "group.pruned")
+	require.NoError(t, runMultisigPrune(a.outfile, "", []string{"1"}, out, &report))
+	signed, err = readMultisigGroup(out, proto)
+	require.NoError(t, err)
+	require.Len(t, signed, 3)
 	require.Zero(t, signed[0].AuthAddr)
 	require.Equal(t, addr, signed[1].AuthAddr)
+	require.Equal(t, theirs, protocol.Encode(&signed[2].SignedTxn))
+	var stxns []transactions.SignedTxn
 	for i := range signed {
 		require.Equal(t, group[i].ID(), signed[i].ID())
-		require.NoError(t, signed[i].SKsig.Verify(config.Consensus[multisigProtocol()], signed[i].Txn, addr))
+		stxns = append(stxns, signed[i].SignedTxn)
 	}
+	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: multisigProtocol()}}
+	_, err = verify.TxnGroup(stxns, &hdr, nil, logic.NoHeaderLedger{})
+	require.NoError(t, err)
+
+	// plan and prune price the multisig's proof on its two transactions only,
+	// which is what a node requires of the signed group.
+	usage, _, err := transactions.SummarizeFees(signed, proto)
+	require.NoError(t, err)
+	fee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	require.False(t, overflow)
+	want := fmt.Sprintf("Required fee: %d microAlgos", fee.Raw)
+	require.Contains(t, report.String(), "Proof 0: signed weight 2")
+	require.Contains(t, report.String(), "Proof 1: signed weight 2")
+	require.Contains(t, report.String(), want)
+	var quote bytes.Buffer
+	plan := multisigPlanOptions{policy: b.policy, txfile: b.txfile, rekeyed: b.rekeyed}
+	require.NoError(t, runMultisigSaltedPlan(plan, []string{"1:m4"}, &quote))
+	require.Contains(t, quote.String(), want)
 }
 
 func TestMultisigDelegationConflicts(t *testing.T) {
@@ -315,6 +364,7 @@ func TestMultisigDelegationConflicts(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changed, protocol.Encode(&lsig), 0600))
 	require.ErrorIs(t, runMultisigMerge([]string{changed, changed}, true, out), crypto.ErrSigInvalid)
+	require.ErrorContains(t, runMultisigMerge([]string{b.outfile, changed}, true, out), changed+": proof 0 slot 0")
 	require.ErrorIs(t, runMultisigPrune("", changed, []string{"0", "1"}, out, io.Discard), crypto.ErrSigInvalid)
 	require.NoFileExists(t, out)
 	// B alone is valid even when a discarded approval is corrupt.

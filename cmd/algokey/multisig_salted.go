@@ -75,7 +75,7 @@ func init() {
 		Use:   "plan SLOT:SCHEME...",
 		Short: "Quote the cost of a signing set for a transaction group or delegated program",
 		Long: "Name each signing slot (zero-based) and its intended scheme. The policy alone cannot confirm the schemes.\n" +
-			"Use -t for one unsigned transaction or a complete group authorized by the policy.\n" +
+			"Use -t for one unsigned transaction or a complete group. Transactions of other signers are priced as they are.\n" +
 			"Use -p for delegation, adding -t for a full fee quote. Recheck after setting fees and group IDs.\n" + schemeUsage,
 		Example: "  algokey multisig salted plan -P treasury.policy -t payment.txn 0:ed 2:m4",
 		Args:    cobra.MinimumNArgs(1),
@@ -86,7 +86,7 @@ func init() {
 	plan.Flags().StringVarP(&opts.policy, "policy", "P", "", "Policy input file")
 	plan.Flags().StringVarP(&opts.txfile, "txfile", "t", "", "Unsigned transaction or group input file")
 	plan.Flags().StringVarP(&opts.program, "program", "p", "", "Compiled LogicSig program input file")
-	plan.Flags().BoolVar(&opts.rekeyed, "rekeyed", false, "Allow senders rekeyed to the multisig")
+	plan.Flags().StringSliceVar(&opts.rekeyed, "rekeyed", nil, multisigRekeyedUsage)
 	mustMarkFlagRequired(plan, "policy")
 	plan.MarkFlagsOneRequired("txfile", "program")
 	multisigSaltedCmd.AddCommand(create, info, plan)
@@ -218,12 +218,9 @@ func decodeMultisigPolicy(ms transactions.SaltedKeySig) (multisigPolicy, error) 
 	if err != nil {
 		return multisigPolicy{}, err
 	}
-	salt, _, err := basics.CanonicalAddressSalt(ms.Scheme, ms.PublicKey)
-	if err != nil {
-		return multisigPolicy{}, err
-	}
-	if ms.Salt != salt {
-		return multisigPolicy{}, fmt.Errorf("noncanonical policy salt %d, want %d", ms.Salt, salt)
+	// A policy made elsewhere may use any salt off the Ed25519 curve, not only the lowest.
+	if addr := ms.Address(); !addr.IsOffEd25519Curve() {
+		return multisigPolicy{}, fmt.Errorf("%w: address %s", errSaltOnCurve, addr)
 	}
 	return multisigPolicy{envelope: ms, policy: policy}, nil
 }
@@ -254,7 +251,7 @@ type multisigPlanOptions struct {
 	policy  string
 	txfile  string
 	program string
-	rekeyed bool
+	rekeyed []string
 }
 
 func multisigSlot(index string, members int) (int, error) {
@@ -298,8 +295,12 @@ func runMultisigSaltedPlan(opts multisigPlanOptions, args []string, out io.Write
 	if opts.txfile == "" && opts.program == "" {
 		return errors.New("supply --txfile or --program")
 	}
-	if opts.rekeyed && opts.txfile == "" {
+	if len(opts.rekeyed) > 0 && opts.txfile == "" {
 		return errors.New("--rekeyed requires --txfile")
+	}
+	rekeyed, err := parseMultisigRekeyed(opts.rekeyed)
+	if err != nil {
+		return err
 	}
 	p, err := readMultisigPolicy(opts.policy)
 	if err != nil {
@@ -322,24 +323,31 @@ func runMultisigSaltedPlan(opts multisigPlanOptions, args []string, out io.Write
 		}
 	}
 	addr := p.envelope.Address()
-	var group []transactions.SignedTxnWithAD
+	var group, planned []transactions.SignedTxnWithAD
 	if opts.txfile != "" {
 		group, err = readMultisigGroup(opts.txfile, proto)
 		if err != nil {
 			return err
 		}
 		for i := range group {
+			if !multisigSends(group[i].Txn.Sender, addr, rekeyed) {
+				continue
+			}
 			if group[i].HasSignature() {
 				return fmt.Errorf("transaction %d already has a signature", i)
 			}
-			if err = checkMultisigSender(&group[i].SignedTxn, addr, opts.rekeyed); err != nil {
+			if err = checkMultisigAuthorizer(&group[i].SignedTxn, addr); err != nil {
 				return err
 			}
 			group[i].Lsig.Logic = program
+			planned = append(planned, group[i])
+		}
+		if len(planned) == 0 {
+			return errNoMultisigTransaction(addr)
 		}
 	}
 
-	logicalBytes, surcharge, err := p.planCost(proto, schemes, group, program)
+	logicalBytes, surcharge, err := p.planCost(proto, schemes, planned, program)
 	if err != nil {
 		return err
 	}
@@ -451,10 +459,31 @@ func readMultisigGroup(filename string, proto config.ConsensusParams) ([]transac
 	return group, nil
 }
 
-func checkMultisigSender(stxn *transactions.SignedTxn, addr basics.Address, rekeyed bool) error {
-	if stxn.Txn.Sender != addr && !rekeyed {
-		return fmt.Errorf("sender %s is not multisig %s, use --rekeyed for a rekeyed account", stxn.Txn.Sender, addr)
+const multisigRekeyedUsage = "Senders rekeyed to the multisig, e.g. ADDR1,ADDR2"
+
+func parseMultisigRekeyed(args []string) ([]basics.Address, error) {
+	senders := make([]basics.Address, len(args))
+	for i, arg := range args {
+		var err error
+		if senders[i], err = basics.UnmarshalChecksumAddress(arg); err != nil {
+			return nil, fmt.Errorf("--rekeyed %q: %w", arg, err)
+		}
 	}
+	return senders, nil
+}
+
+// A member approval signs the bare transaction, so it also authorizes a sender
+// that is the member's own account. Senders other than the multisig are
+// therefore named one by one, and the rest of a group is left to other signers.
+func multisigSends(sender, addr basics.Address, rekeyed []basics.Address) bool {
+	return sender == addr || slices.Contains(rekeyed, sender)
+}
+
+func errNoMultisigTransaction(addr basics.Address) error {
+	return fmt.Errorf("no transaction of multisig %s: check --policy, or name a rekeyed sender with --rekeyed", addr)
+}
+
+func checkMultisigAuthorizer(stxn *transactions.SignedTxn, addr basics.Address) error {
 	if !stxn.AuthAddr.IsZero() && (stxn.AuthAddr != addr || stxn.AuthAddr == stxn.Txn.Sender) {
 		return fmt.Errorf("invalid authorizer %s for sender %s and multisig %s", stxn.AuthAddr, stxn.Txn.Sender, addr)
 	}

@@ -93,17 +93,17 @@ gcmd clerk rawsend -f delegated-signed.tx
 EXPECTED=$((EXPECTED - 7777 - FEE))
 [ "$(balance "$MSIG")" -eq "$EXPECTED" ]
 
-# A rekeyed sender needs explicit signing intent. The sender pays the fee.
+# Each signer names a rekeyed sender. The sender pays the fee.
 REKEYED=$(gcmd account new | awk '{ print $6 }')
 gcmd clerk send -a "$FUNDING" -f "$ACCOUNT" -t "$REKEYED"
 gcmd clerk send -a 0 -f "$REKEYED" -t "$REKEYED" --fee 1000 --rekey-to "$MSIG"
-prepare_payment "$REKEYED" 8888 rekeyed.tx --rekeyed 1:f1
-expect_rejection "sender $REKEYED is not multisig $MSIG" \
+prepare_payment "$REKEYED" 8888 rekeyed.tx --rekeyed "$REKEYED" 1:f1
+expect_rejection "no transaction of multisig $MSIG" \
     ms sign -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o refused.tx
 [ ! -e refused.tx ]
-ms sign --rekeyed -P treasury.policy -t low-rekeyed.tx --slot 1 -k f1.sk -o low-rekeyed-signed.tx
+ms sign --rekeyed "$REKEYED" -P treasury.policy -t low-rekeyed.tx --slot 1 -k f1.sk -o low-rekeyed-signed.tx
 expect_rejection "fees is less than" gcmd clerk rawsend -f low-rekeyed-signed.tx
-ms sign --rekeyed -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o rekeyed-signed.tx
+ms sign --rekeyed "$REKEYED" -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o rekeyed-signed.tx
 gcmd clerk rawsend -f rekeyed-signed.tx
 [ "$(balance "$REKEYED")" -eq "$((FUNDING - 1000 - 8888 - FEE))" ]
 

@@ -38,19 +38,19 @@ type multisigSignOptions struct {
 	keyfile, mnemonic, scheme string
 	policy, slot, outfile     string
 	txfile, program, lsig     string
-	rekeyed                   bool
+	rekeyed                   []string
 }
 
 func init() {
 	var tx, delegation multisigSignOptions
 	sign := &cobra.Command{
 		Use:   "sign",
-		Short: "Sign one slot in each transaction of an unsigned or partially signed group",
+		Short: "Sign one slot in each transaction of the multisig in an unsigned or partially signed group",
 		Args:  cobra.NoArgs,
 		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runMultisigSign(tx)) },
 	}
 	sign.Flags().StringVarP(&tx.txfile, "txfile", "t", "", "Transaction input file")
-	sign.Flags().BoolVar(&tx.rekeyed, "rekeyed", false, "Allow senders rekeyed to the multisig")
+	sign.Flags().StringSliceVar(&tx.rekeyed, "rekeyed", nil, multisigRekeyedUsage)
 	mustMarkFlagRequired(sign, "txfile")
 
 	signProgram := &cobra.Command{
@@ -129,9 +129,10 @@ type multisigProof struct {
 	message  crypto.Hashable
 	members  []transactions.SKMultisigMember
 	slots    []transactions.SaltedKeySig
+	txn      int // position in the group
 }
 
-func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, rekeyed bool) (*multisigFile, error) {
+func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, rekeyed []basics.Address) (*multisigFile, error) {
 	var f multisigFile
 	proto := config.Consensus[multisigProtocol()]
 	if txfile != "" {
@@ -140,17 +141,40 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 			return nil, err
 		}
 		f.group = group
+		// Without --policy the multisig is that of the first proof in the file.
+		for i := 0; policy == nil && i < len(group); i++ {
+			if ms := group[i].SKsig; ms.Scheme == protocol.SigSchemeMultisig {
+				ms.Signature = nil
+				var p multisigPolicy
+				if p, err = decodeMultisigPolicy(ms); err != nil {
+					return nil, fmt.Errorf("transaction %d: %w", i, err)
+				}
+				policy = &p
+			}
+		}
+		if policy == nil {
+			return nil, errors.New("first signature requires --policy")
+		}
+		addr := policy.envelope.Address()
 		for i := range group {
 			stxn := &group[i].SignedTxn
+			// The multisig's transactions are those it authorizes or has signed,
+			// and the unsigned ones it is to sign. Others stay as they are.
+			unsigned := !stxn.HasSignature()
+			mine := stxn.Authorizer() == addr || stxn.SKsig.Address() == addr
+			if unsigned {
+				mine = multisigSends(stxn.Txn.Sender, addr, rekeyed)
+			}
+			if !mine {
+				continue
+			}
 			if !stxn.Sig.Blank() || !stxn.Msig.Blank() || !stxn.Lsig.Blank() {
 				return nil, fmt.Errorf("transaction %d has another signature type", i)
 			}
-			unsigned := stxn.SKsig.Blank()
-			if err = f.unpack(&stxn.SKsig, policy, stxn.Txn); err != nil {
+			if err = f.unpack(&stxn.SKsig, policy, stxn.Txn, i); err != nil {
 				return nil, fmt.Errorf("transaction %d: %w", i, err)
 			}
-			addr := stxn.SKsig.Address()
-			if err = checkMultisigSender(stxn, addr, rekeyed); err != nil {
+			if err = checkMultisigAuthorizer(stxn, addr); err != nil {
 				return nil, err
 			}
 			if unsigned && stxn.Txn.Sender != addr {
@@ -159,6 +183,9 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 			if stxn.Authorizer() != addr {
 				return nil, fmt.Errorf("transaction %d: wrong multisig authorizer", i)
 			}
+		}
+		if len(f.proofs) == 0 {
+			return nil, errNoMultisigTransaction(addr)
 		}
 		return &f, nil
 	}
@@ -187,14 +214,14 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 	if !f.lsig.HasProgram() || uint64(len(f.lsig.Logic)) > proto.MaxAbsoluteLogicSigProgramSize {
 		return nil, errors.New("invalid LogicSig program length")
 	}
-	if err := f.unpack(&f.lsig.SKsig, policy, nil); err != nil {
+	if err := f.unpack(&f.lsig.SKsig, policy, nil, 0); err != nil {
 		return nil, err
 	}
 	return &f, nil
 }
 
-func (f *multisigFile) unpack(ms *transactions.SaltedKeySig, supplied *multisigPolicy, message crypto.Hashable) error {
-	proof := multisigProof{envelope: ms, message: message}
+func (f *multisigFile) unpack(ms *transactions.SaltedKeySig, supplied *multisigPolicy, message crypto.Hashable, txn int) error {
+	proof := multisigProof{envelope: ms, message: message, txn: txn}
 	if ms.Blank() {
 		if supplied == nil {
 			return errors.New("first signature requires --policy")
@@ -241,7 +268,7 @@ func (f *multisigFile) encode() []byte {
 
 // Partial proofs can fall short of the threshold or need pruning. Check
 // each approval against its own slot without requiring a spendable proof.
-func (f *multisigFile) writePartial(outfile string) error {
+func (f *multisigFile) check() error {
 	proto := config.Consensus[multisigProtocol()]
 	for _, proof := range f.proofs {
 		for i, slot := range proof.slots {
@@ -249,12 +276,18 @@ func (f *multisigFile) writePartial(outfile string) error {
 				continue
 			}
 			if _, ok := transactions.SigSchemeCost(slot.Scheme, 0); !ok {
-				return fmt.Errorf("slot %d: %w", i, transactions.ErrSigSchemeNotSupported)
+				return fmt.Errorf("proof %d slot %d: %w", proof.txn, i, transactions.ErrSigSchemeNotSupported)
 			}
 			if err := slot.Verify(proto, proof.message, proof.members[i].Address); err != nil {
-				return fmt.Errorf("slot %d: %w", i, err)
+				return fmt.Errorf("proof %d slot %d: %w", proof.txn, i, err)
 			}
 		}
+	}
+	return nil
+}
+
+func (f *multisigFile) write(outfile string) error {
+	for _, proof := range f.proofs {
 		sig, err := transactions.EncodeSKMultisigProof(proof.slots)
 		if err != nil {
 			return err
@@ -273,7 +306,11 @@ func runMultisigSign(opts multisigSignOptions) error {
 		}
 		supplied = &p
 	}
-	f, err := readMultisigFile(opts.txfile, opts.lsig, opts.program, supplied, opts.rekeyed)
+	rekeyed, err := parseMultisigRekeyed(opts.rekeyed)
+	if err != nil {
+		return err
+	}
+	f, err := readMultisigFile(opts.txfile, opts.lsig, opts.program, supplied, rekeyed)
 	if err != nil {
 		return err
 	}
@@ -282,6 +319,7 @@ func runMultisigSign(opts multisigSignOptions) error {
 		return err
 	}
 	signer := ctx.signing.Public.address()
+	var report strings.Builder
 	for _, proof := range f.proofs {
 		i, slotErr := multisigSlot(opts.slot, len(proof.slots))
 		if slotErr != nil {
@@ -293,12 +331,27 @@ func runMultisigSign(opts multisigSignOptions) error {
 		if !proof.slots[i].Blank() {
 			return fmt.Errorf("slot %d already signed", i)
 		}
+		if f.group != nil {
+			// A proof from an earlier signer does not waive this signer's sender check.
+			addr, sender := proof.envelope.Address(), f.group[proof.txn].Txn.Sender
+			if !multisigSends(sender, addr, rekeyed) {
+				return fmt.Errorf("transaction %d: sender %s is not multisig %s, name it with --rekeyed", proof.txn, sender, addr)
+			}
+			fmt.Fprintf(&report, "Transaction %d: sender %s, multisig %s\n", proof.txn, sender, addr)
+		}
 		proof.slots[i], err = signSalted(ctx, proof.message)
 		if err != nil {
 			return err
 		}
 	}
-	return f.writePartial(opts.outfile)
+	if err = f.check(); err != nil {
+		return err
+	}
+	if err = f.write(opts.outfile); err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stderr, report.String())
+	return err
 }
 
 func runMultisigMerge(files []string, program bool, outfile string) error {
@@ -309,18 +362,21 @@ func runMultisigMerge(files []string, program bool, outfile string) error {
 		if program {
 			txfile, lsig = "", name
 		}
-		f, err := readMultisigFile(txfile, lsig, "", nil, true)
+		f, err := readMultisigFile(txfile, lsig, "", nil, nil)
+		// With the proof bytes detached this compares every other field, including
+		// AuthAddr, salts, member order, unsigned LogicSig args and other signers.
+		if err == nil && merged != nil && !bytes.Equal(original, f.encode()) {
+			err = errors.New("message, authorizer, policy or another signature differs")
+		}
+		if err == nil {
+			err = f.check()
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if merged == nil {
 			merged, original = f, f.encode()
 			continue
-		}
-		// With the proof bytes detached this compares every other field,
-		// including AuthAddr, salts, member order and unsigned LogicSig args.
-		if !bytes.Equal(original, f.encode()) {
-			return fmt.Errorf("%s: message, authorizer or policy differs", name)
 		}
 		for i, proof := range f.proofs {
 			dst := merged.proofs[i].slots
@@ -329,23 +385,23 @@ func runMultisigMerge(files []string, program bool, outfile string) error {
 					continue
 				}
 				if !dst[j].Blank() && !dst[j].Equal(slot) {
-					return fmt.Errorf("conflicting approval at input %d slot %d", i, j)
+					return fmt.Errorf("%s: conflicting approval at proof %d slot %d", name, proof.txn, j)
 				}
 				dst[j] = slot
 			}
 		}
 	}
-	return merged.writePartial(outfile)
+	return merged.write(outfile)
 }
 
 func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report io.Writer) error {
-	f, err := readMultisigFile(txfile, lsig, "", nil, true)
+	f, err := readMultisigFile(txfile, lsig, "", nil, nil)
 	if err != nil {
 		return err
 	}
 	proto := config.Consensus[multisigProtocol()]
 	var summary strings.Builder
-	for i, proof := range f.proofs {
+	for _, proof := range f.proofs {
 		retained := make([]transactions.SaltedKeySig, len(proof.slots))
 		schemes := make([]protocol.SigScheme, len(retained))
 		var weight uint64
@@ -370,7 +426,7 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 			return err
 		}
 		if err = ms.Verify(proto, proof.message, ms.Address()); err != nil {
-			return fmt.Errorf("proof %d: %w", i, err)
+			return fmt.Errorf("proof %d: %w", proof.txn, err)
 		}
 		// The message length affects the surcharge but never the byte count.
 		// SummarizeFees prices transaction signatures below.
@@ -382,7 +438,7 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 		if costErr != nil {
 			return costErr
 		}
-		fmt.Fprintf(&summary, "Proof %d: signed weight %d, %d logical bytes\n", i, weight, cost.Bytes)
+		fmt.Fprintf(&summary, "Proof %d: signed weight %d, %d logical bytes\n", proof.txn, weight, cost.Bytes)
 		if f.group == nil {
 			surcharge := transactions.SigCostFeeContribution(proto, cost, length)
 			fee, _, overflow := proto.MinFee().FeeForUsage(surcharge, 1e6, 0)
