@@ -6,11 +6,8 @@
 # /etc/yum.repos.d location. If no such repository is configured, dnf simply
 # finds no update and exits without doing anything.
 #
-# Sleep for a random interval (up to ~57 minutes) before upgrading so that
-# nodes across the network do not all contact the package mirrors at the
-# same moment. This preserves the staggering that dnf-automatic's
-# "random_sleep" setting used to provide.
-sleep $((RANDOM % 3420))
+# There is no random delay: run-parts runs /etc/cron.hourly scripts one at a
+# time, so a sleep here would delay every script after it.
 
 # Upgrade only the installed Algorand node package (algorand or
 # algorand-beta). Naming the package explicitly keeps the update radius
