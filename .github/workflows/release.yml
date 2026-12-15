@@ -205,8 +205,6 @@ jobs:
 
       - name: Setup build environment
         uses: ./.github/actions/setup-build
-        with:
-          cache-prefix: release-${{ matrix.os }}-${{ matrix.arch }}
 
       - name: Build binaries
         run: |
@@ -263,6 +261,8 @@ jobs:
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
+        with:
+          cache: 'false'
 
       - name: Download build artifacts
         uses: actions/download-artifact@v7
@@ -755,8 +755,6 @@ jobs:
       # Go version, whose standard library is what ships.
       - name: Setup build environment
         uses: ./.github/actions/setup-build
-        with:
-          cache-prefix: release-scan
 
       - name: Install and run osv-scanner
         run: |

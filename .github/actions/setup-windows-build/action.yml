@@ -1,5 +1,10 @@
 name: 'Setup Windows Build Environment'
 description: 'Set up msys2, Go, and libsodium for native Windows builds'
+inputs:
+  cache:
+    description: 'Set to "false" to restore no Go or libsodium caches, as release builds require'
+    required: false
+    default: 'true'
 runs:
   using: 'composite'
   steps:
@@ -20,11 +25,17 @@ runs:
         update: true
         path-type: inherit
         # The autotools are needed by `make libsodium` below whenever the
-        # libsodium cache misses.
+        # libsodium cache misses or is skipped.
         install: autoconf automake libtool m4 make mingw-w64-ucrt-x86_64-gcc
     - name: Set up Go
       uses: ./.github/actions/setup-go
+      with:
+        cache: ${{ inputs.cache }}
+    # The cache key does not cover the msys2 toolchain, which update: true
+    # moves to the latest gcc, so release builds skip it and build libsodium
+    # with the toolchain the build environment attestation records.
     - name: Restore libsodium from cache
+      if: inputs.cache != 'false'
       id: cache-libsodium
       uses: actions/cache@v6
       with:

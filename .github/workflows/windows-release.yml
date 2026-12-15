@@ -52,6 +52,8 @@ jobs:
 
       - name: Setup Windows build environment
         uses: ./.github/actions/setup-windows-build
+        with:
+          cache: 'false'
 
       - name: Parse version and channel
         id: parse
