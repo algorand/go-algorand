@@ -698,7 +698,8 @@ jobs:
 
   finalize:
     name: Finalize (Provenance)
-    needs: [prepare, package-linux, package-darwin, test-packages, attest-platform]
+    # vulnerability-scan gates the upload of release-artifacts.
+    needs: [prepare, package-linux, package-darwin, test-packages, attest-platform, vulnerability-scan]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -806,17 +807,24 @@ jobs:
           # 2. database_specific.cvss_score — numeric score included by some
           #    advisory sources. Critical = >= 9.0.
           #
+          # 3. groups[].max_severity — osv-scanner's own highest CVSS base
+          #    score across the group's aliases, so an advisory whose source
+          #    rates it lower than an alias does is still caught. Critical =
+          #    >= 9.0.
+          #
           # A critical advisory blocks the release unless osv-scanner's call
           # analysis (govulncheck, for Go) shows none of its vulnerable code is
           # called. Advisories without call analysis, such as those for
           # non-Go ecosystems, count as reachable.
           jq '
-            def critical:
+            def critical($group):
               ((.database_specific?.severity? // "") | ascii_upcase) == "CRITICAL" or
-              ((.database_specific?.cvss_score? // 0) >= 9.0);
+              ((.database_specific?.cvss_score? // 0) >= 9.0) or
+              ((($group.max_severity // "") | tonumber? // 0) >= 9.0);
             [ .results[]?.packages[]? | .package as $pkg | (.groups // []) as $groups |
-              .vulnerabilities[]? | select(critical) | .id as $id |
+              .vulnerabilities[]? | .id as $id |
               ([ $groups[] | select(.ids | index($id)) ] | first // {}) as $group |
+              select(critical($group)) |
               [ ($group.experimental_analysis // {})[] | .called ] as $called |
               { id: $id, package: "\($pkg.name)@\($pkg.version)",
                 reachable: (($called | length) == 0 or any($called[]; . != false)) }
