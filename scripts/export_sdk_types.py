@@ -144,6 +144,9 @@ def export_type(name, src, dst, comment=True, package=""):
 def export_var(name, src, dst, comment=True):
     export_thing("var {thing} ", name, src, dst, comment=comment)
 
+def export_const(name, src, dst, comment=True):
+    export_thing("const {thing} ", name, src, dst, comment=comment)
+
 def export_func(name, src, dst, comment=True):
     export_thing("func {thing}(", name, src, dst, comment=comment)
 
@@ -152,6 +155,11 @@ def export_thing(pattern, name, src, dst, comment=True, package=""):
 
     with open(src, 'r', encoding='utf-8') as f:
         src_content = f.read()
+
+    # Export an individual assignment from a var or const block as a
+    # standalone declaration in the SDK.
+    if pattern in ("var {thing} ", "const {thing} ") and start not in src_content:
+        src_content = re.sub(rf"^\t{re.escape(name)} +=", start + "=", src_content, flags=re.MULTILINE)
 
     line = _find_line(src_content, start)
     if line == "":
@@ -291,8 +299,15 @@ if __name__ == "__main__":
 
     # Signature scheme tag and address salt
     export_type("SigScheme", "protocol/sig_scheme.go", "transaction")
+    export_var("SigSchemeMultisig", "protocol/sig_scheme.go", "transaction")
     export_type("AddressSalt", "data/basics/salted_address.go", "transaction")
 
     # Signature types
     export_type("SaltedKeySig", "data/transactions/sksig.go", "signature")
     export_func("(p SaltedKeySig) Blank", "data/transactions/sksig.go", "signature")
+
+    # Salted-key multisig policy
+    src = "data/transactions/skmultisig.go"
+    export_const("SKMultisigVersion", src, "signature")
+    export_type("SKMultisigMember", src, "signature")
+    export_type("SKMultisigPolicy", src, "signature")
