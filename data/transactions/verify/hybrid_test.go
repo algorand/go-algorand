@@ -32,7 +32,7 @@ import (
 	"github.com/algorand/go-algorand/util/execpool"
 )
 
-func TestSKMultisigTransactions(t *testing.T) {
+func TestHybridTransactions(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	const version = protocol.ConsensusFuture
@@ -43,22 +43,22 @@ func TestSKMultisigTransactions(t *testing.T) {
 	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 1, protocol.SigSchemeEd25519)
 	f1Signer, f1Addr, f1 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeFalcon1024)
 	_, ed2Addr, ed2 := makeSaltedKeySigFieldsForScheme(t, 3, protocol.SigSchemeEd25519)
-	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 1, Members: make([]transactions.SKMultisigMember, 255)}
+	policy := transactions.HybridPolicy{Version: 1, Threshold: 1, Members: make([]transactions.HybridMember, 255)}
 	policy.Members[0].Address = edAddr
 	policy.Members[1].Address = ed2Addr
 	policy.Members[254].Address = f1Addr
 	pk, err := policy.Encode()
 	require.NoError(t, err)
-	ms := transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: 7, PublicKey: pk}
-	root := ms.Address()
+	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: 7, PublicKey: pk}
+	root := hs.Address()
 	txn := createPayTransaction(proto.MinTxnFee, 40, 60, 1, root, basics.Address{1})
 
 	proof := func(t *testing.T, first, second, last transactions.SaltedKeySig) transactions.SaltedKeySig {
 		t.Helper()
 		slots := make([]transactions.SaltedKeySig, len(policy.Members))
 		slots[0], slots[1], slots[254] = first, second, last
-		p := ms
-		sig, err := transactions.EncodeSKMultisigProof(slots)
+		p := hs
+		sig, err := transactions.EncodeHybridProof(slots)
 		require.NoError(t, err)
 		p.Signature = sig
 		return p
@@ -104,7 +104,7 @@ func TestSKMultisigTransactions(t *testing.T) {
 		stx := transactions.SignedTxn{Txn: txn, SKsig: p}
 		var decoded transactions.SignedTxn
 		require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
-		require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), "noncanonical ms proof")
+		require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), "noncanonical hs proof")
 	})
 
 	t.Run("delegation", func(t *testing.T) {
@@ -203,14 +203,14 @@ func TestSKMultisigTransactions(t *testing.T) {
 	})
 }
 
-func TestSKMultisigLegacyBounds(t *testing.T) {
+func TestHybridLegacyBounds(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	for version, proto := range config.Consensus {
 		if version != protocol.ConsensusFuture {
-			require.Zero(t, proto.MaxSKMultisigBytes, version)
-			require.False(t, transactions.SigSchemeEnabled(proto, protocol.SigSchemeMultisig), version)
+			require.Zero(t, proto.MaxHybridBytes, version)
+			require.False(t, transactions.SigSchemeEnabled(proto, protocol.SigSchemeHybrid), version)
 		}
 	}
 
@@ -219,14 +219,14 @@ func TestSKMultisigLegacyBounds(t *testing.T) {
 	hdr := createDummyBlockHeader(protocol.ConsensusV41)
 	_, group, _, _ := generateTestObjects(1, 1, 0, 0)
 	signed := group[0]
-	ms := transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Signature: make([]byte, 17_280)}
-	signed.Lsig.SKsig = ms
+	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Signature: make([]byte, 17_280)}
+	signed.Lsig.SKsig = hs
 	require.NoError(t, verifyTxnGroup([]transactions.SignedTxn{signed}, &hdr))
 
-	// One more byte is refused under every protocol without ms.
-	ms.Signature = append(ms.Signature, 0)
-	signed.Lsig.SKsig = ms
-	for _, stxn := range []transactions.SignedTxn{signed, {Txn: signed.Txn, SKsig: ms}} {
+	// One more byte is refused under every protocol without hs.
+	hs.Signature = append(hs.Signature, 0)
+	signed.Lsig.SKsig = hs
+	for _, stxn := range []transactions.SignedTxn{signed, {Txn: signed.Txn, SKsig: hs}} {
 		var decoded transactions.SignedTxn
 		require.NoError(t, protocol.Decode(protocol.Encode(&stxn), &decoded))
 		for version := range config.Consensus {
