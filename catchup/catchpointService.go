@@ -88,6 +88,8 @@ type CatchpointCatchupService struct {
 	ledgerAccessor ledger.CatchpointCatchupAccessor
 	// stage is the current stage of the catchpoint catchup process
 	stage ledger.CatchpointCatchupState
+	// run sets this before processStageInactive can write the catchup label.
+	firstStageStarted bool
 	// log is the logger object
 	log logging.Logger
 	// newService indicates whether this service was created after the node was running ( i.e. true ) or the node just started to find that it was previously performing catchup
@@ -233,6 +235,7 @@ func (cs *CatchpointCatchupService) run() {
 		var err error
 		switch cs.stage {
 		case ledger.CatchpointCatchupStateInactive:
+			cs.firstStageStarted = true
 			err = cs.processStageInactive()
 		case ledger.CatchpointCatchupStateLedgerDownload:
 			err = cs.processStageLedgerDownload()
@@ -752,14 +755,16 @@ func (cs *CatchpointCatchupService) stopOrAbort() error {
 // abort aborts the current catchpoint catchup process, reverting to node to standard operation.
 func (cs *CatchpointCatchupService) abort(originatingErr error) error {
 	outError := originatingErr
-	resetCtx := cs.stopCtx
-	if cs.abortCtx.Err() != nil {
-		// Finish clearing the persisted stage even if Stop cancels stopCtx.
-		resetCtx = context.WithoutCancel(cs.stopCtx)
-	}
-	err0 := cs.ledgerAccessor.ResetStagingBalances(resetCtx, false)
-	if err0 != nil {
-		outError = fmt.Errorf("unable to reset staging balances : %v; %v", err0, outError)
+	if !cs.newService || cs.firstStageStarted {
+		resetCtx := cs.stopCtx
+		if cs.abortCtx.Err() != nil {
+			// Finish clearing the persisted stage even if Stop cancels stopCtx.
+			resetCtx = context.WithoutCancel(cs.stopCtx)
+		}
+		err0 := cs.ledgerAccessor.ResetStagingBalances(resetCtx, false)
+		if err0 != nil {
+			outError = fmt.Errorf("unable to reset staging balances : %v; %v", err0, outError)
+		}
 	}
 	// Node.Stop holds node.mu and will not restart normal services.
 	if cs.stopCtx.Err() == nil {

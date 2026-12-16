@@ -80,7 +80,7 @@ func TestCatchpointAbortAtStageBoundary(t *testing.T) {
 		stage  ledger.CatchpointCatchupState
 		resets int
 	}{
-		{"before run", ledger.CatchpointCatchupStateInactive, 1},
+		{"before run", ledger.CatchpointCatchupStateInactive, 0},
 		{"between stages", ledger.CatchpointCatchupStateLatestBlockDownload, 1},
 		{"after completion", ledger.CatchpointCatchupStateSwitch, 0},
 	} {
