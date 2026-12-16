@@ -43,6 +43,7 @@ import (
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/secp256k1"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
@@ -1075,6 +1076,59 @@ func TestVerifyCosts(t *testing.T) {
 		for n, cost := range c.costs {
 			check(setup(n, c.sig, c.pk), c.op, 14, cost)
 		}
+	}
+}
+
+// TestSigSchemeOpBudget flags drift between the fixed signature budgets
+// and vFuture's AVM costs for the 256-byte reference message. Repricing an
+// opcode alone must leave signature fees unchanged. Review any mismatch
+// and document intentional differences here.
+func TestSigSchemeOpBudget(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	const msgLen = 256
+	version := config.Consensus[protocol.ConsensusFuture].LogicSigVersion
+	opCost := func(name string, sizes []int, immediates ...byte) int {
+		t.Helper()
+		spec, ok := OpsByName[version][name]
+		require.True(t, ok, name)
+		program := append([]byte{spec.Opcode}, immediates...)
+		require.Len(t, program, spec.Size, name)
+		require.Len(t, sizes, len(spec.Arg.Types), name)
+		stack := make([]stackValue, len(sizes))
+		for i, size := range sizes {
+			stack[i].Bytes = make([]byte, size)
+		}
+		return spec.Cost(program, 0, stack)
+	}
+	ecdsaCost := func(curve EcdsaCurve) int {
+		return opCost("sha256", []int{msgLen}) +
+			opCost("ecdsa_pk_decompress", []int{33}, byte(curve)) +
+			opCost("ecdsa_verify", []int{32, 32, 32, 32, 32}, byte(curve))
+	}
+
+	// Native ML-DSA signatures use an empty context.
+	budgets := map[protocol.SigScheme]int{
+		protocol.SigSchemeEd25519:    opCost("ed25519verify_bare", []int{msgLen, 64, 32}),
+		protocol.SigSchemeFalcon1024: opCost("falcon_verify", []int{msgLen, 1423, 1793}, byte(FalconDet1024)),
+		protocol.SigSchemeFalcon512:  opCost("falcon_verify", []int{msgLen, 713, 897}, byte(FalconDet512)),
+		protocol.SigSchemeMLDSA44:    opCost("mldsa_verify", []int{msgLen, 2420, 1312, 0}, byte(MLDSA44)),
+		protocol.SigSchemeMLDSA65:    opCost("mldsa_verify", []int{msgLen, 3309, 1952, 0}, byte(MLDSA65)),
+		protocol.SigSchemeSecp256k1:  ecdsaCost(Secp256k1),
+		protocol.SigSchemeSecp256r1:  ecdsaCost(Secp256r1),
+	}
+	require.Equal(t, budgets[protocol.SigSchemeEd25519], transactions.Ed25519SigCost().OpBudget, "plain Ed25519 allowance")
+	for _, ts := range basics_testing.SigSchemeTests {
+		if ts.Scheme == protocol.SigSchemeMLDSA87 {
+			// Its signature exceeds maxStringSize, so there is no AVM opcode.
+			continue
+		}
+		expected, ok := budgets[ts.Scheme]
+		require.True(t, ok, "missing AVM cost for %s", ts.Name)
+		cost, ok := transactions.SigSchemeCost(ts.Scheme)
+		require.True(t, ok, ts.Name)
+		require.Equal(t, expected, cost.OpBudget, "%s vs AVM v%d at %d bytes", ts.Name, version, msgLen)
 	}
 }
 
