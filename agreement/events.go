@@ -241,7 +241,9 @@ const (
 	// readWantedPayloads is sent to the proposalStore to ask which
 	// proposal-values from some original period and proposer still want a
 	// payload, before a received payload is decoded. It is returned by the
-	// store with the answer.
+	// store with the answer. If the payload matches one of them, the player
+	// sends the event again with Decoding set, for the store to record that
+	// a payload with that EncodingDigest is being decoded.
 	readWantedPayloads
 )
 
@@ -727,9 +729,15 @@ type wantedPayloadsEvent struct {
 	OriginalProposer basics.Address
 
 	// EncodingDigests holds the EncodingDigest of each proposal-value with
-	// this OriginalPeriod and OriginalProposer whose blockAssembler has not
-	// been filled or assembled yet.
+	// this OriginalPeriod and OriginalProposer whose blockAssembler is not
+	// filled, assembled or marked decodeAttempted.
 	EncodingDigests []crypto.Digest
+
+	// Decoding, if set, is the EncodingDigest of a payload the player matched
+	// with EncodingDigests and is about to decode. The proposalStore then
+	// marks the blockAssembler of each proposal-value with that
+	// EncodingDigest decodeAttempted, and leaves EncodingDigests empty.
+	Decoding crypto.Digest
 }
 
 func (e wantedPayloadsEvent) t() eventType {
