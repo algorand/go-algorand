@@ -766,7 +766,7 @@ func (cs *CatchpointCatchupService) abort(originatingErr error) error {
 			outError = fmt.Errorf("unable to reset staging balances : %v; %v", err0, outError)
 		}
 	}
-	// Node.Stop holds node.mu and will not restart normal services.
+	// A stopping node does not restart its normal services.
 	if cs.stopCtx.Err() == nil {
 		cs.updateNodeCatchupMode(false)
 	}
@@ -801,9 +801,10 @@ func (cs *CatchpointCatchupService) updateNodeCatchupMode(catchupModeEnabled boo
 		cs.cancelMu.Unlock()
 		previousCancel()
 	case <-cs.stopCtx.Done():
-		// Node.Stop holds node.mu while waiting for run to exit. Drain the
-		// unbuffered reply after it releases node.mu. An operator abort must
-		// wait for entry to finish before requesting the switch back.
+		// Stop waits for run to exit, so do not wait for the node's reply.
+		// Drain the unbuffered reply so SetCatchpointCatchupMode can finish.
+		// An operator abort must wait for entry to finish before requesting
+		// the switch back, so cs.ctx does not interrupt this wait.
 		go func() { <-newCtxCh }()
 	}
 	// Abort or Stop may have read the previous cancel function during the switch.

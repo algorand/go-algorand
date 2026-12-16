@@ -155,7 +155,7 @@ func TestCatchpointAbortDuringModeSwitch(t *testing.T) {
 				}
 
 				if tc.stop {
-					// Stop holds node.mu and cannot release it until the service returns.
+					// Stop must return while the node's reply is still pending.
 					cs.Stop()
 					close(enter.reply)
 					if tc.abort {
