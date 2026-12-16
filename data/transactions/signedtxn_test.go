@@ -202,8 +202,8 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeSecp256r1, 0))
 	// Every scheme's surcharge applies alike to direct and delegated authorization.
 	for scheme, ss := range sigSchemes {
-		if scheme == protocol.SigSchemeMultisig {
-			continue // ms requires a selection and has no fixed fee.
+		if scheme == protocol.SigSchemeHybrid {
+			continue // hs requires a selection and has no fixed fee.
 		}
 		direct := SignedTxn{Txn: fixture.txn, SKsig: SaltedKeySig{Scheme: scheme}}
 		delegated := SignedTxn{Txn: fixture.txn, Lsig: LogicSig{Logic: []byte{1}, SKsig: SaltedKeySig{Scheme: scheme}}}

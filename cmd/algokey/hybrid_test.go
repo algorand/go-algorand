@@ -37,7 +37,7 @@ import (
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
-func TestMultisigSaltedNewInfo(t *testing.T) {
+func TestHybridNewInfo(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -46,12 +46,12 @@ func TestMultisigSaltedNewInfo(t *testing.T) {
 	const c = "GIWKJ6D3AE25JRHRE7HCYFDUXUFSYCSESHW2BPCOBO5DKDSP7CD5PVXHQM"
 	filename := filepath.Join(t.TempDir(), "treasury.policy")
 	var out, warnings bytes.Buffer
-	require.NoError(t, runMultisigSaltedNew("2", []string{a, b + ":2", c}, filename, &out, &warnings))
+	require.NoError(t, runHybridNew("2", []string{a, b + ":2", c}, filename, &out, &warnings))
 	require.Empty(t, warnings.String())
-	p, err := readMultisigPolicy(filename)
+	p, err := readHybridPolicy(filename)
 	require.NoError(t, err)
-	require.Equal(t, basics.AddressSalt(2), p.envelope.Salt)
-	require.Equal(t, "YFNL6QOJ5FE35PO6XHFLEJ7VNHX3OY3DFPC3OW5K54KGNAGRYQW4OMUDE4", p.envelope.Address().String())
+	require.Equal(t, basics.AddressSalt(1), p.envelope.Salt)
+	require.Equal(t, "3UHEVS4LQBV6E2ZG5PW3MWY2N27VRNEQD6EOTYPVA7UQ65C3OKJXCD7LEU", p.envelope.Address().String())
 	require.Empty(t, p.envelope.Signature)
 	require.Equal(t, uint64(1), p.policy.Members[1].ExtraWeight)
 	var info bytes.Buffer
@@ -60,7 +60,7 @@ func TestMultisigSaltedNewInfo(t *testing.T) {
 	require.Contains(t, info.String(), "Threshold: 2\nTotal weight: 4\nMembers: 3")
 	require.Contains(t, info.String(), "0\t1\t"+a+"\n1\t2\t"+b+"\n2\t1\t"+c)
 
-	err = runMultisigSaltedNew("1", []string{a}, filename, io.Discard, io.Discard)
+	err = runHybridNew("1", []string{a}, filename, io.Discard, io.Discard)
 	require.ErrorIs(t, err, os.ErrExist)
 	data, err := os.ReadFile(filename)
 	require.NoError(t, err)
@@ -68,15 +68,15 @@ func TestMultisigSaltedNewInfo(t *testing.T) {
 
 	// A policy piped to another command must not include the report.
 	out.Reset()
-	require.NoError(t, runMultisigSaltedNew("18446744073709551615", []string{a + ":18446744073709551615", a}, "-", &out, &warnings))
+	require.NoError(t, runHybridNew("18446744073709551615", []string{a + ":18446744073709551615", a}, "-", &out, &warnings))
 	require.Contains(t, warnings.String(), "slots 0 and 1")
 	require.Contains(t, warnings.String(), "Total weight: 18446744073709551615")
-	var ms transactions.SaltedKeySig
-	require.NoError(t, protocol.Decode(out.Bytes(), &ms))
-	require.Equal(t, protocol.Encode(&ms), out.Bytes())
+	var hs transactions.SaltedKeySig
+	require.NoError(t, protocol.Decode(out.Bytes(), &hs))
+	require.Equal(t, protocol.Encode(&hs), out.Bytes())
 }
 
-func TestMultisigSaltedNewRejectsInvalidPolicy(t *testing.T) {
+func TestHybridNewRejectsInvalidPolicy(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -98,44 +98,44 @@ func TestMultisigSaltedNewRejectsInvalidPolicy(t *testing.T) {
 		{"1", strings.Fields(strings.Repeat(a+" ", 256)), "member count"},
 		{"199", strings.Fields(strings.Repeat(a+" ", 199)), "logical bytes"},
 	} {
-		err := runMultisigSaltedNew(tc.threshold, tc.members, filename, io.Discard, io.Discard)
+		err := runHybridNew(tc.threshold, tc.members, filename, io.Discard, io.Discard)
 		require.ErrorContains(t, err, tc.want)
 		require.NoFileExists(t, filename)
 	}
 	// The heaviest slot can meet the threshold on its own, even when last.
 	members := strings.Fields(strings.Repeat(a+" ", 254))
-	require.NoError(t, runMultisigSaltedNew("255", append(members, a+":255"), filename, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("255", append(members, a+":255"), filename, io.Discard, io.Discard))
 }
 
-func TestMultisigSaltedReadPolicy(t *testing.T) {
+func TestHybridReadPolicy(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	filename := filepath.Join(t.TempDir(), "member.policy")
-	require.NoError(t, runMultisigSaltedNew("1", []string{basics.Address{1}.String()}, filename, io.Discard, io.Discard))
-	p, err := readMultisigPolicy(filename)
+	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, filename, io.Discard, io.Discard))
+	p, err := readHybridPolicy(filename)
 	require.NoError(t, err)
-	ms := p.envelope
+	hs := p.envelope
 	for _, bad := range []transactions.SaltedKeySig{
-		{Scheme: protocol.SigSchemeEd25519, PublicKey: ms.PublicKey},
-		{Scheme: ms.Scheme, Salt: ms.Salt, PublicKey: ms.PublicKey[:8]},
-		{Scheme: ms.Scheme, Salt: ms.Salt, PublicKey: ms.PublicKey, Signature: []byte{0x91, 0x80}},
+		{Scheme: protocol.SigSchemeEd25519, PublicKey: hs.PublicKey},
+		{Scheme: hs.Scheme, Salt: hs.Salt, PublicKey: hs.PublicKey[:8]},
+		{Scheme: hs.Scheme, Salt: hs.Salt, PublicKey: hs.PublicKey, Signature: []byte{0x91, 0x80}},
 	} {
 		require.NoError(t, os.WriteFile(filename, protocol.Encode(&bad), 0600))
-		_, err = readMultisigPolicy(filename)
+		_, err = readHybridPolicy(filename)
 		require.Error(t, err)
 	}
-	require.NoError(t, os.WriteFile(filename, append(protocol.Encode(&ms), 0x80), 0600))
-	_, err = readMultisigPolicy(filename)
+	require.NoError(t, os.WriteFile(filename, append(protocol.Encode(&hs), 0x80), 0600))
+	_, err = readHybridPolicy(filename)
 	require.ErrorContains(t, err, "trailing")
 
 	// Nodes accept any salt, so only one that puts the address on the curve is refused.
 	var onCurve, offCurve int
 	for salt := range 256 {
-		other := ms
+		other := hs
 		other.Salt = basics.AddressSalt(salt)
 		require.NoError(t, os.WriteFile(filename, protocol.Encode(&other), 0600))
-		q, err := readMultisigPolicy(filename)
+		q, err := readHybridPolicy(filename)
 		if other.Address().IsOffEd25519Curve() {
 			require.NoError(t, err)
 			require.Equal(t, other.Address(), q.envelope.Address())
@@ -149,12 +149,12 @@ func TestMultisigSaltedReadPolicy(t *testing.T) {
 	require.Positive(t, onCurve)
 }
 
-func TestMultisigSaltedPlanFees(t *testing.T) {
+func TestHybridPlanFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	opts := multisigPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "pay.txn")}
+	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "pay.txn")}
 	var members []string
 	var signers []saltedSigningContext
 	for i := range 3 {
@@ -163,15 +163,15 @@ func TestMultisigSaltedPlanFees(t *testing.T) {
 		members = append(members, key.Public.address().String())
 		signers = append(signers, saltedSigningContext{ops: ed25519Ops{}, signing: key})
 	}
-	require.NoError(t, runMultisigSaltedNew("2", members, opts.policy, io.Discard, io.Discard))
-	p, err := readMultisigPolicy(opts.policy)
+	require.NoError(t, runHybridNew("2", members, opts.policy, io.Discard, io.Discard))
+	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
 	addr := p.envelope.Address()
-	proto := config.Consensus[multisigProtocol()]
+	proto := config.Consensus[hybridProtocol()]
 
-	// At 5825 signed bytes, two Ed25519 approvals cross a fee step.
+	// At 5889 signed bytes, two Ed25519 approvals cross a fee step.
 	overhead := len(addr) + len(protocol.PostQuantumDelegatedProgram)
-	for _, programSize := range []int{0, 5824 - overhead, 5825 - overhead} {
+	for _, programSize := range []int{0, 5888 - overhead, 5889 - overhead} {
 		opts.program = ""
 		group := txntest.Group(
 			&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: addr, Fee: 1000},
@@ -187,8 +187,8 @@ func TestMultisigSaltedPlanFees(t *testing.T) {
 			require.NoError(t, os.WriteFile(opts.program, program, 0600))
 		}
 		var out bytes.Buffer
-		require.NoError(t, runMultisigSaltedPlan(opts, []string{"2:ed", "0:ed25519"}, &out))
-		require.Contains(t, out.String(), "Logical bytes per proof: 321")
+		require.NoError(t, runHybridPlan(opts, []string{"2:ed", "0:ed25519"}, &out))
+		require.Contains(t, out.String(), "Logical bytes per proof: 320")
 		require.Contains(t, out.String(), "Planned weight: 2")
 		require.Contains(t, out.String(), "Fee shortfall:")
 		after, err := os.ReadFile(opts.txfile)
@@ -205,14 +205,14 @@ func TestMultisigSaltedPlanFees(t *testing.T) {
 				slots[j], err = signSalted(signers[j], message)
 				require.NoError(t, err)
 			}
-			ms := p.envelope
-			ms.Signature, err = transactions.EncodeSKMultisigProof(slots)
+			hs := p.envelope
+			hs.Signature, err = transactions.EncodeHybridProof(slots)
 			require.NoError(t, err)
-			require.NoError(t, ms.Verify(proto, message, addr))
+			require.NoError(t, hs.Verify(proto, message, addr))
 			if program == nil {
-				group[i].SKsig = ms
+				group[i].SKsig = hs
 			} else {
-				group[i].Lsig = transactions.LogicSig{Logic: program, SKsig: ms}
+				group[i].Lsig = transactions.LogicSig{Logic: program, SKsig: hs}
 			}
 		}
 		usage, _, err := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD(group), proto)
@@ -227,27 +227,27 @@ func TestMultisigSaltedPlanFees(t *testing.T) {
 		first.Txn.Fee.Raw++
 		stale := append(protocol.Encode(&first), protocol.Encode(&second)...)
 		require.NoError(t, os.WriteFile(opts.txfile, stale, 0600))
-		require.ErrorContains(t, runMultisigSaltedPlan(opts, []string{"0:ed", "2:ed"}, io.Discard), "incomplete group")
+		require.ErrorContains(t, runHybridPlan(opts, []string{"0:ed", "2:ed"}, io.Discard), "incomplete group")
 	}
 }
 
-func TestMultisigSaltedPlanSelection(t *testing.T) {
+func TestHybridPlanSelection(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	opts := multisigPlanOptions{policy: filepath.Join(dir, "a.policy"), program: filepath.Join(dir, "delegate.tok")}
+	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), program: filepath.Join(dir, "delegate.tok")}
 	a := basics.Address{1}.String()
 	members := []string{a, a + ":2", a, a}
-	require.NoError(t, runMultisigSaltedNew("2", members, opts.policy, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("2", members, opts.policy, io.Discard, io.Discard))
 	require.NoError(t, os.WriteFile(opts.program, []byte{6, 0x81, 1}, 0600))
 	var out bytes.Buffer
-	require.NoError(t, runMultisigSaltedPlan(opts, []string{"1:f1"}, &out))
+	require.NoError(t, runHybridPlan(opts, []string{"1:f1"}, &out))
 	require.Contains(t, out.String(), "Slot 1: falcon-1024 (weight 2)")
 	require.Contains(t, out.String(), "Signature cost:")
 	require.NotContains(t, out.String(), "Required fee:")
 	out.Reset()
-	require.NoError(t, runMultisigSaltedPlan(opts, []string{"0:ed", "2:ed25519"}, &out))
+	require.NoError(t, runHybridPlan(opts, []string{"0:ed", "2:ed25519"}, &out))
 	require.Contains(t, out.String(), "Planned weight: 2")
 	for args, want := range map[string]string{
 		"0:ed":                "below threshold",
@@ -257,33 +257,33 @@ func TestMultisigSaltedPlanSelection(t *testing.T) {
 		"-1:ed":               "invalid slot",
 		"ed":                  "SLOT:SCHEME",
 		"1:zz":                "not supported",
-		"1:ms":                "not supported",
+		"1:hs":                "not supported",
 		"1:ls":                "not supported",
 		"0:m8 1:m8 2:m8 3:m8": "logical bytes",
 	} {
 		out.Reset()
-		require.ErrorContains(t, runMultisigSaltedPlan(opts, strings.Fields(args), &out), want, args)
+		require.ErrorContains(t, runHybridPlan(opts, strings.Fields(args), &out), want, args)
 		require.Empty(t, out.String())
 	}
 	require.NoError(t, os.WriteFile(opts.program, []byte("#pragma version 6\nint 1"), 0600))
-	require.ErrorContains(t, runMultisigSaltedPlan(opts, []string{"1:ed"}, &out), "not compiled")
+	require.ErrorContains(t, runHybridPlan(opts, []string{"1:ed"}, &out), "not compiled")
 }
 
-func TestMultisigSaltedPlanRekey(t *testing.T) {
+func TestHybridPlanRekey(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	opts := multisigPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "pay.txn")}
-	require.NoError(t, runMultisigSaltedNew("1", []string{basics.Address{1}.String()}, opts.policy, io.Discard, io.Discard))
-	p, err := readMultisigPolicy(opts.policy)
+	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "pay.txn")}
+	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, opts.policy, io.Discard, io.Discard))
+	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
 	stxn := saltedTestTxn(basics.Address{2})
 	plan := func() error {
 		require.NoError(t, os.WriteFile(opts.txfile, protocol.Encode(&stxn), 0600))
-		return runMultisigSaltedPlan(opts, []string{"0:ed"}, io.Discard)
+		return runHybridPlan(opts, []string{"0:ed"}, io.Discard)
 	}
-	require.ErrorContains(t, plan(), "no transaction of multisig")
+	require.ErrorContains(t, plan(), "no transaction authorized by hybrid address")
 	opts.rekeyed = []string{"bad"}
 	require.ErrorContains(t, plan(), "--rekeyed")
 	opts.rekeyed = []string{basics.Address{2}.String()}

@@ -39,7 +39,7 @@ var (
 
 // sigScheme is everything the protocol knows about one SaltedKeySig scheme.
 type sigScheme struct {
-	// verifier is nil for ls (program evaluation) and ms (member verification).
+	// verifier is nil for ls (program evaluation) and hs (member verification).
 	verifier crypto.SigSchemeVerifier
 
 	// enabled reports the consensus parameter that turns the scheme on. The
@@ -54,7 +54,7 @@ type sigScheme struct {
 	fee basics.Micros
 
 	// opBudget is the AVM opcode budget a LogicSig spends to check one of the
-	// scheme's signatures. ls and ms have no signature check of their own.
+	// scheme's signatures. ls and hs have no signature check of their own.
 	opBudget sigOpBudget
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
@@ -177,12 +177,12 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
-	protocol.SigSchemeMultisig: {
+	protocol.SigSchemeHybrid: {
 		enabled: func(proto config.ConsensusParams) bool {
-			return proto.MaxSKMultisigBytes > 0 && proto.SigCostPricingEnabled()
+			return proto.MaxHybridBytes > 0 && proto.SigCostPricingEnabled()
 		},
-		maxPublicKeySize: constSize(skPolicyHeaderSize + maxMultisig*skMemberSize),
-		maxSignatureSize: constSize(maxSKMultisigSignatureSize),
+		maxPublicKeySize: constSize(hybridPolicyHeaderSize + maxHybridMembers*hybridMemberSize),
+		maxSignatureSize: constSize(maxHybridSignatureSize),
 	},
 	protocol.SigSchemeLogicSig: {
 		enabled: func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeLogicSig },
@@ -246,8 +246,8 @@ func Ed25519SigCost(msgLen int) SigCost {
 // message: the scheme's public key and maximum signature bytes, and the budget a
 // LogicSig spends on the AVM opcodes for the scheme's check. The maximum
 // signature size is charged, rather than the actual one, so that the fee is
-// known before signing. ok is false for unknown schemes, ls and ms. Use
-// SKMultisigPlanCost to price the selected members of an ms policy.
+// known before signing. ok is false for unknown schemes, ls and hs. Use
+// HybridPlanCost to price the selected members of an hs policy.
 func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool) {
 	s, ok := sigSchemes[scheme]
 	if !ok || s.verifier == nil {
@@ -299,7 +299,7 @@ func (c SigCost) feeContribution(proto config.ConsensusParams, msgLen int) basic
 // fee). Unless SigCostPricingEnabled, it is the scheme's fixed fee, and msgLen
 // is unused. An unknown scheme contributes zero, which is safe because the
 // transaction will be rejected during verification. So does ls, whose program
-// is priced as a LogicSig's. An ms tag alone contributes zero. FeeFactor
+// is priced as a LogicSig's. An hs tag alone contributes zero. FeeFactor
 // prices the policy and selected members together.
 func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme, msgLen int) basics.Micros {
 	if !proto.SigCostPricingEnabled() {

@@ -9,7 +9,7 @@ export SHELLOPTS
 
 WALLET=$1
 gcmd() { goal -w "$WALLET" "$@"; }
-ms() { algokey multisig salted "$@"; }
+hybrid() { algokey hybrid "$@"; }
 
 ACCOUNT=$(gcmd account list | awk '{ print $3 }')
 cd "$TEMPDIR"
@@ -30,7 +30,7 @@ balance() {
 }
 
 plan_fee() {
-    ms plan -P treasury.policy "$@" | awk '/^Required fee:/ { print $3 }'
+    hybrid plan -P treasury.policy "$@" | awk '/^Required fee:/ { print $3 }'
 }
 
 # Quote the actual payment, then check that setting its fee did not change the quote.
@@ -50,60 +50,60 @@ prepare_payment() {
 ED=$(algokey salted generate -S ed -k ed.sk | awk '/^Address:/ { print $2 }')
 F1=$(algokey salted generate -S f1 -k f1.sk | awk '/^Address:/ { print $2 }')
 M4=$(algokey salted generate -S m4 -k m4.sk | awk '/^Address:/ { print $2 }')
-ms new -T 2 "$ED" "${F1}:2" "$M4" -o treasury.policy
-MSIG=$(ms info -P treasury.policy | awk '/^Address:/ { print $2 }')
-algokey salted check-address "$MSIG"
+hybrid new -T 2 "$ED" "${F1}:2" "$M4" -o treasury.policy
+HYBRID_ADDR=$(hybrid info -P treasury.policy | awk '/^Address:/ { print $2 }')
+algokey salted check-address "$HYBRID_ADDR"
 
 # Stay below one reward unit so balance changes reflect only payments and fees.
 FUNDING=900000
-gcmd clerk send -a "$FUNDING" -f "$ACCOUNT" -t "$MSIG"
-prepare_payment "$MSIG" 5555 pay.tx 0:ed 2:m4
+gcmd clerk send -a "$FUNDING" -f "$ACCOUNT" -t "$HYBRID_ADDR"
+prepare_payment "$HYBRID_ADDR" 5555 pay.tx 0:ed 2:m4
 
 # The node must reject a complete proof one microAlgo below the quote.
-ms sign -P treasury.policy -t low-pay.tx --slot 0 -k ed.sk -o low-ed.tx
-ms sign -t low-ed.tx --slot 2 -k m4.sk -o low-signed.tx
+hybrid sign -P treasury.policy -t low-pay.tx --slot 0 -k ed.sk -o low-ed.tx
+hybrid sign -t low-ed.tx --slot 2 -k m4.sk -o low-signed.tx
 expect_rejection "fees is less than" gcmd clerk rawsend -f low-signed.tx
 
 # A pruned proof must match both merge orders with the middle slot left blank.
-ms sign -P treasury.policy -t pay.tx --slot 0 -k ed.sk -o ed.tx
-expect_rejection "ms weight 1 below threshold 2" gcmd clerk rawsend -f ed.tx
-ms sign -P treasury.policy -t pay.tx --slot 2 -k m4.sk -o m4.tx
-ms merge ed.tx m4.tx -o ed-m4.tx
-ms merge m4.tx ed.tx -o m4-ed.tx
+hybrid sign -P treasury.policy -t pay.tx --slot 0 -k ed.sk -o ed.tx
+expect_rejection "hs weight 1 below threshold 2" gcmd clerk rawsend -f ed.tx
+hybrid sign -P treasury.policy -t pay.tx --slot 2 -k m4.sk -o m4.tx
+hybrid merge ed.tx m4.tx -o ed-m4.tx
+hybrid merge m4.tx ed.tx -o m4-ed.tx
 cmp ed-m4.tx m4-ed.tx
-ms sign -P treasury.policy -t pay.tx --slot 1 -k f1.sk -o f1.tx
-ms merge ed-m4.tx f1.tx -o all.tx
-ms prune -t all.tx --keep 0,2 -o pruned.tx | grep -F "Required fee: $FEE microAlgos"
+hybrid sign -P treasury.policy -t pay.tx --slot 1 -k f1.sk -o f1.tx
+hybrid merge ed-m4.tx f1.tx -o all.tx
+hybrid prune -t all.tx --keep 0,2 -o pruned.tx | grep -F "Required fee: $FEE microAlgos"
 cmp ed-m4.tx pruned.tx
 gcmd clerk rawsend -f pruned.tx
 EXPECTED=$((FUNDING - 5555 - FEE))
-[ "$(balance "$MSIG")" -eq "$EXPECTED" ]
+[ "$(balance "$HYBRID_ADDR")" -eq "$EXPECTED" ]
 
 # Delegate the next payment by signing the program instead of the transaction.
 printf 'txn Amount\nint 7777\n==\n' > approve.teal
 gcmd clerk compile approve.teal -o approve.tok
-prepare_payment "$MSIG" 7777 delegated.tx -p approve.tok 0:ed 2:m4
-ms sign-program -P treasury.policy -p approve.tok --slot 0 -k ed.sk -o ed.lsig
-ms sign-program -P treasury.policy -p approve.tok --slot 2 -k m4.sk -o m4.lsig
-ms merge --program ed.lsig m4.lsig -o approve.lsig
+prepare_payment "$HYBRID_ADDR" 7777 delegated.tx -p approve.tok 0:ed 2:m4
+hybrid sign-program -P treasury.policy -p approve.tok --slot 0 -k ed.sk -o ed.lsig
+hybrid sign-program -P treasury.policy -p approve.tok --slot 2 -k m4.sk -o m4.lsig
+hybrid merge --program ed.lsig m4.lsig -o approve.lsig
 gcmd clerk sign -i low-delegated.tx -L approve.lsig -o low-delegated-signed.tx
 expect_rejection "fees is less than" gcmd clerk rawsend -f low-delegated-signed.tx
 gcmd clerk sign -i delegated.tx -L approve.lsig -o delegated-signed.tx
 gcmd clerk rawsend -f delegated-signed.tx
 EXPECTED=$((EXPECTED - 7777 - FEE))
-[ "$(balance "$MSIG")" -eq "$EXPECTED" ]
+[ "$(balance "$HYBRID_ADDR")" -eq "$EXPECTED" ]
 
 # Each signer names a rekeyed sender. The sender pays the fee.
 REKEYED=$(gcmd account new | awk '{ print $6 }')
 gcmd clerk send -a "$FUNDING" -f "$ACCOUNT" -t "$REKEYED"
-gcmd clerk send -a 0 -f "$REKEYED" -t "$REKEYED" --fee 1000 --rekey-to "$MSIG"
+gcmd clerk send -a 0 -f "$REKEYED" -t "$REKEYED" --fee 1000 --rekey-to "$HYBRID_ADDR"
 prepare_payment "$REKEYED" 8888 rekeyed.tx --rekeyed "$REKEYED" 1:f1
-expect_rejection "no transaction of multisig $MSIG" \
-    ms sign -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o refused.tx
+expect_rejection "no transaction authorized by hybrid address $HYBRID_ADDR" \
+    hybrid sign -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o refused.tx
 [ ! -e refused.tx ]
-ms sign --rekeyed "$REKEYED" -P treasury.policy -t low-rekeyed.tx --slot 1 -k f1.sk -o low-rekeyed-signed.tx
+hybrid sign --rekeyed "$REKEYED" -P treasury.policy -t low-rekeyed.tx --slot 1 -k f1.sk -o low-rekeyed-signed.tx
 expect_rejection "fees is less than" gcmd clerk rawsend -f low-rekeyed-signed.tx
-ms sign --rekeyed "$REKEYED" -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o rekeyed-signed.tx
+hybrid sign --rekeyed "$REKEYED" -P treasury.policy -t rekeyed.tx --slot 1 -k f1.sk -o rekeyed-signed.tx
 gcmd clerk rawsend -f rekeyed-signed.tx
 [ "$(balance "$REKEYED")" -eq "$((FUNDING - 1000 - 8888 - FEE))" ]
 

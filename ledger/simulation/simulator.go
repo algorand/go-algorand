@@ -126,10 +126,10 @@ func MakeSimulator(ledger *data.Ledger, developerAPI bool) *Simulator {
 	}
 }
 
-// An ms policy alone cannot identify or price the selected signers.
+// An hs policy alone cannot identify or price the selected signers.
 func isPlaceholderEnvelope(sig transactions.SaltedKeySig) bool {
 	return !sig.Blank() && len(sig.Signature) == 0 &&
-		!sig.IsLogicSig() && sig.Scheme != protocol.SigSchemeMultisig
+		!sig.IsLogicSig() && sig.Scheme != protocol.SigSchemeHybrid
 }
 
 // isPlaceholderSaltedKeySig reports whether txn carries a placeholder SaltedKeySig:

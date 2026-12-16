@@ -34,7 +34,7 @@ import (
 	"github.com/algorand/go-algorand/protocol"
 )
 
-type multisigSignOptions struct {
+type hybridSignOptions struct {
 	keyfile, mnemonic, scheme string
 	policy, slot, outfile     string
 	txfile, program, lsig     string
@@ -42,35 +42,35 @@ type multisigSignOptions struct {
 }
 
 func init() {
-	var tx, delegation multisigSignOptions
+	var tx, delegation hybridSignOptions
 	sign := &cobra.Command{
 		Use:   "sign",
-		Short: "Sign one slot in each transaction of the multisig in an unsigned or partially signed group",
+		Short: "Sign one slot in each transaction of the hybrid account in an unsigned or partially signed group",
 		Args:  cobra.NoArgs,
-		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runMultisigSign(tx)) },
+		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runHybridSign(tx)) },
 	}
 	sign.Flags().StringVarP(&tx.txfile, "txfile", "t", "", "Transaction input file")
-	sign.Flags().StringSliceVar(&tx.rekeyed, "rekeyed", nil, multisigRekeyedUsage)
+	sign.Flags().StringSliceVar(&tx.rekeyed, "rekeyed", nil, hybridRekeyedUsage)
 	mustMarkFlagRequired(sign, "txfile")
 
 	signProgram := &cobra.Command{
 		Use:   "sign-program",
 		Short: "Sign one slot of a delegated LogicSig",
 		Args:  cobra.NoArgs,
-		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runMultisigSign(delegation)) },
+		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runHybridSign(delegation)) },
 	}
 	signProgram.Flags().StringVarP(&delegation.program, "program", "p", "", "Compiled LogicSig program input file")
 	signProgram.Flags().StringVarP(&delegation.lsig, "lsig", "L", "", "Partially signed LogicSig input file")
 	signProgram.MarkFlagsOneRequired("program", "lsig")
 	signProgram.MarkFlagsMutuallyExclusive("program", "lsig")
-	signingFlags := func(cmd *cobra.Command, opts *multisigSignOptions) {
+	signingFlags := func(cmd *cobra.Command, opts *hybridSignOptions) {
 		cmd.Flags().StringVarP(&opts.keyfile, "keyfile", "k", "", "Salted private key file")
 		cmd.Flags().StringVarP(&opts.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
 		cmd.Flags().StringVarP(&opts.scheme, "scheme", "S", "", schemeUsage+" (only with --mnemonic)")
 		cmd.Flags().StringVarP(&opts.policy, "policy", "P", "", "Policy file, required for the first signature")
 		cmd.Flags().StringVar(&opts.slot, "slot", "", "Zero-based member slot to sign")
 		mustMarkFlagRequired(cmd, "slot")
-		multisigOutputFlag(cmd, &opts.outfile)
+		hybridOutputFlag(cmd, &opts.outfile)
 	}
 
 	signingFlags(sign, &tx)
@@ -82,10 +82,10 @@ func init() {
 		Use:   "merge FILE FILE...",
 		Short: "Combine compatible approvals for the same transactions or program",
 		Args:  cobra.MinimumNArgs(2),
-		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runMultisigMerge(args, program, mergeOut)) },
+		Run:   func(cmd *cobra.Command, args []string) { exitOnError(runHybridMerge(args, program, mergeOut)) },
 	}
 	merge.Flags().BoolVar(&program, "program", false, "Merge delegated LogicSig files")
-	multisigOutputFlag(merge, &mergeOut)
+	hybridOutputFlag(merge, &mergeOut)
 
 	var txfile, lsig, pruneOut string
 	var keep []string
@@ -98,7 +98,7 @@ func init() {
 			if pruneOut == stdoutFilenameValue {
 				report = os.Stderr
 			}
-			exitOnError(runMultisigPrune(txfile, lsig, keep, pruneOut, report))
+			exitOnError(runHybridPrune(txfile, lsig, keep, pruneOut, report))
 		},
 	}
 	prune.Flags().StringVarP(&txfile, "txfile", "t", "", "Signed transaction input file")
@@ -107,46 +107,46 @@ func init() {
 	prune.MarkFlagsOneRequired("txfile", "lsig")
 	prune.MarkFlagsMutuallyExclusive("txfile", "lsig")
 	mustMarkFlagRequired(prune, "keep")
-	multisigOutputFlag(prune, &pruneOut)
-	multisigSaltedCmd.AddCommand(sign, signProgram, merge, prune)
+	hybridOutputFlag(prune, &pruneOut)
+	hybridCmd.AddCommand(sign, signProgram, merge, prune)
 }
 
-func multisigOutputFlag(cmd *cobra.Command, filename *string) {
+func hybridOutputFlag(cmd *cobra.Command, filename *string) {
 	cmd.Flags().StringVarP(filename, "outfile", "o", "", "New output file (must not exist), or - for stdout")
 	mustMarkFlagRequired(cmd, "outfile")
 }
 
 // A file contains a transaction group or a single delegated LogicSig.
 // While combining files, only the positional proofs are detached.
-type multisigFile struct {
+type hybridFile struct {
 	group  []transactions.SignedTxnWithAD
 	lsig   transactions.LogicSig
-	proofs []multisigProof
+	proofs []hybridProof
 }
 
-type multisigProof struct {
+type hybridProof struct {
 	envelope *transactions.SaltedKeySig
 	message  crypto.Hashable
-	members  []transactions.SKMultisigMember
+	members  []transactions.HybridMember
 	slots    []transactions.SaltedKeySig
 	txn      int // position in the group
 }
 
-func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, rekeyed []basics.Address) (*multisigFile, error) {
-	var f multisigFile
-	proto := config.Consensus[multisigProtocol()]
+func readHybridFile(txfile, lsig, program string, policy *hybridPolicy, rekeyed []basics.Address) (*hybridFile, error) {
+	var f hybridFile
+	proto := config.Consensus[hybridProtocol()]
 	if txfile != "" {
-		group, err := readMultisigGroup(txfile, proto)
+		group, err := readHybridGroup(txfile, proto)
 		if err != nil {
 			return nil, err
 		}
 		f.group = group
-		// Without --policy the multisig is that of the first proof in the file.
+		// Without --policy use the hybrid address from the first proof in the file.
 		for i := 0; policy == nil && i < len(group); i++ {
-			if ms := group[i].SKsig; ms.Scheme == protocol.SigSchemeMultisig {
-				ms.Signature = nil
-				var p multisigPolicy
-				if p, err = decodeMultisigPolicy(ms); err != nil {
+			if hs := group[i].SKsig; hs.Scheme == protocol.SigSchemeHybrid {
+				hs.Signature = nil
+				var p hybridPolicy
+				if p, err = decodeHybridPolicy(hs); err != nil {
 					return nil, fmt.Errorf("transaction %d: %w", i, err)
 				}
 				policy = &p
@@ -158,12 +158,12 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 		addr := policy.envelope.Address()
 		for i := range group {
 			stxn := &group[i].SignedTxn
-			// The multisig's transactions are those it authorizes or has signed,
+			// The hybrid account's transactions are those it authorizes or has signed,
 			// and the unsigned ones it is to sign. Others stay as they are.
 			unsigned := !stxn.HasSignature()
 			mine := stxn.Authorizer() == addr || stxn.SKsig.Address() == addr
 			if unsigned {
-				mine = multisigSends(stxn.Txn.Sender, addr, rekeyed)
+				mine = hybridSends(stxn.Txn.Sender, addr, rekeyed)
 			}
 			if !mine {
 				continue
@@ -174,18 +174,18 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 			if err = f.unpack(&stxn.SKsig, policy, stxn.Txn, i); err != nil {
 				return nil, fmt.Errorf("transaction %d: %w", i, err)
 			}
-			if err = checkMultisigAuthorizer(stxn, addr); err != nil {
+			if err = checkHybridAuthorizer(stxn, addr); err != nil {
 				return nil, err
 			}
 			if unsigned && stxn.Txn.Sender != addr {
 				stxn.AuthAddr = addr
 			}
 			if stxn.Authorizer() != addr {
-				return nil, fmt.Errorf("transaction %d: wrong multisig authorizer", i)
+				return nil, fmt.Errorf("transaction %d: wrong hybrid authorizer", i)
 			}
 		}
 		if len(f.proofs) == 0 {
-			return nil, errNoMultisigTransaction(addr)
+			return nil, errNoHybridTransaction(addr)
 		}
 		return &f, nil
 	}
@@ -208,7 +208,7 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 			return nil, errors.New("noncanonical LogicSig or trailing bytes")
 		}
 		if !f.lsig.Sig.Blank() || !f.lsig.Msig.Blank() || !f.lsig.LMsig.Blank() || f.lsig.SKsig.Blank() {
-			return nil, errors.New("expected only a multisig SKsig delegation")
+			return nil, errors.New("expected only a Hybrid Signature delegation")
 		}
 	}
 	if !f.lsig.HasProgram() || uint64(len(f.lsig.Logic)) > proto.MaxAbsoluteLogicSigProgramSize {
@@ -220,42 +220,42 @@ func readMultisigFile(txfile, lsig, program string, policy *multisigPolicy, reke
 	return &f, nil
 }
 
-func (f *multisigFile) unpack(ms *transactions.SaltedKeySig, supplied *multisigPolicy, message crypto.Hashable, txn int) error {
-	proof := multisigProof{envelope: ms, message: message, txn: txn}
-	if ms.Blank() {
+func (f *hybridFile) unpack(hs *transactions.SaltedKeySig, supplied *hybridPolicy, message crypto.Hashable, txn int) error {
+	proof := hybridProof{envelope: hs, message: message, txn: txn}
+	if hs.Blank() {
 		if supplied == nil {
 			return errors.New("first signature requires --policy")
 		}
-		*ms = supplied.envelope
+		*hs = supplied.envelope
 		proof.members = supplied.policy.Members
 		proof.slots = make([]transactions.SaltedKeySig, len(proof.members))
 	} else {
-		if ms.Scheme != protocol.SigSchemeMultisig {
-			return errors.New("expected an ms signature")
+		if hs.Scheme != protocol.SigSchemeHybrid {
+			return errors.New("expected a hybrid signature")
 		}
-		sig := ms.Signature
-		ms.Signature = nil
-		if supplied != nil && !ms.Equal(supplied.envelope) {
+		sig := hs.Signature
+		hs.Signature = nil
+		if supplied != nil && !hs.Equal(supplied.envelope) {
 			return errors.New("embedded policy does not match --policy")
 		}
-		p, err := decodeMultisigPolicy(*ms)
+		p, err := decodeHybridPolicy(*hs)
 		if err != nil {
 			return err
 		}
 		proof.members = p.policy.Members
-		proof.slots, err = transactions.DecodeSKMultisigProof(sig, len(proof.members))
+		proof.slots, err = transactions.DecodeHybridProof(sig, len(proof.members))
 		if err != nil {
 			return err
 		}
 	}
 	if message == nil {
-		proof.message = logic.SKsigDelegatedProgram{Addr: ms.Address(), Program: f.lsig.Logic}
+		proof.message = logic.SKsigDelegatedProgram{Addr: hs.Address(), Program: f.lsig.Logic}
 	}
 	f.proofs = append(f.proofs, proof)
 	return nil
 }
 
-func (f *multisigFile) encode() []byte {
+func (f *hybridFile) encode() []byte {
 	if f.group == nil {
 		return protocol.Encode(&f.lsig)
 	}
@@ -268,8 +268,8 @@ func (f *multisigFile) encode() []byte {
 
 // Partial proofs can fall short of the threshold or need pruning. Check
 // each approval against its own slot without requiring a spendable proof.
-func (f *multisigFile) check() error {
-	proto := config.Consensus[multisigProtocol()]
+func (f *hybridFile) check() error {
+	proto := config.Consensus[hybridProtocol()]
 	for _, proof := range f.proofs {
 		for i, slot := range proof.slots {
 			if slot.Blank() {
@@ -286,31 +286,31 @@ func (f *multisigFile) check() error {
 	return nil
 }
 
-func (f *multisigFile) write(outfile string) error {
+func (f *hybridFile) write(outfile string) error {
 	for _, proof := range f.proofs {
-		sig, err := transactions.EncodeSKMultisigProof(proof.slots)
+		sig, err := transactions.EncodeHybridProof(proof.slots)
 		if err != nil {
 			return err
 		}
 		proof.envelope.Signature = sig
 	}
-	return writeMultisigFile(outfile, f.encode(), os.Stdout)
+	return writeHybridFile(outfile, f.encode(), os.Stdout)
 }
 
-func runMultisigSign(opts multisigSignOptions) error {
-	var supplied *multisigPolicy
+func runHybridSign(opts hybridSignOptions) error {
+	var supplied *hybridPolicy
 	if opts.policy != "" {
-		p, err := readMultisigPolicy(opts.policy)
+		p, err := readHybridPolicy(opts.policy)
 		if err != nil {
 			return err
 		}
 		supplied = &p
 	}
-	rekeyed, err := parseMultisigRekeyed(opts.rekeyed)
+	rekeyed, err := parseHybridRekeyed(opts.rekeyed)
 	if err != nil {
 		return err
 	}
-	f, err := readMultisigFile(opts.txfile, opts.lsig, opts.program, supplied, rekeyed)
+	f, err := readHybridFile(opts.txfile, opts.lsig, opts.program, supplied, rekeyed)
 	if err != nil {
 		return err
 	}
@@ -321,7 +321,7 @@ func runMultisigSign(opts multisigSignOptions) error {
 	signer := ctx.signing.Public.address()
 	var report strings.Builder
 	for _, proof := range f.proofs {
-		i, slotErr := multisigSlot(opts.slot, len(proof.slots))
+		i, slotErr := hybridSlot(opts.slot, len(proof.slots))
 		if slotErr != nil {
 			return slotErr
 		}
@@ -334,10 +334,10 @@ func runMultisigSign(opts multisigSignOptions) error {
 		if f.group != nil {
 			// A proof from an earlier signer does not waive this signer's sender check.
 			addr, sender := proof.envelope.Address(), f.group[proof.txn].Txn.Sender
-			if !multisigSends(sender, addr, rekeyed) {
-				return fmt.Errorf("transaction %d: sender %s is not multisig %s, name it with --rekeyed", proof.txn, sender, addr)
+			if !hybridSends(sender, addr, rekeyed) {
+				return fmt.Errorf("transaction %d: sender %s is not hybrid address %s, name it with --rekeyed", proof.txn, sender, addr)
 			}
-			fmt.Fprintf(&report, "Transaction %d: sender %s, multisig %s\n", proof.txn, sender, addr)
+			fmt.Fprintf(&report, "Transaction %d: sender %s, hybrid address %s\n", proof.txn, sender, addr)
 		}
 		proof.slots[i], err = signSalted(ctx, proof.message)
 		if err != nil {
@@ -354,15 +354,15 @@ func runMultisigSign(opts multisigSignOptions) error {
 	return err
 }
 
-func runMultisigMerge(files []string, program bool, outfile string) error {
-	var merged *multisigFile
+func runHybridMerge(files []string, program bool, outfile string) error {
+	var merged *hybridFile
 	var original []byte
 	for _, name := range files {
 		txfile, lsig := name, ""
 		if program {
 			txfile, lsig = "", name
 		}
-		f, err := readMultisigFile(txfile, lsig, "", nil, nil)
+		f, err := readHybridFile(txfile, lsig, "", nil, nil)
 		// With the proof bytes detached this compares every other field, including
 		// AuthAddr, salts, member order, unsigned LogicSig args and other signers.
 		if err == nil && merged != nil && !bytes.Equal(original, f.encode()) {
@@ -394,19 +394,19 @@ func runMultisigMerge(files []string, program bool, outfile string) error {
 	return merged.write(outfile)
 }
 
-func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report io.Writer) error {
-	f, err := readMultisigFile(txfile, lsig, "", nil, nil)
+func runHybridPrune(txfile, lsig string, keep []string, outfile string, report io.Writer) error {
+	f, err := readHybridFile(txfile, lsig, "", nil, nil)
 	if err != nil {
 		return err
 	}
-	proto := config.Consensus[multisigProtocol()]
+	proto := config.Consensus[hybridProtocol()]
 	var summary strings.Builder
 	for _, proof := range f.proofs {
 		retained := make([]transactions.SaltedKeySig, len(proof.slots))
 		schemes := make([]protocol.SigScheme, len(retained))
 		var weight uint64
 		for _, index := range keep {
-			j, slotErr := multisigSlot(index, len(retained))
+			j, slotErr := hybridSlot(index, len(retained))
 			if slotErr != nil {
 				return slotErr
 			}
@@ -420,12 +420,12 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 			schemes[j] = retained[j].Scheme
 			weight = basics.AddSaturate(weight, memberWeight(proof.members[j]))
 		}
-		ms := proof.envelope
-		ms.Signature, err = transactions.EncodeSKMultisigProof(retained)
+		hs := proof.envelope
+		hs.Signature, err = transactions.EncodeHybridProof(retained)
 		if err != nil {
 			return err
 		}
-		if err = ms.Verify(proto, proof.message, ms.Address()); err != nil {
+		if err = hs.Verify(proto, proof.message, hs.Address()); err != nil {
 			return fmt.Errorf("proof %d: %w", proof.txn, err)
 		}
 		// The message length affects the surcharge but never the byte count.
@@ -434,7 +434,7 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 		if f.group == nil {
 			length = len(crypto.HashRep(proof.message))
 		}
-		cost, costErr := transactions.SKMultisigPlanCost(proto, ms.PublicKey, schemes, length)
+		cost, costErr := transactions.HybridPlanCost(proto, hs.PublicKey, schemes, length)
 		if costErr != nil {
 			return costErr
 		}
@@ -449,7 +449,7 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 		}
 	}
 	if f.group != nil {
-		required, paid, feeErr := multisigGroupFees(f.group, proto, 0)
+		required, paid, feeErr := hybridGroupFees(f.group, proto, 0)
 		if feeErr != nil {
 			return feeErr
 		}
@@ -458,7 +458,7 @@ func runMultisigPrune(txfile, lsig string, keep []string, outfile string, report
 		}
 		fmt.Fprintf(&summary, "Required fee: %d microAlgos\nSpecified fee: %d microAlgos\n", required.Raw, paid.Raw)
 	}
-	if err = writeMultisigFile(outfile, f.encode(), os.Stdout); err != nil {
+	if err = writeHybridFile(outfile, f.encode(), os.Stdout); err != nil {
 		return err
 	}
 	_, err = io.WriteString(report, summary.String())

@@ -41,18 +41,18 @@ import (
 )
 
 // A and C together or B alone reach the threshold.
-func multisigSigners(t *testing.T, dir string) (basics.Address, []multisigSignOptions) {
+func hybridSigners(t *testing.T, dir string) (basics.Address, []hybridSignOptions) {
 	t.Helper()
 	policy := filepath.Join(dir, "treasury.policy")
 	var members []string
-	var signers []multisigSignOptions
+	var signers []hybridSignOptions
 	for i, scheme := range []protocol.SigScheme{protocol.SigSchemeEd25519, protocol.SigSchemeMLDSA44, protocol.SigSchemeEd25519} {
 		seed := crypto.Seed{byte(i)}
 		key, err := deriveSaltedSigningMaterialFromEntropy(scheme, seed)
 		require.NoError(t, err)
 		members = append(members, key.Public.address().String())
 		slot := strconv.Itoa(i)
-		opts := multisigSignOptions{policy: policy, slot: slot, outfile: filepath.Join(dir, slot+".partial")}
+		opts := hybridSignOptions{policy: policy, slot: slot, outfile: filepath.Join(dir, slot+".partial")}
 		if i == 2 {
 			opts.mnemonic, err = mnemonicFromSeed(seed)
 			require.NoError(t, err)
@@ -64,20 +64,20 @@ func multisigSigners(t *testing.T, dir string) (basics.Address, []multisigSignOp
 		signers = append(signers, opts)
 	}
 	members[1] += ":2"
-	require.NoError(t, runMultisigSaltedNew("2", members, policy, io.Discard, io.Discard))
-	p, err := readMultisigPolicy(policy)
+	require.NoError(t, runHybridNew("2", members, policy, io.Discard, io.Discard))
+	p, err := readHybridPolicy(policy)
 	require.NoError(t, err)
 	return p.envelope.Address(), signers
 }
 
-func multisigBytes(t *testing.T, filename string) []byte {
+func hybridBytes(t *testing.T, filename string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filename)
 	require.NoError(t, err)
 	return b
 }
 
-func TestMultisigProofWorkflow(t *testing.T) {
+func TestHybridProofWorkflow(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -85,7 +85,7 @@ func TestMultisigProofWorkflow(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			addr, signers := multisigSigners(t, dir)
+			addr, signers := hybridSigners(t, dir)
 			tx := saltedTestTxn(addr)
 			tx.Txn.Fee.Raw = 1100
 			program := kind == "delegated"
@@ -109,15 +109,15 @@ func TestMultisigProofWorkflow(t *testing.T) {
 						s.rekeyed = []string{tx.Txn.Sender.String()}
 					}
 				}
-				require.NoError(t, runMultisigSign(*s))
+				require.NoError(t, runHybridSign(*s))
 				partials = append(partials, s.outfile)
 			}
-			require.Equal(t, data, multisigBytes(t, input))
-			hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: multisigProtocol()}}
+			require.Equal(t, data, hybridBytes(t, input))
+			hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: hybridProtocol()}}
 			check := func(filename string, complete bool) {
 				t.Helper()
 				signed := tx
-				b := multisigBytes(t, filename)
+				b := hybridBytes(t, filename)
 				if program {
 					require.NoError(t, protocol.Decode(b, &signed.Lsig))
 				} else {
@@ -135,14 +135,14 @@ func TestMultisigProofWorkflow(t *testing.T) {
 			check(partials[0], false)
 			check(partials[1], true)
 			single := filepath.Join(dir, "single")
-			require.NoError(t, runMultisigMerge([]string{partials[0], partials[0]}, program, single))
-			require.Equal(t, multisigBytes(t, partials[0]), multisigBytes(t, single))
+			require.NoError(t, runHybridMerge([]string{partials[0], partials[0]}, program, single))
+			require.Equal(t, hybridBytes(t, partials[0]), hybridBytes(t, single))
 			ac, ca := filepath.Join(dir, "ac"), filepath.Join(dir, "ca")
-			require.NoError(t, runMultisigMerge([]string{partials[0], partials[2]}, program, ac))
-			require.NoError(t, runMultisigMerge([]string{partials[2], partials[0], partials[0]}, program, ca))
+			require.NoError(t, runHybridMerge([]string{partials[0], partials[2]}, program, ac))
+			require.NoError(t, runHybridMerge([]string{partials[2], partials[0], partials[0]}, program, ca))
 			check(ac, true)
-			want := multisigBytes(t, ac)
-			require.Equal(t, want, multisigBytes(t, ca))
+			want := hybridBytes(t, ac)
+			require.Equal(t, want, hybridBytes(t, ca))
 
 			// A second signer can use the embedded policy.
 			c := signers[2]
@@ -152,48 +152,48 @@ func TestMultisigProofWorkflow(t *testing.T) {
 			} else {
 				c.txfile = partials[0]
 			}
-			require.NoError(t, runMultisigSign(c))
-			require.Equal(t, want, multisigBytes(t, c.outfile))
+			require.NoError(t, runHybridSign(c))
+			require.Equal(t, want, hybridBytes(t, c.outfile))
 
 			all := filepath.Join(dir, "all")
-			require.NoError(t, runMultisigMerge(partials, program, all))
+			require.NoError(t, runHybridMerge(partials, program, all))
 			txfile, lsig := all, ""
 			if program {
 				txfile, lsig = "", all
 			}
 			var report bytes.Buffer
 			out := filepath.Join(dir, "pruned")
-			require.NoError(t, runMultisigPrune(txfile, lsig, []string{"2", "0"}, out, &report))
-			require.Equal(t, want, multisigBytes(t, out))
-			require.Contains(t, report.String(), "signed weight 2, 321 logical bytes")
+			require.NoError(t, runHybridPrune(txfile, lsig, []string{"2", "0"}, out, &report))
+			require.Equal(t, want, hybridBytes(t, out))
+			require.Contains(t, report.String(), "signed weight 2, 320 logical bytes")
 			if program {
 				require.Contains(t, report.String(), "Signature cost: 100 microAlgos")
 			} else {
 				require.Contains(t, report.String(), "Required fee: 1100 microAlgos")
 				underpaid := filepath.Join(dir, "underpaid")
-				require.ErrorContains(t, runMultisigPrune(all, "", []string{"1"}, underpaid, io.Discard), "requires")
+				require.ErrorContains(t, runHybridPrune(all, "", []string{"1"}, underpaid, io.Discard), "requires")
 				require.NoFileExists(t, underpaid)
 			}
 		})
 	}
 }
 
-func TestMultisigProofRefusals(t *testing.T) {
+func TestHybridProofRefusals(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	addr, signers := multisigSigners(t, dir)
+	addr, signers := hybridSigners(t, dir)
 	a := signers[0]
 	a.txfile = filepath.Join(dir, "payment")
 	tx := saltedTestTxn(addr)
 	tx.Txn.Fee.Raw = 3000
 	require.NoError(t, os.WriteFile(a.txfile, protocol.Encode(&tx), 0600))
-	require.NoError(t, runMultisigSign(a))
-	original := multisigBytes(t, a.outfile)
+	require.NoError(t, runHybridSign(a))
+	original := hybridBytes(t, a.outfile)
 	var partial transactions.SignedTxn
 	require.NoError(t, protocol.Decode(original, &partial))
-	slots, err := transactions.DecodeSKMultisigProof(partial.SKsig.Signature, 3)
+	slots, err := transactions.DecodeHybridProof(partial.SKsig.Signature, 3)
 	require.NoError(t, err)
 	require.False(t, slots[0].Blank())
 	require.True(t, slots[1].Blank())
@@ -203,20 +203,21 @@ func TestMultisigProofRefusals(t *testing.T) {
 	bad := a
 	bad.outfile = out
 	bad.policy = ""
-	require.ErrorContains(t, runMultisigSign(bad), "--policy")
+	require.ErrorContains(t, runHybridSign(bad), "--policy")
 	bad.txfile = a.outfile
-	require.ErrorContains(t, runMultisigSign(bad), "already signed")
+	require.ErrorContains(t, runHybridSign(bad), "already signed")
 	bad.slot = "1"
-	require.ErrorContains(t, runMultisigSign(bad), "does not match")
+	require.ErrorContains(t, runHybridSign(bad), "does not match")
 	bad.policy = filepath.Join(dir, "other.policy")
-	require.NoError(t, runMultisigSaltedNew("1", []string{addr.String()}, bad.policy, io.Discard, io.Discard))
-	require.ErrorContains(t, runMultisigSign(bad), "policy")
+	require.NoError(t, runHybridNew("1", []string{addr.String()}, bad.policy, io.Discard, io.Discard))
+	require.ErrorContains(t, runHybridSign(bad), "policy")
 
 	for _, keep := range [][]string{{"0"}, {"0", "0"}, {"1"}, {"3"}} {
-		require.Error(t, runMultisigPrune(a.outfile, "", keep, out, io.Discard))
+		require.Error(t, runHybridPrune(a.outfile, "", keep, out, io.Discard))
 		require.NoFileExists(t, out)
 	}
 	other := filepath.Join(dir, "other")
+	onCurve := onCurveSaltedPublic(t, saltedPublicMaterial{Scheme: partial.SKsig.Scheme, PublicKey: partial.SKsig.PublicKey})
 	for _, tc := range []struct {
 		change func(*transactions.SignedTxn)
 		want   string
@@ -225,45 +226,45 @@ func TestMultisigProofRefusals(t *testing.T) {
 		{func(s *transactions.SignedTxn) { s.AuthAddr = basics.Address{1} }, "authorizer"},
 		{func(s *transactions.SignedTxn) { s.AuthAddr = addr }, "authorizer"},
 		{func(s *transactions.SignedTxn) { s.Txn.Sender = basics.Address{1} }, "authorizer"},
-		{func(s *transactions.SignedTxn) { s.SKsig.Salt++ }, "salt"},
+		{func(s *transactions.SignedTxn) { s.SKsig.Salt = onCurve.Salt }, errSaltOnCurve.Error()},
 		{func(s *transactions.SignedTxn) { s.Sig[0] = 1 }, "another signature"},
 		{func(s *transactions.SignedTxn) { s.SKsig.Signature = []byte{0x90} }, "proof count"},
 	} {
 		changed := partial
 		tc.change(&changed)
 		require.NoError(t, os.WriteFile(other, protocol.Encode(&changed), 0600))
-		require.ErrorContains(t, runMultisigMerge([]string{a.outfile, other}, false, out), tc.want)
+		require.ErrorContains(t, runHybridMerge([]string{a.outfile, other}, false, out), tc.want)
 		require.NoFileExists(t, out)
 	}
 
 	// A nonminimal outer map must not be silently rewritten when signing or merging.
 	noncanonical := append([]byte{0xde, 0, original[0] & 0x0f}, original[1:]...)
 	require.NoError(t, os.WriteFile(other, noncanonical, 0600))
-	require.ErrorContains(t, runMultisigMerge([]string{a.outfile, other}, false, out), "noncanonical")
+	require.ErrorContains(t, runHybridMerge([]string{a.outfile, other}, false, out), "noncanonical")
 
 	// A second valid randomized ML-DSA approval for the same slot still conflicts.
 	b := signers[1]
 	b.txfile = a.txfile
-	require.NoError(t, runMultisigSign(b))
+	require.NoError(t, runHybridSign(b))
 	second := b
 	second.outfile = filepath.Join(dir, "second")
-	require.NoError(t, runMultisigSign(second))
-	require.ErrorContains(t, runMultisigMerge([]string{b.outfile, second.outfile}, false, out), second.outfile+": conflicting approval at proof 0 slot 1")
+	require.NoError(t, runHybridSign(second))
+	require.ErrorContains(t, runHybridMerge([]string{b.outfile, second.outfile}, false, out), second.outfile+": conflicting approval at proof 0 slot 1")
 	require.NoFileExists(t, out)
-	require.ErrorIs(t, runMultisigMerge([]string{a.outfile, b.outfile}, false, a.outfile), os.ErrExist)
-	require.ErrorIs(t, runMultisigPrune(b.outfile, "", []string{"1"}, a.outfile, io.Discard), os.ErrExist)
-	require.ErrorIs(t, runMultisigSign(a), os.ErrExist)
-	require.Equal(t, original, multisigBytes(t, a.outfile))
+	require.ErrorIs(t, runHybridMerge([]string{a.outfile, b.outfile}, false, a.outfile), os.ErrExist)
+	require.ErrorIs(t, runHybridPrune(b.outfile, "", []string{"1"}, a.outfile, io.Discard), os.ErrExist)
+	require.ErrorIs(t, runHybridSign(a), os.ErrExist)
+	require.Equal(t, original, hybridBytes(t, a.outfile))
 }
 
-func TestMultisigProofGroup(t *testing.T) {
+func TestHybridProofGroup(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	addr, signers := multisigSigners(t, dir)
-	proto := config.Consensus[multisigProtocol()]
-	// The group holds a payment of the multisig, one of an account rekeyed to
+	addr, signers := hybridSigners(t, dir)
+	proto := config.Consensus[hybridProtocol()]
+	// The group holds a payment of the hybrid account, one of an account rekeyed to
 	// it, and one that another signer has already signed.
 	secrets := crypto.GenerateSignatureSecrets(crypto.Seed{9})
 	rekeyed, other := basics.Address{1}, basics.Address(secrets.SignatureVerifier)
@@ -280,8 +281,8 @@ func TestMultisigProofGroup(t *testing.T) {
 
 	// A sender that is not named is left to another signer.
 	b.outfile = filepath.Join(dir, "unnamed")
-	require.NoError(t, runMultisigSign(b))
-	signed, err := readMultisigGroup(b.outfile, proto)
+	require.NoError(t, runHybridSign(b))
+	signed, err := readHybridGroup(b.outfile, proto)
 	require.NoError(t, err)
 	require.False(t, signed[0].SKsig.Blank())
 	require.Equal(t, unsigned, protocol.Encode(&signed[1].SignedTxn))
@@ -289,18 +290,18 @@ func TestMultisigProofGroup(t *testing.T) {
 
 	b.rekeyed = []string{rekeyed.String()}
 	b.outfile = filepath.Join(dir, "named")
-	require.NoError(t, runMultisigSign(b))
+	require.NoError(t, runHybridSign(b))
 	// B naming the sender does not let A sign for it.
 	a.txfile, a.policy = b.outfile, ""
-	require.ErrorContains(t, runMultisigSign(a), "name it with --rekeyed")
+	require.ErrorContains(t, runHybridSign(a), "name it with --rekeyed")
 	require.NoFileExists(t, a.outfile)
 	a.rekeyed = b.rekeyed
-	require.NoError(t, runMultisigSign(a))
+	require.NoError(t, runHybridSign(a))
 
 	var report bytes.Buffer
 	out := filepath.Join(dir, "group.pruned")
-	require.NoError(t, runMultisigPrune(a.outfile, "", []string{"1"}, out, &report))
-	signed, err = readMultisigGroup(out, proto)
+	require.NoError(t, runHybridPrune(a.outfile, "", []string{"1"}, out, &report))
+	signed, err = readHybridGroup(out, proto)
 	require.NoError(t, err)
 	require.Len(t, signed, 3)
 	require.Zero(t, signed[0].AuthAddr)
@@ -311,11 +312,11 @@ func TestMultisigProofGroup(t *testing.T) {
 		require.Equal(t, group[i].ID(), signed[i].ID())
 		stxns = append(stxns, signed[i].SignedTxn)
 	}
-	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: multisigProtocol()}}
+	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: hybridProtocol()}}
 	_, err = verify.TxnGroup(stxns, &hdr, nil, logic.NoHeaderLedger{})
 	require.NoError(t, err)
 
-	// plan and prune price the multisig's proof on its two transactions only,
+	// plan and prune price the hybrid account's proof on its two transactions only,
 	// which is what a node requires of the signed group.
 	usage, _, err := transactions.SummarizeFees(signed, proto)
 	require.NoError(t, err)
@@ -326,25 +327,25 @@ func TestMultisigProofGroup(t *testing.T) {
 	require.Contains(t, report.String(), "Proof 1: signed weight 2")
 	require.Contains(t, report.String(), want)
 	var quote bytes.Buffer
-	plan := multisigPlanOptions{policy: b.policy, txfile: b.txfile, rekeyed: b.rekeyed}
-	require.NoError(t, runMultisigSaltedPlan(plan, []string{"1:m4"}, &quote))
+	plan := hybridPlanOptions{policy: b.policy, txfile: b.txfile, rekeyed: b.rekeyed}
+	require.NoError(t, runHybridPlan(plan, []string{"1:m4"}, &quote))
 	require.Contains(t, quote.String(), want)
 }
 
-func TestMultisigDelegationConflicts(t *testing.T) {
+func TestHybridDelegationConflicts(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	dir := t.TempDir()
-	_, signers := multisigSigners(t, dir)
+	_, signers := hybridSigners(t, dir)
 	a, b := signers[0], signers[1]
 	a.program = filepath.Join(dir, "compiled")
 	require.NoError(t, os.WriteFile(a.program, []byte{6, 0x81, 1}, 0600))
-	require.NoError(t, runMultisigSign(a))
+	require.NoError(t, runHybridSign(a))
 	b.lsig = a.outfile
-	require.NoError(t, runMultisigSign(b))
+	require.NoError(t, runHybridSign(b))
 	var lsig transactions.LogicSig
-	require.NoError(t, protocol.Decode(multisigBytes(t, b.outfile), &lsig))
+	require.NoError(t, protocol.Decode(hybridBytes(t, b.outfile), &lsig))
 	changed, out := filepath.Join(dir, "changed"), filepath.Join(dir, "out")
 	for _, mutate := range []func(*transactions.LogicSig){
 		func(l *transactions.LogicSig) { l.Logic = []byte{6, 0x81, 0} },
@@ -354,24 +355,24 @@ func TestMultisigDelegationConflicts(t *testing.T) {
 		other := lsig
 		mutate(&other)
 		require.NoError(t, os.WriteFile(changed, protocol.Encode(&other), 0600))
-		require.Error(t, runMultisigMerge([]string{b.outfile, changed}, true, out))
+		require.Error(t, runHybridMerge([]string{b.outfile, changed}, true, out))
 		require.NoFileExists(t, out)
 	}
-	slots, err := transactions.DecodeSKMultisigProof(lsig.SKsig.Signature, 3)
+	slots, err := transactions.DecodeHybridProof(lsig.SKsig.Signature, 3)
 	require.NoError(t, err)
 	slots[0].Signature[0] ^= 1
-	lsig.SKsig.Signature, err = transactions.EncodeSKMultisigProof(slots)
+	lsig.SKsig.Signature, err = transactions.EncodeHybridProof(slots)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changed, protocol.Encode(&lsig), 0600))
-	require.ErrorIs(t, runMultisigMerge([]string{changed, changed}, true, out), crypto.ErrSigInvalid)
-	require.ErrorContains(t, runMultisigMerge([]string{b.outfile, changed}, true, out), changed+": proof 0 slot 0")
-	require.ErrorIs(t, runMultisigPrune("", changed, []string{"0", "1"}, out, io.Discard), crypto.ErrSigInvalid)
+	require.ErrorIs(t, runHybridMerge([]string{changed, changed}, true, out), crypto.ErrSigInvalid)
+	require.ErrorContains(t, runHybridMerge([]string{b.outfile, changed}, true, out), changed+": proof 0 slot 0")
+	require.ErrorIs(t, runHybridPrune("", changed, []string{"0", "1"}, out, io.Discard), crypto.ErrSigInvalid)
 	require.NoFileExists(t, out)
 	// B alone is valid even when a discarded approval is corrupt.
-	require.NoError(t, runMultisigPrune("", changed, []string{"1"}, out, io.Discard))
+	require.NoError(t, runHybridPrune("", changed, []string{"1"}, out, io.Discard))
 }
 
-func TestMultisigPruneOversizedProof(t *testing.T) {
+func TestHybridPruneOversizedProof(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -380,26 +381,26 @@ func TestMultisigPruneOversizedProof(t *testing.T) {
 	require.NoError(t, err)
 	a := key.Public.address().String()
 	policy := filepath.Join(dir, "policy")
-	require.NoError(t, runMultisigSaltedNew("1", []string{a, a, a, a}, policy, io.Discard, io.Discard))
-	p, err := readMultisigPolicy(policy)
+	require.NoError(t, runHybridNew("1", []string{a, a, a, a}, policy, io.Discard, io.Discard))
+	p, err := readHybridPolicy(policy)
 	require.NoError(t, err)
 	tx := saltedTestTxn(p.envelope.Address())
 	tx.Txn.Fee.Raw = 5000
-	opts := multisigSignOptions{policy: policy, txfile: filepath.Join(dir, "input"), keyfile: filepath.Join(dir, "key")}
+	opts := hybridSignOptions{policy: policy, txfile: filepath.Join(dir, "input"), keyfile: filepath.Join(dir, "key")}
 	require.NoError(t, writeSaltedPrivateKeyFile(opts.keyfile, key))
 	require.NoError(t, os.WriteFile(opts.txfile, protocol.Encode(&tx), 0600))
 	var files []string
 	for i := range 4 {
 		opts.slot = strconv.Itoa(i)
 		opts.outfile = filepath.Join(dir, opts.slot)
-		require.NoError(t, runMultisigSign(opts))
+		require.NoError(t, runHybridSign(opts))
 		files = append(files, opts.outfile)
 	}
 	// Four approvals fit the wire format but exceed the logical byte limit.
 	all, out := filepath.Join(dir, "all"), filepath.Join(dir, "pruned")
-	require.NoError(t, runMultisigMerge(files, false, all))
-	require.ErrorContains(t, runMultisigPrune(all, "", []string{"0", "1", "2", "3"}, out, io.Discard), "logical bytes")
+	require.NoError(t, runHybridMerge(files, false, all))
+	require.ErrorContains(t, runHybridPrune(all, "", []string{"0", "1", "2", "3"}, out, io.Discard), "logical bytes")
 	require.NoFileExists(t, out)
-	require.NoError(t, runMultisigPrune(all, "", []string{"3"}, out, io.Discard))
-	require.Equal(t, multisigBytes(t, files[3]), multisigBytes(t, out))
+	require.NoError(t, runHybridPrune(all, "", []string{"3"}, out, io.Discard))
+	require.Equal(t, hybridBytes(t, files[3]), hybridBytes(t, out))
 }

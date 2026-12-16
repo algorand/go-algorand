@@ -30,12 +30,12 @@ import (
 )
 
 // After running scripts/export_sdk_types.py, run from go-algorand-sdk:
-// go test ../go-algorand/scripts/testdata/sdk_skmultisig_test.go
-func TestSDKSKMultisigWire(t *testing.T) {
-	// TestSKMultisigWire in data/transactions uses one Ed25519 member and zero salts.
+// go test ../go-algorand/scripts/testdata/sdk_hybrid_test.go
+func TestSDKHybridWire(t *testing.T) {
+	// TestHybridWire in data/transactions uses one Ed25519 member and zero salts.
 	const pkHex = "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
-	const sigHex = "bf44041f3d87884709f619369508e21f37c9b5a8687c1d652b20a373e14727d9" +
-		"4ab825fe3a13ff0f51b44e87ecd522c0680dafaa870bdd646bd8e8f40e5d8f01"
+	const sigHex = "c4913ffe81103e7d5b63dc2cdf214284231de5909d4b60a98ef86bac402a97f0" +
+		"6c3b795bbef3574d66f62a4fd730d9c4f3d006c50b1dfb522bb520f9a4cfd704"
 	pk, err := hex.DecodeString(pkHex)
 	require.NoError(t, err)
 	sig, err := hex.DecodeString(sigHex)
@@ -45,29 +45,27 @@ func TestSDKSKMultisigWire(t *testing.T) {
 		prefix := append([]byte("PQA"), s.Scheme[:]...)
 		return sha512.Sum512_256(append(append(prefix, byte(s.Salt)), s.PublicKey...))
 	}
-	policy := types.SKMultisigPolicy{
-		Version:   types.SKMultisigVersion,
+	policy := types.HybridPolicy{
 		Threshold: 1,
-		Members:   []types.SKMultisigMember{{Address: address(child)}},
+		Members:   []types.HybridMember{{Address: address(child)}},
 	}
 
 	// Only the proof and outer envelope use MessagePack.
 	var key bytes.Buffer
-	require.NoError(t, binary.Write(&key, binary.BigEndian, policy.Version))
 	require.NoError(t, binary.Write(&key, binary.BigEndian, policy.Threshold))
 	require.NoError(t, binary.Write(&key, binary.BigEndian, policy.Members))
-	const keyHex = "0100000000000000010000000000000000" +
+	const keyHex = "00000000000000010000000000000000" +
 		"7f60189a6b1aed03c28a4f652b899ef60aa51d28a5291baf16201ee33055573e"
 	require.Equal(t, keyHex, hex.EncodeToString(key.Bytes()))
 
 	proof := msgpack.Encode([]types.SaltedKeySig{child})
 	const childHex = "83a2706bc420" + pkHex + "a3736368c4026564a3736967c440" + sigHex
 	require.Equal(t, "91"+childHex, hex.EncodeToString(proof))
-	ms := types.SaltedKeySig{Scheme: types.SigSchemeMultisig, PublicKey: key.Bytes(), Signature: proof}
-	root := address(ms)
-	require.Equal(t, "cba1b74954b49a3be0d672bf8c92664dd9746b34d69e43f63d2f33e1f2fe4754", hex.EncodeToString(root[:]))
-	const msHex = "83a2706bc431" + keyHex + "a3736368c4026d73a3736967c47591" + childHex
-	require.Equal(t, msHex, hex.EncodeToString(msgpack.Encode(ms)))
+	hs := types.SaltedKeySig{Scheme: types.SigSchemeHybrid, PublicKey: key.Bytes(), Signature: proof}
+	root := address(hs)
+	require.Equal(t, "e50b0955d93a771cfe78809bcc05e62aa87d4a2a2f0f695a57415b174bb41be7", hex.EncodeToString(root[:]))
+	const hsHex = "83a2706bc430" + keyHex + "a3736368c4026873a3736967c47591" + childHex
+	require.Equal(t, hsHex, hex.EncodeToString(msgpack.Encode(hs)))
 
 	partial := msgpack.Encode([]types.SaltedKeySig{child, {}, child})
 	require.Equal(t, "93"+childHex+"80"+childHex, hex.EncodeToString(partial))

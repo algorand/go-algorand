@@ -1427,7 +1427,7 @@ func TestRekeying(t *testing.T) {
 	// TODO: More tests
 }
 
-func TestSKMultisigBlock(t *testing.T) {
+func TestHybridBlock(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -1435,23 +1435,23 @@ func TestSKMultisigBlock(t *testing.T) {
 	// position signed. The proof alone exceeds the old decoder limit.
 	const n = 198
 	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
-	policy := transactions.SKMultisigPolicy{
-		Version: transactions.SKMultisigVersion, Threshold: n,
-		Members: slices.Repeat([]transactions.SKMultisigMember{{Address: ed.Address}}, n),
+	policy := transactions.HybridPolicy{
+		Threshold: n,
+		Members:   slices.Repeat([]transactions.HybridMember{{Address: ed.Address}}, n),
 	}
 	pk, err := policy.Encode()
 	require.NoError(t, err)
-	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeMultisig, pk)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, pk)
 	require.NoError(t, err)
 	sign := func(msg crypto.Hashable) transactions.SaltedKeySig {
 		t.Helper()
 		sig, err := ed.Signer.Sign(msg)
 		require.NoError(t, err)
 		slot := transactions.SaltedKeySig{Scheme: ed.Scheme, Salt: ed.Salt, PublicKey: ed.PublicKey, Signature: sig}
-		proof, err := transactions.EncodeSKMultisigProof(slices.Repeat([]transactions.SaltedKeySig{slot}, n))
+		proof, err := transactions.EncodeHybridProof(slices.Repeat([]transactions.SaltedKeySig{slot}, n))
 		require.NoError(t, err)
 		require.Greater(t, len(proof), 17_280)
-		return transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: pk, Signature: proof}
+		return transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: pk, Signature: proof}
 	}
 
 	genesis, addrs, _ := ledgertesting.GenesisWithProto(1, protocol.ConsensusFuture)

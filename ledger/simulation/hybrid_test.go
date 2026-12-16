@@ -33,23 +33,23 @@ import (
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
-func TestSKMultisigFees(t *testing.T) {
+func TestHybridFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	env := simulationtesting.PrepareSimulatorTest(t)
 	defer env.Close()
 
 	var keys [3]basics_testing.SaltedKeySigTestAccount
-	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 2, Members: make([]transactions.SKMultisigMember, len(keys))}
+	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
 	for i := range keys {
 		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), protocol.SigSchemeEd25519)
 		policy.Members[i].Address = keys[i].Address
 	}
 	pk, err := policy.Encode()
 	require.NoError(t, err)
-	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeMultisig, pk)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, pk)
 	require.NoError(t, err)
-	ms := transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: pk}
+	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: pk}
 	sign := func(msg crypto.Hashable, n int) transactions.SaltedKeySig {
 		t.Helper()
 		slots := make([]transactions.SaltedKeySig, len(keys))
@@ -58,8 +58,8 @@ func TestSKMultisigFees(t *testing.T) {
 			require.NoError(t, err)
 			slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey, Signature: sig}
 		}
-		proof := ms
-		sig, err := transactions.EncodeSKMultisigProof(slots)
+		proof := hs
+		sig, err := transactions.EncodeHybridProof(slots)
 		require.NoError(t, err)
 		proof.Signature = sig
 		return proof
@@ -97,7 +97,7 @@ func TestSKMultisigFees(t *testing.T) {
 		require.Contains(t, result.FailureMessage, "fees is less than")
 		require.Equal(t, basics.Micros(1_200_000), result.GroupUsage)
 
-		for _, invalid := range []transactions.SaltedKeySig{{Scheme: ms.Scheme}, ms, sign(msg, 1)} {
+		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1)} {
 			*proof = invalid
 			result = simulate(stxn)
 			require.NotEmpty(t, result.FailureMessage)
