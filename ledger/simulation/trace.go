@@ -164,7 +164,7 @@ func summarizeTxnFeesPaid(txn transactions.SignedTxnWithAD) (feesPaid basics.Mic
 func summarizeTxnGroupFeeUsage(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
 	usage, _, err := transactions.SummarizeFees(txgroup, proto)
 	if err != nil {
-		// A failed simulation can include an invalid ms proof. Fees paid are still known.
+		// A failed simulation can include an invalid hs proof. Fees paid are still known.
 		return 0
 	}
 	for _, txn := range txgroup {

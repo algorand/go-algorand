@@ -138,9 +138,9 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
-	// A malformed ms policy can never verify.
-	if p.Scheme == protocol.SigSchemeMultisig {
-		if _, _, err := readSKMultisigHeader(p.PublicKey); err != nil {
+	// A malformed hs policy can never verify.
+	if p.Scheme == protocol.SigSchemeHybrid {
+		if _, _, err := readHybridHeader(p.PublicKey); err != nil {
 			return nil, err
 		}
 	}
@@ -180,8 +180,8 @@ func (p SaltedKeySig) Verify(proto config.ConsensusParams, message crypto.Hashab
 // With a nil batch it verifies every signature inline. On error the caller
 // must discard any signatures enqueued for the failed group.
 func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	if p.Scheme == protocol.SigSchemeMultisig {
-		return p.verifySKMultisig(proto, message, authorizer, batch)
+	if p.Scheme == protocol.SigSchemeHybrid {
+		return p.verifyHybrid(proto, message, authorizer, batch)
 	}
 	verifier, err := p.validateEnvelope(proto, authorizer)
 	if err != nil {
@@ -210,10 +210,10 @@ func (p SaltedKeySig) Batched() bool {
 }
 
 // BatchSizeEstimate bounds the number of signatures BatchPrep can enqueue.
-// Count all ms members so scheduling never needs to decode the proof.
+// Count all hs members so scheduling never needs to decode the proof.
 func (p SaltedKeySig) BatchSizeEstimate() uint64 {
-	if p.Scheme == protocol.SigSchemeMultisig {
-		_, n, err := readSKMultisigHeader(p.PublicKey)
+	if p.Scheme == protocol.SigSchemeHybrid {
+		_, n, err := readHybridHeader(p.PublicKey)
 		if err != nil {
 			return 0
 		}

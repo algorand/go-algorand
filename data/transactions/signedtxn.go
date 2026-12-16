@@ -189,7 +189,7 @@ func (s *SignedTxn) WellFormed(spec SpecialAddresses, proto config.ConsensusPara
 	// Preserve the old ls decoder bound even for ignored, program-less LogicSigs.
 	const legacyMaxSignatureSize = 5 + 255*5 + 16_000 // array header, argument prefixes, payload
 	if max(len(s.SKsig.Signature), len(s.Lsig.SKsig.Signature)) > legacyMaxSignatureSize &&
-		!SigSchemeEnabled(proto, protocol.SigSchemeMultisig) {
+		!SigSchemeEnabled(proto, protocol.SigSchemeHybrid) {
 		return fmt.Errorf("salted-key signature exceeds %d bytes", legacyMaxSignatureSize)
 	}
 	return s.Txn.WellFormed(spec, proto)
@@ -204,15 +204,15 @@ func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) (basic
 			return 0, nil
 		}
 		// Before size pricing a program-less LogicSig could carry ignored
-		// fields. The then-unknown ms tag contributed no surcharge.
-		if sig.Scheme == protocol.SigSchemeMultisig && !s.Lsig.HasProgram() && !proto.TxnSizePricingEnabled() {
+		// fields. The then-unknown hs tag contributed no surcharge.
+		if sig.Scheme == protocol.SigSchemeHybrid && !s.Lsig.HasProgram() && !proto.TxnSizePricingEnabled() {
 			return 0, nil
 		}
 	}
-	if sig.Scheme != protocol.SigSchemeMultisig {
+	if sig.Scheme != protocol.SigSchemeHybrid {
 		return SigSchemeFeeContribution(proto, sig.Scheme), nil
 	}
-	_, cost, err := sig.checkSKMultisig(proto)
+	_, cost, err := sig.checkHybrid(proto)
 	if err != nil {
 		return 0, err
 	}
@@ -223,7 +223,7 @@ func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) (basic
 // transactions are free, others might cost more because they use extra
 // expensive features (e.g., large Note fields, large app programs, quantum
 // sigs).  It is expressed as a fixed-point integer with 6 digits of
-// precision. So 1e6 is a normal base fee transaction. An ms proof must
+// precision. So 1e6 is a normal base fee transaction. An hs proof must
 // supply a valid selection within the logical byte limit.
 func (s SignedTxn) FeeFactor(proto config.ConsensusParams) (basics.Micros, error) {
 	surcharge, err := s.signatureFeeContribution(proto)

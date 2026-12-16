@@ -658,9 +658,9 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
-	// MaxSKMultisigBytes limits the policy bytes plus the public key and
-	// maximum signature bytes of all selected members. Zero disables ms.
-	MaxSKMultisigBytes int
+	// MaxHybridBytes limits the policy bytes plus the public key and
+	// maximum signature bytes of all selected members. Zero disables hs.
+	MaxHybridBytes int
 
 	// SigCostVersion selects the signature verification budget table.
 	// Zero keeps Falcon-1024's fixed surcharge of two minimum fees.
@@ -1665,7 +1665,7 @@ func initConsensusProtocols() {
 	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
 	// LogicSigMaxCost, so 20000 units cost one min fee.
 	vFuture.PerSigOpBudgetSurcharge = 50
-	vFuture.MaxSKMultisigBytes = 27_050
+	vFuture.MaxHybridBytes = 27_050
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

@@ -252,15 +252,15 @@ func TestCheckGroupFeesSingletonHeartbeatWithLargeArgs(t *testing.T) {
 	}
 }
 
-func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
+func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
 	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
-	policy := transactions.SKMultisigPolicy{Version: 1, Threshold: 1, Members: []transactions.SKMultisigMember{{Address: ed.Address}}}
+	policy := transactions.HybridPolicy{Version: 1, Threshold: 1, Members: []transactions.HybridMember{{Address: ed.Address}}}
 	pk, err := policy.Encode()
 	require.NoError(t, err)
-	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeMultisig, pk)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, pk)
 	require.NoError(t, err)
 
 	genesis, addrs, keys := ledgertesting.Genesis(1)
@@ -275,7 +275,7 @@ func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
 	require.NoError(t, err)
 	tracer := &mocktracer.Tracer{}
 	eval.Tracer = tracer
-	eval.proto.MaxSKMultisigBytes = 144
+	eval.proto.MaxHybridBytes = 144
 
 	// The second transaction needs 49 policy bytes and 96 signer bytes.
 	// The first transaction's overpayment cannot buy another byte.
@@ -287,11 +287,11 @@ func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
 	group[0] = group[0].Txn.Sign(keys[0])
 	sig, err := ed.Signer.Sign(group[1].Txn)
 	require.NoError(t, err)
-	proof, err := transactions.EncodeSKMultisigProof([]transactions.SaltedKeySig{{
+	proof, err := transactions.EncodeHybridProof([]transactions.SaltedKeySig{{
 		Scheme: ed.Scheme, Salt: ed.Salt, PublicKey: ed.PublicKey, Signature: sig,
 	}})
 	require.NoError(t, err)
-	group[1].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeMultisig, Salt: salt, PublicKey: pk, Signature: proof}
+	group[1].SKsig = transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: pk, Signature: proof}
 	err = eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...)
 	require.ErrorContains(t, err, "transaction 1 fee")
 	require.ErrorContains(t, err, "logical bytes")
@@ -301,7 +301,7 @@ func TestSKMultisigSizeBeforeAppCredit(t *testing.T) {
 	require.Empty(t, tracer.Events)
 	require.Empty(t, eval.block.Payset)
 
-	eval.proto.MaxSKMultisigBytes = 145
+	eval.proto.MaxHybridBytes = 145
 	require.NoError(t, eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...))
 	require.Len(t, eval.block.Payset, 2)
 }

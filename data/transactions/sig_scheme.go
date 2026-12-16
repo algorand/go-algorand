@@ -40,7 +40,7 @@ var (
 
 // sigScheme describes how to verify and size one SaltedKeySig scheme.
 type sigScheme struct {
-	// verifier is nil for ls (program evaluation) and ms (member verification).
+	// verifier is nil for ls (program evaluation) and hs (member verification).
 	verifier crypto.SigSchemeVerifier
 
 	// enabled reports the consensus parameter that turns the scheme on. The
@@ -120,12 +120,12 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
-	protocol.SigSchemeMultisig: {
+	protocol.SigSchemeHybrid: {
 		enabled: func(proto config.ConsensusParams) bool {
-			return proto.MaxSKMultisigBytes > 0 && proto.SigCostPricingEnabled()
+			return proto.MaxHybridBytes > 0 && proto.SigCostPricingEnabled()
 		},
-		maxPublicKeySize: constSize(skPolicyHeaderSize + maxMultisig*skMemberSize),
-		maxSignatureSize: constSize(maxSKMultisigSignatureSize),
+		maxPublicKeySize: constSize(hybridPolicyHeaderSize + maxHybridMembers*hybridMemberSize),
+		maxSignatureSize: constSize(maxHybridSignatureSize),
 	},
 	protocol.SigSchemeLogicSig: {
 		enabled: func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeLogicSig },
@@ -194,8 +194,8 @@ var sigOpBudgets = [config.MaxSigCostVersion + 1]map[protocol.SigScheme]int{
 // SigSchemeCost returns the cost of one signature. Count the public key and
 // maximum signature size so clients know the fee before signing.
 //
-// Version zero, unknown schemes, ls and ms return ok=false.
-// Use SKMultisigPlanCost to price a selection of ms members.
+// Version zero, unknown schemes, ls and hs return ok=false.
+// Use HybridPlanCost to price a selection of hs members.
 // An ls account uses the LogicSig execution budget. logicSigProgramFeeContribution
 // charges for program bytes above the group's allowance.
 func SigSchemeCost(proto config.ConsensusParams, scheme protocol.SigScheme) (cost SigCost, ok bool) {
@@ -237,7 +237,7 @@ func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
 // SigSchemeFeeContribution returns the scheme's surcharge in millionths of a
 // basic min fee. An unknown scheme contributes zero because verification will
 // reject it. The ls scheme pays for its program under LogicSig pricing.
-// An ms tag alone contributes zero. FeeFactor prices the policy and selected members.
+// An hs tag alone contributes zero. FeeFactor prices the policy and selected members.
 func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		// Falcon-1024 was the only SaltedKeySig scheme in v42 and v43.
