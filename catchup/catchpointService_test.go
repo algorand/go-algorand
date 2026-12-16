@@ -50,7 +50,15 @@ func (requests catchpointModeRequests) SetCatchpointCatchupMode(enable bool) <-c
 
 type abortTestAccessor struct {
 	mocks.MockCatchpointCatchupAccessor
-	resets int
+	resets     int
+	onSetState func()
+}
+
+func (a *abortTestAccessor) SetState(ctx context.Context, state ledger.CatchpointCatchupState) error {
+	if a.onSetState != nil {
+		a.onSetState()
+	}
+	return nil
 }
 
 func (a *abortTestAccessor) ResetStagingBalances(ctx context.Context, newCatchup bool) error {
@@ -61,6 +69,55 @@ func (a *abortTestAccessor) ResetStagingBalances(ctx context.Context, newCatchup
 		a.resets++
 	}
 	return nil
+}
+
+func TestCatchpointAbortAtStageBoundary(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		stage  ledger.CatchpointCatchupState
+		resets int
+	}{
+		{"before run", ledger.CatchpointCatchupStateInactive, 1},
+		{"between stages", ledger.CatchpointCatchupStateLatestBlockDownload, 1},
+		{"after completion", ledger.CatchpointCatchupStateSwitch, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				requests := make(catchpointModeRequests, 1)
+				accessor := &abortTestAccessor{}
+				cs := &CatchpointCatchupService{
+					node:           requests,
+					ledgerAccessor: accessor,
+					ledger:         &catchpointCatchupLedger{},
+					stage:          tc.stage,
+					newService:     tc.stage == ledger.CatchpointCatchupStateInactive,
+					log:            logging.TestingLog(t),
+				}
+				cs.initContexts(t.Context())
+				if cs.newService {
+					cs.Abort()
+				} else {
+					// Abort as the stage finishes persisting its successor.
+					accessor.onSetState = cs.Abort
+				}
+				cs.running.Add(1)
+				go cs.run()
+				synctest.Wait()
+
+				require.ErrorIs(t, cs.abortCtx.Err(), context.Canceled)
+				require.Len(t, requests, 1)
+				leave := <-requests
+				require.False(t, leave.enable)
+				leave.reply <- t.Context()
+				cs.running.Wait()
+				require.Equal(t, tc.resets, accessor.resets)
+				require.Empty(t, requests)
+			})
+		})
+	}
 }
 
 func TestCatchpointAbortDuringModeSwitch(t *testing.T) {

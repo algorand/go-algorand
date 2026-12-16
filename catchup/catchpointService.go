@@ -177,11 +177,15 @@ func (cs *CatchpointCatchupService) Start(ctx context.Context) error {
 }
 
 func (cs *CatchpointCatchupService) start(ctx context.Context) {
+	cs.initContexts(ctx)
+	cs.running.Add(1)
+	go cs.run()
+}
+
+func (cs *CatchpointCatchupService) initContexts(ctx context.Context) {
 	cs.ctx, cs.cancelCtxFunc = context.WithCancel(ctx)
 	cs.abortCtx, cs.abortCtxFunc = context.WithCancel(context.Background())
 	cs.stopCtx, cs.stopCtxFunc = context.WithCancel(context.WithoutCancel(ctx))
-	cs.running.Add(1)
-	go cs.run()
 }
 
 // Abort aborts the catchpoint catchup process
@@ -225,15 +229,8 @@ func (cs *CatchpointCatchupService) GetLatestBlockHeader() bookkeeping.BlockHead
 // run is the main stage-switching background service function. It switches the current stage into the correct stage handler.
 func (cs *CatchpointCatchupService) run() {
 	defer cs.running.Done()
-	var err error
-	for {
-		// check if we need to abort.
-		select {
-		case <-cs.ctx.Done():
-			return
-		default:
-		}
-
+	for cs.ctx.Err() == nil {
+		var err error
 		switch cs.stage {
 		case ledger.CatchpointCatchupStateInactive:
 			err = cs.processStageInactive()
@@ -245,21 +242,26 @@ func (cs *CatchpointCatchupService) run() {
 			err = cs.processStageBlocksDownload()
 		case ledger.CatchpointCatchupStateSwitch:
 			err = cs.processStageSwitch()
+			if err == nil {
+				// CompleteCatchup succeeded and the node already left catchup mode.
+				return
+			}
 		default:
 			err = cs.abort(fmt.Errorf("unexpected catchpoint catchup stage encountered : %v", cs.stage))
 		}
 
-		if cs.ctx.Err() != nil {
-			if err != nil {
-				cs.log.Warnf("catchpoint catchup stage error : %v", err)
-			}
-			continue
-		}
-
 		if err != nil {
 			cs.log.Warnf("catchpoint catchup stage error : %v", err)
+			if cs.ctx.Err() != nil {
+				// The stage already handled the abort.
+				return
+			}
 			time.Sleep(200 * time.Millisecond)
 		}
+	}
+	// Abort can cancel cs.ctx before run starts or between successful stages.
+	if err := cs.stopOrAbort(); err != nil {
+		cs.log.Warnf("catchpoint catchup stage error : %v", err)
 	}
 }
 
@@ -300,9 +302,6 @@ func (cs *CatchpointCatchupService) processStageInactive() (err error) {
 	if cs.newService {
 		// we need to let the node know that it should shut down all the unneeded services to avoid clashes.
 		cs.updateNodeCatchupMode(true)
-		if cs.ctx.Err() != nil {
-			return cs.stopOrAbort()
-		}
 	}
 	return nil
 }
@@ -736,14 +735,13 @@ func (cs *CatchpointCatchupService) processStageSwitch() (err error) {
 		return cs.abort(fmt.Errorf("processStageSwitch failed to update stage : %v", err))
 	}
 	cs.updateNodeCatchupMode(false)
-	// we've completed the catchup, so we want to cancel the context so that the
-	// run function would exit.
+	// Release the context created when the node resumed normal operation.
 	cs.cancelCtxFunc()
 	return nil
 }
 
-// stopOrAbort is called when any of the stage processing function sees that cs.ctx has been canceled. It can be
-// due to the end user attempting to abort the current catchpoint catchup operation or due to a node shutdown.
+// stopOrAbort handles cancellation before or during a stage. Node shutdown
+// preserves the staged catchup so it can resume on restart.
 func (cs *CatchpointCatchupService) stopOrAbort() error {
 	if cs.stopCtx.Err() == nil && errors.Is(cs.abortCtx.Err(), context.Canceled) {
 		return cs.abort(context.Canceled)
