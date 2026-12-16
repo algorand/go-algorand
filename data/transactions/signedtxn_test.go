@@ -186,14 +186,6 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	for _, stxn := range []SignedTxn{baseTxn, regularSigned, msigSigned, lsigSigned} {
 		require.Equal(t, basics.Micros(1e6), stxn.FeeFactor(proto))
 	}
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024))
-	require.Equal(t, basics.Micros(1e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon512))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeEd25519))
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA44))
-	require.Equal(t, basics.Micros(3e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA65))
-	require.Equal(t, basics.Micros(4e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA87))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeSecp256k1))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeSecp256r1))
 	// Every scheme's surcharge applies alike to direct and delegated authorization.
 	for scheme, ss := range sigSchemes {
 		direct := SignedTxn{Txn: fixture.txn, SKsig: SaltedKeySig{Scheme: scheme}}

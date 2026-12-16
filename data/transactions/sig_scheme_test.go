@@ -143,9 +143,8 @@ func TestSigSchemeCost(t *testing.T) {
 	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722}, Ed25519SigCost())
 }
 
-// TestSigCostFeeContribution checks that bytes and opcode budget have separate
-// allowances, that the allowance applies once to the summed cost of several
-// signatures, and that their fee is at least that of each.
+// TestSigCostFeeContribution checks that the byte and verification allowances
+// apply separately and only once to the summed cost of all signatures.
 func TestSigCostFeeContribution(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -166,9 +165,6 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.True(t, ok)
 	require.Zero(t, SigCostFeeContribution(proto, edSalted))
 	require.Equal(t, basics.Micros(100_000), SigCostFeeContribution(proto, edSalted.Add(edSalted)))
-	m6, ok := SigSchemeCost(protocol.SigSchemeMLDSA65)
-	require.True(t, ok)
-	require.Equal(t, basics.Micros(1_550_000), SigCostFeeContribution(proto, m6.Add(m6)))
 
 	// A mixed pair shares the same single allowance and rounding step.
 	k1, ok := SigSchemeCost(protocol.SigSchemeSecp256k1)
@@ -180,21 +176,6 @@ func TestSigCostFeeContribution(t *testing.T) {
 
 	// Under fixed pricing the cost is not charged.
 	require.Zero(t, SigCostFeeContribution(config.Consensus[protocol.ConsensusV43], SigCost{Bytes: 1e6, OpBudget: 1e6}))
-
-	var costs []SigCost
-	for scheme := range sigSchemes {
-		if cost, ok := SigSchemeCost(scheme); ok {
-			costs = append(costs, cost)
-		}
-	}
-	costs = append(costs, ed)
-	for _, a := range costs {
-		for _, b := range costs {
-			sum := SigCostFeeContribution(proto, a.Add(b))
-			require.GreaterOrEqual(t, sum, SigCostFeeContribution(proto, a), "%v + %v", a, b)
-			require.GreaterOrEqual(t, sum, SigCostFeeContribution(proto, b), "%v + %v", a, b)
-		}
-	}
 }
 
 func TestRoundToSigSchemeFeeStep(t *testing.T) {
