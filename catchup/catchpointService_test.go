@@ -19,6 +19,7 @@ package catchup
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -33,6 +34,91 @@ import (
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
+
+type catchpointModeRequest struct {
+	enable bool
+	reply  chan context.Context
+}
+
+type catchpointModeRequests chan catchpointModeRequest
+
+func (requests catchpointModeRequests) SetCatchpointCatchupMode(enable bool) <-chan context.Context {
+	reply := make(chan context.Context)
+	requests <- catchpointModeRequest{enable, reply}
+	return reply
+}
+
+type abortTestAccessor struct {
+	mocks.MockCatchpointCatchupAccessor
+	resets int
+}
+
+func (a *abortTestAccessor) ResetStagingBalances(ctx context.Context, newCatchup bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !newCatchup {
+		a.resets++
+	}
+	return nil
+}
+
+func TestCatchpointAbortDuringModeSwitch(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		abort bool
+		stop  bool
+	}{
+		{name: "abort", abort: true},
+		{name: "stop", stop: true},
+		{name: "abort then stop", abort: true, stop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				requests := make(catchpointModeRequests, 2)
+				accessor := &abortTestAccessor{}
+				cs := &CatchpointCatchupService{
+					node:           requests,
+					ledgerAccessor: accessor,
+					newService:     true,
+					log:            logging.TestingLog(t),
+				}
+				cs.start(t.Context())
+
+				// Hold the reply as if AbortCatchup or Stop had acquired node.mu before the switch.
+				enter := <-requests
+				require.True(t, enter.enable)
+				if tc.abort {
+					cs.Abort()
+					synctest.Wait()
+					require.Empty(t, requests)
+				}
+
+				if tc.stop {
+					// Stop holds node.mu and cannot release it until the service returns.
+					cs.Stop()
+					close(enter.reply)
+					require.Zero(t, accessor.resets)
+					require.Empty(t, requests)
+					return
+				}
+
+				enter.reply <- t.Context()
+				synctest.Wait()
+				require.Len(t, requests, 1)
+				leave := <-requests
+				require.False(t, leave.enable)
+				leave.reply <- t.Context()
+				cs.running.Wait()
+				require.Equal(t, 1, accessor.resets)
+				require.Empty(t, requests)
+			})
+		})
+	}
+}
 
 type catchpointCatchupLedger struct {
 }

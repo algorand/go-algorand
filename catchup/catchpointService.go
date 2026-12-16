@@ -73,9 +73,15 @@ type CatchpointCatchupService struct {
 	// statsMu synchronizes access to stats, as we could attempt to update it while querying for its current state
 	statsMu deadlock.Mutex
 	node    CatchpointCatchupNodeServices
-	// ctx is the node cancellation context, used when the node is being stopped.
+	// run owns ctx. cancelMu protects replacement of cancelCtxFunc during a
+	// mode switch against concurrent calls from Abort and Stop.
 	ctx           context.Context
+	cancelMu      deadlock.Mutex
 	cancelCtxFunc context.CancelFunc
+	// stopCtx survives node context changes and operator aborts so only Stop
+	// can interrupt a pending mode switch or abort cleanup.
+	stopCtx     context.Context
+	stopCtxFunc context.CancelFunc
 	// running is a waitgroup counting the running goroutine(1), and allow us to exit cleanly.
 	running sync.WaitGroup
 	// ledgerAccessor is the ledger accessor used to perform ledger-level operation on the database
@@ -166,11 +172,16 @@ func (cs *CatchpointCatchupService) Start(ctx context.Context) error {
 			return fmt.Errorf("aborting catchup Start(): %s", err)
 		}
 	}
+	cs.start(ctx)
+	return nil
+}
+
+func (cs *CatchpointCatchupService) start(ctx context.Context) {
 	cs.ctx, cs.cancelCtxFunc = context.WithCancel(ctx)
 	cs.abortCtx, cs.abortCtxFunc = context.WithCancel(context.Background())
+	cs.stopCtx, cs.stopCtxFunc = context.WithCancel(context.WithoutCancel(ctx))
 	cs.running.Add(1)
 	go cs.run()
-	return nil
 }
 
 // Abort aborts the catchpoint catchup process
@@ -179,7 +190,7 @@ func (cs *CatchpointCatchupService) Abort() {
 	// The order of these calls is crucial : The various stages are blocked on the main context. When that one expires, it uses the abort context to determine
 	// if the cancellation meaning that we want to shut down the process, or aborting the catchpoint catchup completely.
 	cs.abortCtxFunc()
-	cs.cancelCtxFunc()
+	cs.cancelCurrentContext()
 }
 
 // Stop stops the catchpoint catchup service - unlike Abort, this is not intended to abort the process but rather to allow
@@ -189,11 +200,21 @@ func (cs *CatchpointCatchupService) Stop() {
 	defer cs.log.Debug("catchpoint service has stopped")
 
 	// signal the running goroutine that we want to stop
-	cs.cancelCtxFunc()
+	cs.stopCtxFunc()
+	cs.cancelCurrentContext()
 	// wait for the running goroutine to terminate.
 	cs.running.Wait()
 	// call the abort context canceling, just to release it's goroutine.
 	cs.abortCtxFunc()
+}
+
+// Abort and Stop signal their intent before reading cancelCtxFunc so a
+// concurrent updateNodeCatchupMode can also cancel the replacement context.
+func (cs *CatchpointCatchupService) cancelCurrentContext() {
+	cs.cancelMu.Lock()
+	cancel := cs.cancelCtxFunc
+	cs.cancelMu.Unlock()
+	cancel()
 }
 
 // GetLatestBlockHeader returns the last block header that was available at the time the catchpoint catchup service started
@@ -279,6 +300,9 @@ func (cs *CatchpointCatchupService) processStageInactive() (err error) {
 	if cs.newService {
 		// we need to let the node know that it should shut down all the unneeded services to avoid clashes.
 		cs.updateNodeCatchupMode(true)
+		if cs.ctx.Err() != nil {
+			return cs.stopOrAbort()
+		}
 	}
 	return nil
 }
@@ -721,7 +745,7 @@ func (cs *CatchpointCatchupService) processStageSwitch() (err error) {
 // stopOrAbort is called when any of the stage processing function sees that cs.ctx has been canceled. It can be
 // due to the end user attempting to abort the current catchpoint catchup operation or due to a node shutdown.
 func (cs *CatchpointCatchupService) stopOrAbort() error {
-	if errors.Is(cs.abortCtx.Err(), context.Canceled) {
+	if cs.stopCtx.Err() == nil && errors.Is(cs.abortCtx.Err(), context.Canceled) {
 		return cs.abort(context.Canceled)
 	}
 	return nil
@@ -730,7 +754,8 @@ func (cs *CatchpointCatchupService) stopOrAbort() error {
 // abort aborts the current catchpoint catchup process, reverting to node to standard operation.
 func (cs *CatchpointCatchupService) abort(originatingErr error) error {
 	outError := originatingErr
-	err0 := cs.ledgerAccessor.ResetStagingBalances(cs.ctx, false)
+	// An operator abort cancels cs.ctx before staging can be cleared.
+	err0 := cs.ledgerAccessor.ResetStagingBalances(cs.stopCtx, false)
 	if err0 != nil {
 		outError = fmt.Errorf("unable to reset staging balances : %v; %v", err0, outError)
 	}
@@ -758,21 +783,24 @@ func (cs *CatchpointCatchupService) updateNodeCatchupMode(catchupModeEnabled boo
 	newCtxCh := cs.node.SetCatchpointCatchupMode(catchupModeEnabled)
 	select {
 	case newCtx, open := <-newCtxCh:
-		if open {
-			cs.ctx, cs.cancelCtxFunc = context.WithCancel(newCtx)
+		if !open {
+			// The node is stopping.
+			return
 		}
-		// if channel is closed, this means that the node is stopping
-	case <-cs.ctx.Done():
-		// the node context was canceled before the SetCatchpointCatchupMode goroutine had
-		// the chance of completing. We At this point, the service is shutting down. However,
-		// we don't know how long it would take for the node mutex until it's become available.
-		// given that the SetCatchpointCatchupMode gave us a non-buffered channel, it might get blocked
-		// if we won't be draining that channel. To resolve that, we will create another goroutine here
-		// which would drain that channel.
-		go func() {
-			// We'll wait here for the above goroutine to complete :
-			<-newCtxCh
-		}()
+		cs.cancelMu.Lock()
+		previousCancel := cs.cancelCtxFunc
+		cs.ctx, cs.cancelCtxFunc = context.WithCancel(newCtx)
+		cs.cancelMu.Unlock()
+		previousCancel()
+	case <-cs.stopCtx.Done():
+		// Node.Stop holds node.mu while waiting for run to exit. Drain the
+		// unbuffered reply after it releases node.mu. An operator abort must
+		// wait for entry to finish before requesting the switch back.
+		go func() { <-newCtxCh }()
+	}
+	// Abort or Stop may have read the previous cancel function during the switch.
+	if cs.abortCtx.Err() != nil || cs.stopCtx.Err() != nil {
+		cs.cancelCtxFunc()
 	}
 }
 
