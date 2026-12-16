@@ -452,7 +452,7 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 		}
 		pps.accounts[pps.cfg.SrcAccount].setBalance(srcFunds)
 		waitStart := time.Now()
-		pending, waitErr := waitFundingTransactions(client, pps.cfg.SrcAccount, sent)
+		pending, waitErr := waitSentTransactions(client, []string{pps.cfg.SrcAccount}, sent)
 		if waitErr != nil {
 			return waitErr
 		}
@@ -461,7 +461,7 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 			fmt.Printf("%d sent (%s); waited %s\n", accountsAdjusted, waitStart.Sub(adjStart).String(), waitStop.Sub(waitStart).String())
 		}
 		if pending > 0 {
-			fmt.Printf("%d of %d funding payments still pending after %d rounds; funding their accounts again if short\n", pending, len(sent), fundingWaitRounds)
+			fmt.Printf("%d of %d funding payments still pending after %d rounds; funding their accounts again if short\n", pending, len(sent), sentTxnWaitRounds)
 		}
 		// A payment can leave the pool without being committed, or still be
 		// pending, so the balances set above are re-read, and the next pass
@@ -477,17 +477,18 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 	return err
 }
 
-// fundingWaitRounds bounds how long fundAccounts waits for its payments to
+// sentTxnWaitRounds bounds how long setup waits for the transactions it sent to
 // leave the transaction pool.
-const fundingWaitRounds = 10
+const sentTxnWaitRounds = 10
 
-// waitFundingTransactions waits until none of the transactions in sent is in
-// the node's transaction pool, or until fundingWaitRounds rounds have passed,
-// and returns how many are still there. Other pingpong processes on the node
-// may send from the same source account, so only sent is waited for. The
-// network can drop a payment after this node accepted it, and nothing sends it
-// again, so it stays in this node's pool until its last valid round.
-func waitFundingTransactions(client *libgoal.Client, src string, sent map[transactions.Txid]string) (int, error) {
+// waitSentTransactions waits until none of the transactions in sent, which
+// senders sent, is in the node's transaction pool, or until sentTxnWaitRounds
+// rounds have passed, and returns how many are still there. Other pingpong
+// processes on the node may send from the same source account, so only sent is
+// waited for. The network can drop a transaction after this node accepted it,
+// and nothing sends it again, so it stays in this node's pool until its last
+// valid round.
+func waitSentTransactions(client *libgoal.Client, senders []string, sent map[transactions.Txid]string) (int, error) {
 	if len(sent) == 0 {
 		return 0, nil
 	}
@@ -495,17 +496,19 @@ func waitFundingTransactions(client *libgoal.Client, src string, sent map[transa
 	if err != nil {
 		return 0, err
 	}
-	deadline := status.LastRound + fundingWaitRounds
+	deadline := status.LastRound + sentTxnWaitRounds
 	for {
-		pendingTxns, err := client.GetParsedPendingTransactionsByAddress(src, 0)
-		if err != nil {
-			fmt.Printf("failed to check pending transaction pool status : %v\n", err)
-			return 0, err
-		}
 		pending := 0
-		for _, stxn := range pendingTxns.TopTransactions {
-			if _, ok := sent[stxn.ID()]; ok {
-				pending++
+		for _, sender := range senders {
+			pendingTxns, err := client.GetParsedPendingTransactionsByAddress(sender, 0)
+			if err != nil {
+				fmt.Printf("failed to check pending transaction pool status : %v\n", err)
+				return 0, err
+			}
+			for _, stxn := range pendingTxns.TopTransactions {
+				if _, ok := sent[stxn.ID()]; ok {
+					pending++
+				}
 			}
 		}
 		if pending == 0 {
