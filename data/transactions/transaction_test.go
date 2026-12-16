@@ -161,6 +161,31 @@ func TestLogicSigEquality(t *testing.T) {
 
 }
 
+func TestSpecialAddressWellFormed(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	spec := SpecialAddresses{FeeSink: basics.Address{1}, RewardsPool: basics.Address{2}}
+	v43 := config.Consensus[protocol.ConsensusV43]
+	future := config.Consensus[protocol.ConsensusFuture]
+
+	tx := Transaction{Type: protocol.PaymentTx, Header: Header{Sender: spec.FeeSink}}
+	tx.Receiver = spec.RewardsPool
+	require.NoError(t, tx.WellFormed(spec, config.Consensus[protocol.ConsensusV39]))
+	require.ErrorContains(t, tx.WellFormed(spec, v43), "cannot spend from fee sink")
+
+	// Asset transfers had no fee sink restriction before the upgrade.
+	tx = Transaction{Type: protocol.AssetTransferTx, Header: Header{Sender: spec.FeeSink}}
+	tx.XferAsset = 1
+	tx.AssetReceiver = spec.FeeSink
+	require.NoError(t, tx.WellFormed(spec, v43))
+	require.ErrorContains(t, tx.WellFormed(spec, future), "transaction from fee sink")
+
+	tx.Sender = spec.RewardsPool
+	require.ErrorContains(t, tx.WellFormed(spec, v43), "transaction from incentive pool")
+	require.ErrorContains(t, tx.WellFormed(spec, future), "transaction from incentive pool")
+}
+
 // TestHeaderWellFormed tests WellFormed for things that are not transaction
 // specific (which get tested for the specific transactions).
 func TestHeaderWellFormed(t *testing.T) {
