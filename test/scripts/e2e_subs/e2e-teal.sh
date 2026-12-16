@@ -35,8 +35,9 @@ ${gcmd} clerk send --amount 1000000 --from ${ACCOUNT} --to ${ACCOUNT_TLHC}
 
 set +e
 
-# this will be rejected until after the round is late
-${gcmd} clerk send --from-program ${TEMPDIR}/tlhc.teal --to ${ACCOUNT} --close-to ${ACCOUNT} --amount 1 --argb64 AA==
+# The refund path requires FirstValid > TIMEOUT_ROUND. Pin FirstValid so the
+# rejection does not depend on how many rounds passed since ROUND was read.
+${gcmd} clerk send --firstvalid "${ROUND}" --from-program "${TEMPDIR}/tlhc.teal" --to "${ACCOUNT}" --close-to "${ACCOUNT}" --amount 1 --argb64 AA==
 if [ $? -eq 0 ]; then
     echo "early refund should have failed"
     exit 1
@@ -45,7 +46,7 @@ fi
 TLHC_SECRET=$(awk '{ print $4 }'<${TEMPDIR}/tlhc.teal.secret)
 
 # this will be rejected until after the timeout round
-${gcmd} clerk send --from-program ${TEMPDIR}/tlhc.teal --to ${ACCOUNT} --close-to ${ACCOUNT} --amount 1 --argb64 ${TLHC_SECRET}
+${gcmd} clerk send --firstvalid "${ROUND}" --from-program "${TEMPDIR}/tlhc.teal" --to "${ACCOUNT}" --close-to "${ACCOUNT}" --amount 1 --argb64 "${TLHC_SECRET}"
 if [ $? -eq 0 ]; then
     echo "early refund with secret should have failed"
     exit 1
