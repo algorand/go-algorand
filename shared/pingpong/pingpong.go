@@ -500,10 +500,10 @@ func waitSentTransactions(client *libgoal.Client, senders []string, sent map[tra
 	for {
 		pending := 0
 		for _, sender := range senders {
-			pendingTxns, err := client.GetParsedPendingTransactionsByAddress(sender, 0)
-			if err != nil {
-				fmt.Printf("failed to check pending transaction pool status : %v\n", err)
-				return 0, err
+			pendingTxns, pendingErr := client.GetParsedPendingTransactionsByAddress(sender, 0)
+			if pendingErr != nil {
+				fmt.Printf("failed to check pending transaction pool status : %v\n", pendingErr)
+				return 0, pendingErr
 			}
 			for _, stxn := range pendingTxns.TopTransactions {
 				if _, ok := sent[stxn.ID()]; ok {
