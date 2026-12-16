@@ -45,6 +45,8 @@ import (
 
 // AlgorandFollowerNode implements follower mode/ledger delta APIs and disables participation-related methods
 type AlgorandFollowerNode struct {
+	// stopMu serializes Stop while it releases node.mu for catchup cleanup.
+	stopMu    deadlock.Mutex
 	mu        deadlock.Mutex
 	ctx       context.Context
 	cancelCtx context.CancelFunc
@@ -219,6 +221,8 @@ func (node *AlgorandFollowerNode) ListeningAddress() (string, bool) {
 
 // Stop stops running the node. Once a node is closed, it can never start again.
 func (node *AlgorandFollowerNode) Stop() {
+	node.stopMu.Lock()
+	defer node.stopMu.Unlock()
 	node.mu.Lock()
 	defer node.mu.Unlock()
 
@@ -226,8 +230,13 @@ func (node *AlgorandFollowerNode) Stop() {
 	if !node.config.DisableNetworking {
 		node.net.Stop()
 	}
-	if node.catchpointCatchupService != nil {
-		node.catchpointCatchupService.Stop()
+	if cs := node.catchpointCatchupService; cs != nil {
+		// Stop may wait for an accepted abort to clear its persisted stage.
+		// Keep Status available while the database completes that write.
+		node.cancelCtx()
+		node.mu.Unlock()
+		cs.Stop()
+		node.mu.Lock()
 	}
 	if !node.inCatchpointCatchupMode {
 		node.catchupService.Stop()
@@ -362,6 +371,9 @@ func (node *AlgorandFollowerNode) OnNewBlock(block bookkeeping.Block, _ ledgerco
 func (node *AlgorandFollowerNode) StartCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.catchpointCatchupService != nil {
 		stats := node.catchpointCatchupService.GetStatistics()
 		// No need to return an error
@@ -392,6 +404,9 @@ func (node *AlgorandFollowerNode) StartCatchup(catchpoint string) error {
 func (node *AlgorandFollowerNode) AbortCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.catchpointCatchupService == nil {
 		return nil
 	}
