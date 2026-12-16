@@ -43,7 +43,6 @@ import (
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/secp256k1"
 	"github.com/algorand/go-algorand/data/basics"
-	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
@@ -1076,97 +1075,6 @@ func TestVerifyCosts(t *testing.T) {
 		for n, cost := range c.costs {
 			check(setup(n, c.sig, c.pk), c.op, 14, cost)
 		}
-	}
-}
-
-// TestSigSchemeOpBudget compares signature budgets with v14 opcode costs.
-// Signature budgets stay at v14 costs even if a later AVM version reprices an opcode.
-func TestSigSchemeOpBudget(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	t.Parallel()
-
-	opCost := func(name string, sizes []int, immediateBytes ...byte) int {
-		t.Helper()
-		spec, ok := OpsByName[14][name]
-		require.True(t, ok, name)
-		program := append([]byte{spec.Opcode}, immediateBytes...)
-		require.Len(t, program, spec.Size, name)
-		require.Len(t, sizes, len(spec.Arg.Types), name)
-		stack := make([]stackValue, len(sizes))
-		for i, size := range sizes {
-			stack[i].Bytes = make([]byte, size)
-		}
-		return spec.Cost(program, 0, stack)
-	}
-	ed25519 := func(n int) int { return opCost("ed25519verify_bare", []int{n, 64, 32}) }
-	ecdsa := func(curve EcdsaCurve) func(n int) int {
-		return func(n int) int {
-			return opCost("sha256", []int{n}) +
-				opCost("ecdsa_pk_decompress", []int{33}, byte(curve)) +
-				opCost("ecdsa_verify", []int{32, 32, 32, 32, 32}, byte(curve))
-		}
-	}
-	// mldsa_verify takes an empty context for native signatures.
-	budgets := map[protocol.SigScheme]func(n int) int{
-		protocol.SigSchemeFalcon1024: func(n int) int { return opCost("falcon_verify", []int{n, 10, 1793}, byte(FalconDet1024)) },
-		protocol.SigSchemeFalcon512:  func(n int) int { return opCost("falcon_verify", []int{n, 10, 897}, byte(FalconDet512)) },
-		protocol.SigSchemeMLDSA44:    func(n int) int { return opCost("mldsa_verify", []int{n, 2420, 1312, 0}, byte(MLDSA44)) },
-		protocol.SigSchemeMLDSA65:    func(n int) int { return opCost("mldsa_verify", []int{n, 3309, 1952, 0}, byte(MLDSA65)) },
-		protocol.SigSchemeEd25519:    ed25519,
-		protocol.SigSchemeSecp256k1:  ecdsa(Secp256k1),
-		protocol.SigSchemeSecp256r1:  ecdsa(Secp256r1),
-	}
-	// ML-DSA-87 signatures exceed maxStringSize.
-	noOp := map[protocol.SigScheme]bool{protocol.SigSchemeMLDSA87: true}
-
-	for _, n := range []int{0, 1, 64, 65, 256, maxStringSize} {
-		require.Equal(t, ed25519(n), transactions.Ed25519SigCost(n).OpBudget, n)
-		for _, ts := range basics_testing.SigSchemeTests {
-			cost, ok := transactions.SigSchemeCost(ts.Scheme, n)
-			require.True(t, ok, ts.Name)
-			budget, found := budgets[ts.Scheme]
-			if !found {
-				require.True(t, noOp[ts.Scheme], "%s has no opcode to compare with", ts.Name)
-				continue
-			}
-			require.Equal(t, budget(n), cost.OpBudget, "%s %d", ts.Name, n)
-		}
-	}
-}
-
-// TestSKsigDelegationFeeMessageLen checks that FeeFactor prices a
-// LogicSig.SKsig delegation at the length of the message it signs,
-// HashRep(SKsigDelegatedProgram), on both sides of 5505 bytes, where
-// ML-DSA-44's fee first changes.
-func TestSKsigDelegationFeeMessageLen(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	t.Parallel()
-
-	proto := config.Consensus[protocol.ConsensusFuture]
-	var stxn transactions.SignedTxn
-	stxn.Txn.Type = protocol.PaymentTx
-	stxn.Txn.Sender = basics.Address{1}
-	base := stxn.FeeFactor(proto)
-	prefix := len(crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer()}))
-	for _, tc := range []struct {
-		msgLen    int
-		surcharge basics.Micros
-	}{{5504, 450_000}, {5505, 500_000}} {
-		program := make([]byte, tc.msgLen-prefix)
-		require.Len(t, crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}), tc.msgLen)
-		stxn.Lsig = transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeMLDSA44}}
-		require.Equal(t, base+tc.surcharge, stxn.FeeFactor(proto), tc.msgLen)
-	}
-
-	// Every scheme pays its surcharge for a direct signature and for a
-	// delegation, each at the length of what it signs.
-	program := []byte{0x0a, 0x81, 0x01}
-	delegatedLen := len(crypto.HashRep(SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: program}))
-	for _, ts := range basics_testing.SigSchemeTests {
-		direct := transactions.SignedTxn{Txn: stxn.Txn, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}
-		delegated := transactions.SignedTxn{Txn: stxn.Txn, Lsig: transactions.LogicSig{Logic: program, SKsig: transactions.SaltedKeySig{Scheme: ts.Scheme}}}
-		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, len(crypto.HashRep(stxn.Txn))), direct.FeeFactor(proto), ts.Name)
-		require.Equal(t, base+transactions.SigSchemeFeeContribution(proto, ts.Scheme, delegatedLen), delegated.FeeFactor(proto), ts.Name)
 	}
 }
 

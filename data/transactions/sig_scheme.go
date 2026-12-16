@@ -54,9 +54,10 @@ type sigScheme struct {
 	// SigSchemeFeeContribution.
 	fee basics.Micros
 
-	// opBudget is the AVM opcode budget a LogicSig spends to check one of the
-	// scheme's signatures. It is zero for ls, which has no signature to check.
-	opBudget sigOpBudget
+	// opBudget is the fixed verification cost per signature for fee purposes.
+	// The values were calibrated against AVM v14 costs for a 256-byte message.
+	// Keep them independent of opcode pricing so AVM changes cannot change fees.
+	opBudget int
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
 	// wire. They are functions so that a scheme's sizes may come from
@@ -67,34 +68,15 @@ type sigScheme struct {
 
 func constSize(n int) func() int { return func() int { return n } }
 
-// sigOpBudget is the opcode budget of a signature check: base, plus perChunk for
-// each sigOpBudgetChunk bytes, or part of them, of the signed message, as the
-// AVM opcodes for the scheme's check charge from v14: falcon_verify,
-// mldsa_verify or ed25519verify_bare, or for ECDSA sha256, ecdsa_pk_decompress
-// and ecdsa_verify. The values are copies, so that repricing an opcode does not
-// change fees. TestSigSchemeOpBudget in data/transactions/logic checks them
-// against the opcodes' v14 costs.
-type sigOpBudget struct {
-	base     int
-	perChunk int
-}
-
-const sigOpBudgetChunk = 64
-
-func (b sigOpBudget) of(msgLen int) int {
-	return b.base + b.perChunk*basics.DivCeil(msgLen, sigOpBudgetChunk)
-}
-
-// ed25519OpBudget is the cost of ed25519verify_bare.
-var ed25519OpBudget = sigOpBudget{base: 1710, perChunk: 3}
+// Plain and salted Ed25519 signatures have the same verification cost.
+const ed25519OpBudget = 1722
 
 // sigSchemes lists every SaltedKeySig scheme. To add one:
 //   - add its protocol.SigScheme tag,
 //   - add an entry here, with a crypto.SigSchemeVerifier (implementing
 //     crypto.SigSchemeBatchPreparer if the scheme is batch-verified) unless, like ls,
 //     it does not authorize by checking signature bytes,
-//   - give it the opBudget of the AVM opcodes for its check, and add it to
-//     TestSigSchemeOpBudget in data/transactions/logic,
+//   - set its fixed verification budget and cover it in TestSigSchemeCost,
 //   - add its config.ConsensusParams enable flag,
 //   - add the signing/private-key ops in cmd/algokey,
 //   - add it to basics_testing.SigSchemeTests.
@@ -103,7 +85,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.Falcon1024SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnablePQSchemeFalcon1024 },
 		fee:              2e6,
-		opBudget:         sigOpBudget{base: 1410, perChunk: 5},
+		opBudget:         1430,
 		maxPublicKeySize: constSize(crypto.Falcon1024PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon1024MaxSignatureSize),
 	},
@@ -111,7 +93,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.Falcon512SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeFalcon512 },
 		fee:              1e6, // half of the Falcon-1024 contribution
-		opBudget:         sigOpBudget{base: 690, perChunk: 5},
+		opBudget:         710,
 		maxPublicKeySize: constSize(crypto.Falcon512PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon512MaxSignatureSize),
 	},
@@ -122,7 +104,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.MLDSA44SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA44 },
 		fee:              2e6, // 3732 bytes
-		opBudget:         sigOpBudget{base: 3700, perChunk: 5},
+		opBudget:         3720,
 		maxPublicKeySize: constSize(mldsa.MLDSA44PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA44SignatureSize),
 	},
@@ -130,30 +112,28 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.MLDSA65SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA65 },
 		fee:              3e6, // 5261 bytes
-		opBudget:         sigOpBudget{base: 5850, perChunk: 5},
+		opBudget:         5870,
 		maxPublicKeySize: constSize(mldsa.MLDSA65PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA65SignatureSize),
 	},
-	// mldsa_verify has no ML-DSA-87 config, because its signature exceeds the
-	// 4096-byte AVM value limit. Its opBudget base scales MLDSA65's 5850 by the
-	// ratio of their verification times, 1.59.
+	// ML-DSA-87's signature exceeds the AVM value limit. Estimate its
+	// verification cost from ML-DSA-65's base (5850) times the measured
+	// time ratio (1.59), rounded to 9300, plus 20 for hashing.
 	protocol.SigSchemeMLDSA87: {
 		verifier:         crypto.MLDSA87SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA87 },
 		fee:              4e6, // 7219 bytes
-		opBudget:         sigOpBudget{base: 9300, perChunk: 5},
+		opBudget:         9320,
 		maxPublicKeySize: constSize(mldsa.MLDSA87PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA87SignatureSize),
 	},
-	// By the same rule the ECDSA schemes pay no fixed surcharge: 97 bytes of
-	// public key and signature. Their verifiers hash the message with SHA-256
-	// and decompress the public key, so their opBudget adds sha256,
-	// ecdsa_pk_decompress and ecdsa_verify.
+	// ECDSA's 97 bytes incur no legacy surcharge. Its verification budget
+	// includes sha256, ecdsa_pk_decompress and ecdsa_verify.
 	protocol.SigSchemeSecp256k1: {
 		verifier:         crypto.Secp256k1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256k1 },
 		fee:              0,
-		opBudget:         sigOpBudget{base: 8 + 650 + 1700, perChunk: 1},
+		opBudget:         2362,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
@@ -161,7 +141,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		verifier:         crypto.Secp256r1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256r1 },
 		fee:              0,
-		opBudget:         sigOpBudget{base: 8 + 2400 + 2210, perChunk: 1},
+		opBudget:         4622,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
@@ -201,99 +181,73 @@ func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) b
 	return ok && s.enabled(proto)
 }
 
-// SigCost is what checking signatures takes: the bytes they add to a
-// transaction and the AVM opcode budget a LogicSig spends to verify them. The
-// costs of the signatures a transaction carries add up, and
-// SigCostFeeContribution prices their sum.
+// SigCost is the byte count and fixed verification budget of one or more
+// signatures before applying the transaction's Ed25519 allowance.
 type SigCost struct {
-	Bytes        int
-	OpBudget     int // Verification budget for the signed message.
-	BaseOpBudget int // Verification budget for an empty message.
+	Bytes    int
+	OpBudget int
 }
 
 // Add returns the sum of c and o.
 func (c SigCost) Add(o SigCost) SigCost {
-	return SigCost{
-		Bytes:        c.Bytes + o.Bytes,
-		OpBudget:     c.OpBudget + o.OpBudget,
-		BaseOpBudget: c.BaseOpBudget + o.BaseOpBudget,
-	}
+	return SigCost{Bytes: c.Bytes + o.Bytes, OpBudget: c.OpBudget + o.OpBudget}
 }
 
-// Ed25519SigCost is the cost of a plain Ed25519 signature of a msgLen-byte
-// message: its 64 bytes, as its public key is the authorizer's address, and the
-// budget of ed25519verify_bare.
-func Ed25519SigCost(msgLen int) SigCost {
-	return SigCost{
-		Bytes:        len(crypto.Signature{}),
-		OpBudget:     ed25519OpBudget.of(msgLen),
-		BaseOpBudget: ed25519OpBudget.base,
-	}
+// Ed25519SigCost is the allowance included in the min fee. Plain Ed25519
+// needs no extra public key because the authorizer's address is the key.
+func Ed25519SigCost() SigCost {
+	return SigCost{Bytes: len(crypto.Signature{}), OpBudget: ed25519OpBudget}
 }
 
-// SigSchemeCost is the cost of one signature with scheme of a msgLen-byte
-// message: the scheme's public key and maximum signature bytes, and the budget a
-// LogicSig spends on the AVM opcodes for the scheme's check. The maximum
-// signature size is charged, rather than the actual one, so that the fee is
-// known before signing. ok is false for an unknown scheme and for ls, which has
-// no signature to check.
-func SigSchemeCost(scheme protocol.SigScheme, msgLen int) (cost SigCost, ok bool) {
+// SigSchemeCost returns the cost of one signature. Count the public key and
+// maximum signature size so clients know the fee before signing. An unknown
+// scheme or ls, which has no signature to check, returns ok=false.
+func SigSchemeCost(scheme protocol.SigScheme) (cost SigCost, ok bool) {
 	s, ok := sigSchemes[scheme]
 	if !ok || s.verifier == nil {
 		return SigCost{}, false
 	}
 	return SigCost{
-		Bytes:        s.maxPublicKeySize() + s.maxSignatureSize(),
-		OpBudget:     s.opBudget.of(msgLen),
-		BaseOpBudget: s.opBudget.base,
+		Bytes:    s.maxPublicKeySize() + s.maxSignatureSize(),
+		OpBudget: s.opBudget,
 	}, true
 }
 
-// SigCostFeeContribution prices the summed cost of signatures on the same
-// msgLen-byte message, in millionths of a basic min fee. It returns zero
-// unless SigCostPricingEnabled.
+// SigCostFeeContribution prices the summed signature costs of one transaction
+// in millionths of a basic min fee. It returns zero unless SigCostPricingEnabled.
 //
-// The min fee covers one plain Ed25519 signature. Extra bytes and extra
-// verification budget are charged separately. For verification, use the
-// larger excess over Ed25519 on the signed message or on an empty message.
-// Apply the allowance once and round the total once so that small charges,
-// such as the extra bytes of salted Ed25519, do not each round to zero.
-func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost, msgLen int) basics.Micros {
+// Charge extra bytes and verification budget separately. Apply the Ed25519
+// allowance once and round the total once so that small charges, such as the
+// extra bytes of salted Ed25519, do not each round to zero.
+func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		return 0
 	}
-	return cost.feeContribution(proto, msgLen)
+	return cost.feeContribution(proto)
 }
 
 // Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge can
 // already be nonzero under fixed signature pricing.
-func (c SigCost) feeContribution(proto config.ConsensusParams, msgLen int) basics.Micros {
-	allowance := Ed25519SigCost(msgLen)
-	// ECDSA hashes each chunk more cheaply than Ed25519. The excess at
-	// zero bytes keeps padding the message from lowering the fee.
-	extraBudget := max(0, c.OpBudget-allowance.OpBudget, c.BaseOpBudget-allowance.BaseOpBudget)
+func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
+	allowance := Ed25519SigCost()
 	// MulInt saturates, so an overflow charges the most it can.
 	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-allowance.Bytes))
-	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(extraBudget)
+	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-allowance.OpBudget))
 	return roundToSigSchemeFeeStep(basics.AddSaturate(byteFee, budgetFee))
 }
 
-// SigSchemeFeeContribution is the additional fee factor charged for a
-// transaction authorized with scheme, whose signature is of a msgLen-byte
-// message, as a fixed-point multiple of the basic min fee (1e6 == one basic min
-// fee). Unless SigCostPricingEnabled, it is the scheme's fixed fee, and msgLen
-// is unused. An unknown scheme contributes zero, which is safe because the
-// transaction will be rejected during verification. So does ls, whose program
-// is priced as a LogicSig's.
-func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme, msgLen int) basics.Micros {
+// SigSchemeFeeContribution returns the scheme's surcharge in millionths of a
+// basic min fee. An unknown scheme contributes zero because verification will
+// reject it. The ls scheme pays for its program under LogicSig pricing.
+func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		return sigSchemes[scheme].fee
 	}
-	cost, ok := SigSchemeCost(scheme, msgLen)
+	cost, ok := SigSchemeCost(scheme)
 	if !ok {
 		return 0
 	}
-	return cost.feeContribution(proto, msgLen)
+	return cost.feeContribution(proto)
 }
 
 // sigSchemeFeeStep is the granularity of SigCostFeeContribution: 0.05 of a min

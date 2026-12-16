@@ -650,10 +650,10 @@ type ConsensusParams struct {
 	EnableSigSchemeLogicSig bool
 
 	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
-	// unit of verification budget above one plain Ed25519 signature. Use the
-	// larger excess for the signed message and for an empty message.
-	// Non-zero prices each SaltedKeySig by the bytes and opcode budget of its
-	// scheme, in place of the scheme's fixed surcharge.
+	// unit of verification budget above one plain Ed25519 signature. Each
+	// scheme has a fixed budget independent of message length and AVM pricing.
+	// Zero selects the legacy surcharge for each scheme and disables both
+	// the byte and verification charges for signatures.
 	PerSigOpBudgetSurcharge basics.Micros
 
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did

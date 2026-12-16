@@ -1459,9 +1459,7 @@ func TestSaltedRekeyedAddressAuthorization(t *testing.T) {
 
 			proto := config.Consensus[protocol.ConsensusFuture]
 			require.True(t, transactions.SigSchemeEnabled(proto, saltedAcct.Scheme))
-			// The surcharge is the same for any message up to 5504 bytes (see
-			// TestSigCostFees), so a nominal length stands for these payments'.
-			schemeFee, _, overflow := proto.MinFee().FeeForUsage(basics.Micros(1e6)+transactions.SigSchemeFeeContribution(proto, saltedAcct.Scheme, 256), 1e6, 0)
+			schemeFee, _, overflow := proto.MinFee().FeeForUsage(basics.Micros(1e6)+transactions.SigSchemeFeeContribution(proto, saltedAcct.Scheme), 1e6, 0)
 			require.False(t, overflow)
 
 			genesisInitState.Accounts[saltedAcct.Address] = basics.AccountData{
