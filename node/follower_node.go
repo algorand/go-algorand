@@ -57,6 +57,10 @@ type AlgorandFollowerNode struct {
 	catchpointCatchupService *catchup.CatchpointCatchupService
 	blockService             *rpcs.BlockService
 
+	// node.mu guards inCatchpointCatchupMode, which is true while normal services
+	// are suspended. StartCatchup sets catchpointCatchupService before that switch.
+	inCatchpointCatchupMode bool
+
 	genesisDirs config.ResolvedGenesisDirs
 	genesisID   string
 	genesisHash crypto.Digest
@@ -191,6 +195,8 @@ func (node *AlgorandFollowerNode) Start() error {
 
 	var err error
 	if node.catchpointCatchupService != nil {
+		// Resuming catchup at startup skips starting the normal services.
+		node.inCatchpointCatchupMode = true
 		err = startNetwork()
 		if err == nil {
 			err = node.catchpointCatchupService.Start(node.ctx)
@@ -222,7 +228,8 @@ func (node *AlgorandFollowerNode) Stop() {
 	}
 	if node.catchpointCatchupService != nil {
 		node.catchpointCatchupService.Stop()
-	} else {
+	}
+	if !node.inCatchpointCatchupMode {
 		node.catchupService.Stop()
 		node.blockService.Stop()
 	}
@@ -408,18 +415,24 @@ func (node *AlgorandFollowerNode) SetCatchpointCatchupMode(catchpointCatchupMode
 	outCtxCh = ctxCh
 	go func() {
 		node.mu.Lock()
+		defer node.mu.Unlock()
 		// check that the node wasn't canceled. If it has been canceled, it means that the node.Stop() was called, in which case
 		// we should close the channel.
 		if node.ctx.Err() == context.Canceled {
 			close(ctxCh)
-			node.mu.Unlock()
 			return
 		}
+		if catchpointCatchupMode == node.inCatchpointCatchupMode {
+			if !catchpointCatchupMode {
+				// Catchup can abort before processStageInactive requests a mode change.
+				node.catchpointCatchupService = nil
+			}
+			ctxCh <- node.ctx
+			return
+		}
+		node.inCatchpointCatchupMode = catchpointCatchupMode
 		if catchpointCatchupMode {
 			// stop..
-			defer func() {
-				node.mu.Unlock()
-			}()
 			node.net.ClearHandlers()
 			node.catchupService.Stop()
 			node.blockService.Stop()
@@ -435,8 +448,6 @@ func (node *AlgorandFollowerNode) SetCatchpointCatchupMode(catchpointCatchupMode
 		}
 
 		// Catchup finished, resume.
-		defer node.mu.Unlock()
-
 		// update sync round before starting services
 		if err := node.SetSyncRound(node.ledger.LastRound()); err != nil {
 			node.log.Warnf("unable to set sync round while resuming fast catchup: %v", err)
