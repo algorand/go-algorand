@@ -158,7 +158,12 @@ func TestCatchpointAbortDuringModeSwitch(t *testing.T) {
 					// Stop holds node.mu and cannot release it until the service returns.
 					cs.Stop()
 					close(enter.reply)
-					require.Zero(t, accessor.resets)
+					if tc.abort {
+						// An accepted abort must clear the persisted stage even during shutdown.
+						require.Equal(t, 1, accessor.resets)
+					} else {
+						require.Zero(t, accessor.resets)
+					}
 					require.Empty(t, requests)
 					return
 				}

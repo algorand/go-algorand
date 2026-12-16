@@ -79,7 +79,7 @@ type CatchpointCatchupService struct {
 	cancelMu      deadlock.Mutex
 	cancelCtxFunc context.CancelFunc
 	// stopCtx survives node context changes and operator aborts so only Stop
-	// can interrupt a pending mode switch or abort cleanup.
+	// can interrupt a pending mode switch.
 	stopCtx     context.Context
 	stopCtxFunc context.CancelFunc
 	// running is a waitgroup counting the running goroutine(1), and allow us to exit cleanly.
@@ -740,10 +740,10 @@ func (cs *CatchpointCatchupService) processStageSwitch() (err error) {
 	return nil
 }
 
-// stopOrAbort handles cancellation before or during a stage. Node shutdown
-// preserves the staged catchup so it can resume on restart.
+// stopOrAbort preserves the staged catchup on shutdown unless the operator
+// already requested an abort. Stop cancels abortCtx only after run exits.
 func (cs *CatchpointCatchupService) stopOrAbort() error {
-	if cs.stopCtx.Err() == nil && errors.Is(cs.abortCtx.Err(), context.Canceled) {
+	if errors.Is(cs.abortCtx.Err(), context.Canceled) {
 		return cs.abort(context.Canceled)
 	}
 	return nil
@@ -752,15 +752,20 @@ func (cs *CatchpointCatchupService) stopOrAbort() error {
 // abort aborts the current catchpoint catchup process, reverting to node to standard operation.
 func (cs *CatchpointCatchupService) abort(originatingErr error) error {
 	outError := originatingErr
-	// An operator abort cancels cs.ctx before staging can be cleared.
-	err0 := cs.ledgerAccessor.ResetStagingBalances(cs.stopCtx, false)
+	resetCtx := cs.stopCtx
+	if cs.abortCtx.Err() != nil {
+		// Finish clearing the persisted stage even if Stop cancels stopCtx.
+		resetCtx = context.WithoutCancel(cs.stopCtx)
+	}
+	err0 := cs.ledgerAccessor.ResetStagingBalances(resetCtx, false)
 	if err0 != nil {
 		outError = fmt.Errorf("unable to reset staging balances : %v; %v", err0, outError)
 	}
-	cs.updateNodeCatchupMode(false)
-	// we want to abort the catchpoint catchup process, and the node already reverted to normal operation.
-	// as part of the returning to normal operation, we've re-created our context. This context need to be
-	// canceled so that when we go back to run(), we would exit from there right away.
+	// Node.Stop holds node.mu and will not restart normal services.
+	if cs.stopCtx.Err() == nil {
+		cs.updateNodeCatchupMode(false)
+	}
+	// The mode switch replaces cs.ctx. Cancel the current context so run exits.
 	cs.cancelCtxFunc()
 	return outError
 }
