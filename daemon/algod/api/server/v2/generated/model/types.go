@@ -41,10 +41,10 @@ const (
 
 // Defines values for LogicSigDelegationType.
 const (
-	LogicSigDelegationTypeLmsig LogicSigDelegationType = "lmsig"
-	LogicSigDelegationTypeMsig  LogicSigDelegationType = "msig"
-	LogicSigDelegationTypePqsig LogicSigDelegationType = "pqsig"
-	LogicSigDelegationTypeSig   LogicSigDelegationType = "sig"
+	LogicSigDelegationTypeLmsig        LogicSigDelegationType = "lmsig"
+	LogicSigDelegationTypeMsig         LogicSigDelegationType = "msig"
+	LogicSigDelegationTypeSaltedKeySig LogicSigDelegationType = "pqsig"
+	LogicSigDelegationTypeSig          LogicSigDelegationType = "sig"
 )
 
 // Defines values for PeerStatusConnectionType.
@@ -83,10 +83,10 @@ const (
 
 // Defines values for SigType.
 const (
-	SigTypeLsig  SigType = "lsig"
-	SigTypeMsig  SigType = "msig"
-	SigTypePqsig SigType = "pqsig"
-	SigTypeSig   SigType = "sig"
+	SigTypeLsig         SigType = "lsig"
+	SigTypeMsig         SigType = "msig"
+	SigTypeSaltedKeySig SigType = "pqsig"
+	SigTypeSig          SigType = "sig"
 )
 
 // Defines values for TransactionType.
@@ -244,6 +244,126 @@ type AccountAssetHolding struct {
 	//
 	// The raw account uses `AssetParams` for this type.
 	AssetParams *AssetParams `json:"asset-params,omitempty"`
+}
+
+// AccountBaseData defines model for AccountBaseData.
+type AccountBaseData struct {
+	// AuthAddr Authorizing address if rekeyed.
+	AuthAddr *string `json:"AuthAddr,omitempty"`
+
+	// IncentiveEligible Whether the account is eligible for block proposer incentives.
+	IncentiveEligible *bool `json:"IncentiveEligible,omitempty"`
+
+	// LastHeartbeat Last round this account sent a heartbeat or went online.
+	LastHeartbeat *basics.Round `json:"LastHeartbeat,omitempty"`
+
+	// LastProposed Last round this account proposed a block.
+	LastProposed *basics.Round `json:"LastProposed,omitempty"`
+
+	// MicroAlgos Account balance in microAlgos.
+	MicroAlgos *uint64 `json:"MicroAlgos,omitempty"`
+
+	// RewardedMicroAlgos Cumulative rewards earned in microAlgos.
+	RewardedMicroAlgos *uint64 `json:"RewardedMicroAlgos,omitempty"`
+
+	// RewardsBase Rewards base for the account.
+	RewardsBase *uint64 `json:"RewardsBase,omitempty"`
+
+	// Status Account delegation status (0=Offline, 1=Online, 2=NotParticipating).
+	Status *uint64 `json:"Status,omitempty"`
+
+	// TotalAppLocalStates Total opted-in applications.
+	TotalAppLocalStates *uint64 `json:"TotalAppLocalStates,omitempty"`
+
+	// TotalAppParams Total created applications.
+	TotalAppParams *uint64 `json:"TotalAppParams,omitempty"`
+
+	// TotalAppSchema Application state schema in canonical wire encoding.
+	TotalAppSchema *RawStateSchema `json:"TotalAppSchema,omitempty"`
+
+	// TotalAssetParams Total created assets.
+	TotalAssetParams *uint64 `json:"TotalAssetParams,omitempty"`
+
+	// TotalAssets Total opted-in assets.
+	TotalAssets *uint64 `json:"TotalAssets,omitempty"`
+
+	// TotalBoxBytes Total box bytes across applications created by this account.
+	TotalBoxBytes *uint64 `json:"TotalBoxBytes,omitempty"`
+
+	// TotalBoxes Total boxes across applications created by this account.
+	TotalBoxes *uint64 `json:"TotalBoxes,omitempty"`
+
+	// TotalExtraAppPages Total extra application program pages.
+	TotalExtraAppPages *uint64 `json:"TotalExtraAppPages,omitempty"`
+}
+
+// AccountData defines model for AccountData.
+type AccountData struct {
+	// AuthAddr Authorizing address if rekeyed.
+	AuthAddr *string `json:"AuthAddr,omitempty"`
+
+	// IncentiveEligible Whether the account is eligible for block proposer incentives.
+	IncentiveEligible *bool `json:"IncentiveEligible,omitempty"`
+
+	// LastHeartbeat Last round this account sent a heartbeat or went online.
+	LastHeartbeat *basics.Round `json:"LastHeartbeat,omitempty"`
+
+	// LastProposed Last round this account proposed a block.
+	LastProposed *basics.Round `json:"LastProposed,omitempty"`
+
+	// MicroAlgos Account balance in microAlgos.
+	MicroAlgos *uint64 `json:"MicroAlgos,omitempty"`
+
+	// RewardedMicroAlgos Cumulative rewards earned in microAlgos.
+	RewardedMicroAlgos *uint64 `json:"RewardedMicroAlgos,omitempty"`
+
+	// RewardsBase Rewards base for the account.
+	RewardsBase *uint64 `json:"RewardsBase,omitempty"`
+
+	// SelectionID VRF selection public key.
+	SelectionID *[]byte `json:"SelectionID,omitempty"`
+
+	// StateProofID State proof public key.
+	StateProofID *[]byte `json:"StateProofID,omitempty"`
+
+	// Status Account delegation status (0=Offline, 1=Online, 2=NotParticipating).
+	Status *uint64 `json:"Status,omitempty"`
+
+	// TotalAppLocalStates Total opted-in applications.
+	TotalAppLocalStates *uint64 `json:"TotalAppLocalStates,omitempty"`
+
+	// TotalAppParams Total created applications.
+	TotalAppParams *uint64 `json:"TotalAppParams,omitempty"`
+
+	// TotalAppSchema Application state schema in canonical wire encoding.
+	TotalAppSchema *RawStateSchema `json:"TotalAppSchema,omitempty"`
+
+	// TotalAssetParams Total created assets.
+	TotalAssetParams *uint64 `json:"TotalAssetParams,omitempty"`
+
+	// TotalAssets Total opted-in assets.
+	TotalAssets *uint64 `json:"TotalAssets,omitempty"`
+
+	// TotalBoxBytes Total box bytes across applications created by this account.
+	TotalBoxBytes *uint64 `json:"TotalBoxBytes,omitempty"`
+
+	// TotalBoxes Total boxes across applications created by this account.
+	TotalBoxes *uint64 `json:"TotalBoxes,omitempty"`
+
+	// TotalExtraAppPages Total extra application program pages.
+	TotalExtraAppPages *uint64 `json:"TotalExtraAppPages,omitempty"`
+
+	// VoteFirstValid First valid round for participation key.
+	VoteFirstValid *basics.Round `json:"VoteFirstValid,omitempty"`
+
+	// VoteID Root participation public key.
+	VoteID *[]byte `json:"VoteID,omitempty"`
+
+	// VoteKeyDilution Key dilution for participation key.
+	VoteKeyDilution *uint64 `json:"VoteKeyDilution,omitempty"`
+
+	// VoteLastValid Last valid round for participation key.
+	VoteLastValid *basics.Round `json:"VoteLastValid,omitempty"`
 }
 
 // AccountDeltas Account, application, and asset resource changes in a state delta.
@@ -1165,20 +1285,23 @@ type Genesis struct {
 	Timestamp   int64               `json:"timestamp"`
 }
 
+// GenesisAccountData defines model for GenesisAccountData.
+type GenesisAccountData struct {
+	MicroAlgos      uint64  `json:"algo"`
+	Status          uint64  `json:"onl"`
+	SelectionPK     *[]byte `json:"sel,omitempty"`
+	StateProofPK    *[]byte `json:"stprf,omitempty"`
+	VotePK          *[]byte `json:"vote,omitempty"`
+	VoteFirstValid  *uint64 `json:"voteFst,omitempty"`
+	VoteKeyDilution *uint64 `json:"voteKD,omitempty"`
+	VoteLastValid   *uint64 `json:"voteLst,omitempty"`
+}
+
 // GenesisAllocation defines model for GenesisAllocation.
 type GenesisAllocation struct {
-	Address string `json:"addr"`
-	Comment string `json:"comment"`
-	State   struct {
-		MicroAlgos      uint64  `json:"algo"`
-		Status          uint64  `json:"onl"`
-		SelectionPK     *[]byte `json:"sel,omitempty"`
-		StateProofPK    *[]byte `json:"stprf,omitempty"`
-		VotePK          *[]byte `json:"vote,omitempty"`
-		VoteFirstValid  *uint64 `json:"voteFst,omitempty"`
-		VoteKeyDilution *uint64 `json:"voteKD,omitempty"`
-		VoteLastValid   *uint64 `json:"voteLst,omitempty"`
-	} `json:"state"`
+	Address string             `json:"addr"`
+	Comment string             `json:"comment"`
+	State   GenesisAccountData `json:"state"`
 }
 
 // HashFactory Hash function selector for Merkle proofs.
@@ -1935,6 +2058,15 @@ type ParticipationKey struct {
 	LastVote *basics.Round `json:"last-vote,omitempty"`
 }
 
+// ParticipationUpdates defines model for ParticipationUpdates.
+type ParticipationUpdates struct {
+	// AbsentParticipationAccounts Online accounts converted to offline because they were absent from proposing.
+	AbsentParticipationAccounts *[]string `json:"partupdabs,omitempty"`
+
+	// ExpiredParticipationAccounts Online accounts converted to offline because their participation keys expired.
+	ExpiredParticipationAccounts *[]string `json:"partupdrmv,omitempty"`
+}
+
 // PaymentTxnFields The fields of a payment transaction.
 type PaymentTxnFields struct {
 	// Amount Payment amount in microAlgos.
@@ -2204,6 +2336,27 @@ type ResourceRefType string
 
 // ResponseFormat The encoding of a response body.
 type ResponseFormat string
+
+// RewardsState defines model for RewardsState.
+type RewardsState struct {
+	// RewardsLevel Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis.
+	RewardsLevel *uint64 `json:"earn,omitempty"`
+
+	// FeeSink Address of the FeeSink account.
+	FeeSink *string `json:"fees,omitempty"`
+
+	// RewardsResidue Number of leftover microAlgos after distributing rewards in the next round.
+	RewardsResidue *uint64 `json:"frac,omitempty"`
+
+	// RewardsRate Number of new microAlgos added to participation stake from rewards at the next round.
+	RewardsRate *uint64 `json:"rate,omitempty"`
+
+	// RewardsRecalculationRound Round at which the rewards rate will be recalculated.
+	RewardsRecalculationRound *basics.Round `json:"rwcalr,omitempty"`
+
+	// RewardsPool Address of the RewardsPool account.
+	RewardsPool *string `json:"rwd,omitempty"`
+}
 
 // SaltedKeySignature Salted-key (post-quantum or hashed-key) signature structure.
 type SaltedKeySignature struct {
@@ -2652,6 +2805,15 @@ type StateProofTxnFields struct {
 	StateProofType *uint64 `json:"sptype,omitempty"`
 }
 
+// StateSchemas defines model for StateSchemas.
+type StateSchemas struct {
+	// GlobalStateSchema Application state schema in canonical wire encoding.
+	GlobalStateSchema *RawStateSchema `json:"gsch,omitempty"`
+
+	// LocalStateSchema Application state schema in canonical wire encoding.
+	LocalStateSchema *RawStateSchema `json:"lsch,omitempty"`
+}
+
 // TealKeyValue Represents a key-value pair in an application store.
 type TealKeyValue struct {
 	Key string `json:"key"`
@@ -2881,6 +3043,18 @@ type TransactionProof struct {
 // TransactionType The type of a transaction, which decides its other fields.
 type TransactionType string
 
+// TxnCommitments defines model for TxnCommitments.
+type TxnCommitments struct {
+	// TransactionsRoot Root of transaction Merkle tree using SHA-512/256.
+	TransactionsRoot *[]byte `json:"txn,omitempty"`
+
+	// TransactionsRootSHA256 Root of transaction vector commitment Merkle tree using SHA-256.
+	TransactionsRootSHA256 *[]byte `json:"txn256,omitempty"`
+
+	// TransactionsRootSHA512 Root of transaction vector commitment Merkle tree using SHA-512.
+	TransactionsRootSHA512 *[]byte `json:"txn512,omitempty"`
+}
+
 // TxnEvalDelta Application evaluation delta stored in transaction apply data.
 type TxnEvalDelta struct {
 	// GlobalDelta Global state deltas keyed by state key. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.
@@ -2903,6 +3077,36 @@ type TxnEvalDelta struct {
 type UnauthenticatedCredential struct {
 	// Proof VRF proof bytes.
 	Proof *[]byte `json:"pf,omitempty"`
+}
+
+// UpgradeState defines model for UpgradeState.
+type UpgradeState struct {
+	// NextProtocolVoteBefore Last voting round for the next protocol proposal.
+	NextProtocolVoteBefore *basics.Round `json:"nextbefore,omitempty"`
+
+	// NextProtocol Next consensus protocol version, if an upgrade is proposed.
+	NextProtocol *string `json:"nextproto,omitempty"`
+
+	// NextProtocolSwitchOn Round at which the next protocol version takes effect.
+	NextProtocolSwitchOn *basics.Round `json:"nextswitch,omitempty"`
+
+	// NextProtocolApprovals Number of approvals for the next protocol proposal.
+	NextProtocolApprovals *basics.Round `json:"nextyes,omitempty"`
+
+	// CurrentProtocol Current consensus protocol version.
+	CurrentProtocol *string `json:"proto,omitempty"`
+}
+
+// UpgradeVote defines model for UpgradeVote.
+type UpgradeVote struct {
+	// UpgradeDelay Delay in rounds between upgrade acceptance and execution.
+	UpgradeDelay *basics.Round `json:"upgradedelay,omitempty"`
+
+	// UpgradePropose Proposed consensus protocol upgrade version.
+	UpgradePropose *string `json:"upgradeprop,omitempty"`
+
+	// UpgradeApprove Indicates a yes vote for the current protocol upgrade proposal.
+	UpgradeApprove *bool `json:"upgradeyes,omitempty"`
 }
 
 // ValueDelta A single key/value state change in canonical wire encoding.
@@ -2935,6 +3139,27 @@ type VoteAuthenticator struct {
 
 	// Sender Voter account address.
 	Sender *string `json:"snd,omitempty"`
+}
+
+// VotingData defines model for VotingData.
+type VotingData struct {
+	// SelectionID VRF selection public key.
+	SelectionID *[]byte `json:"SelectionID,omitempty"`
+
+	// StateProofID State proof public key.
+	StateProofID *[]byte `json:"StateProofID,omitempty"`
+
+	// VoteFirstValid First valid round for participation key.
+	VoteFirstValid *basics.Round `json:"VoteFirstValid,omitempty"`
+
+	// VoteID Root participation public key.
+	VoteID *[]byte `json:"VoteID,omitempty"`
+
+	// VoteKeyDilution Key dilution for participation key.
+	VoteKeyDilution *uint64 `json:"VoteKeyDilution,omitempty"`
+
+	// VoteLastValid Last valid round for participation key.
+	VoteLastValid *basics.Round `json:"VoteLastValid,omitempty"`
 }
 
 // Address defines model for address.

@@ -10,14 +10,20 @@ GEN := \
 
 all:	$(GEN)
 
-.PHONY: generate fmt-spec clean
+.PHONY: generate fmt-spec protocol-spec clean
 
 # `make generate` exists because the old Makefile was written in a way
 # that presumed oapi-codegen was already installed. CI used `make
 # generate` to install it first.  Now `go run` makes everything work
 # no matter what.  We could move to `go tool` later, if we want the
 # versioning to be controlled in go.mod instead of here.
-generate: all
+generate: protocol-spec
+	$(MAKE) all
+
+# Update the protocol structure schemas in algod.oas3.yml from the Go types by reflection,
+# preserving descriptions and other hand-written schema metadata.
+protocol-spec:
+	go run ./protocolspec -spec algod.oas3.yml
 
 .DELETE_ON_ERROR:
 

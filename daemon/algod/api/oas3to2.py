@@ -156,7 +156,7 @@ ALGOD_LEGACY_OVERRIDES = {
         )
     },
     # Integers without x-go-type that the legacy spec left without a format.
-    "/definitions/GenesisAllocation/properties/state/properties/onl": {"format": None},
+    "/definitions/GenesisAccountData/properties/onl": {"format": None},
     "/definitions/LightBlockHeaderProof/properties/treedepth": {"format": None},
     "/definitions/PendingTransactionResponse/properties/close-rewards": {"format": None},
     "/responses/PendingTransactionsResponse/schema/properties/total-transactions": {"format": None},
