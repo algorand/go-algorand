@@ -48,15 +48,8 @@ type sigScheme struct {
 	// can be set from a custom consensus.json.
 	enabled func(config.ConsensusParams) bool
 
-	// fee is the additional fee factor charged for a transaction authorized
-	// with the scheme, as a fixed-point multiple of the basic min fee (1e6 ==
-	// one basic min fee), unless SigCostPricingEnabled; see
-	// SigSchemeFeeContribution.
-	fee basics.Micros
-
 	// opBudget is the fixed verification cost per signature for fee purposes.
 	// The values were calibrated against AVM v14 costs for a 256-byte message.
-	// Keep them independent of opcode pricing so AVM changes cannot change fees.
 	opBudget int
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
@@ -84,7 +77,6 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeFalcon1024: {
 		verifier:         crypto.Falcon1024SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnablePQSchemeFalcon1024 },
-		fee:              2e6,
 		opBudget:         1430,
 		maxPublicKeySize: constSize(crypto.Falcon1024PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon1024MaxSignatureSize),
@@ -92,18 +84,13 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeFalcon512: {
 		verifier:         crypto.Falcon512SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeFalcon512 },
-		fee:              1e6, // half of the Falcon-1024 contribution
 		opBudget:         710,
 		maxPublicKeySize: constSize(crypto.Falcon512PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon512MaxSignatureSize),
 	},
-	// ML-DSA's fixed fees follow Falcon's: one min fee per 1608 bytes of public
-	// key and maximum signature (Falcon-1024's 3216 bytes pay 2, Falcon-512's
-	// 1610 pay 1), rounded to the nearest whole min fee.
 	protocol.SigSchemeMLDSA44: {
 		verifier:         crypto.MLDSA44SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA44 },
-		fee:              2e6, // 3732 bytes
 		opBudget:         3720,
 		maxPublicKeySize: constSize(mldsa.MLDSA44PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA44SignatureSize),
@@ -111,7 +98,6 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeMLDSA65: {
 		verifier:         crypto.MLDSA65SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA65 },
-		fee:              3e6, // 5261 bytes
 		opBudget:         5870,
 		maxPublicKeySize: constSize(mldsa.MLDSA65PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA65SignatureSize),
@@ -122,17 +108,14 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeMLDSA87: {
 		verifier:         crypto.MLDSA87SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA87 },
-		fee:              4e6, // 7219 bytes
 		opBudget:         9320,
 		maxPublicKeySize: constSize(mldsa.MLDSA87PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA87SignatureSize),
 	},
-	// ECDSA's 97 bytes incur no legacy surcharge. Its verification budget
-	// includes sha256, ecdsa_pk_decompress and ecdsa_verify.
+	// ECDSA's verification budget includes sha256, ecdsa_pk_decompress and ecdsa_verify.
 	protocol.SigSchemeSecp256k1: {
 		verifier:         crypto.Secp256k1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256k1 },
-		fee:              0,
 		opBudget:         2362,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
@@ -140,7 +123,6 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeSecp256r1: {
 		verifier:         crypto.Secp256r1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256r1 },
-		fee:              0,
 		opBudget:         4622,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
@@ -148,17 +130,12 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeEd25519: {
 		verifier:         crypto.Ed25519SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeEd25519 },
-		fee:              0, // a single Ed25519 signature is part of the min fee
 		opBudget:         ed25519OpBudget,
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
 	protocol.SigSchemeLogicSig: {
 		enabled: func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeLogicSig },
-		// No surcharge. A surcharge here would make the off-curve form cost
-		// more than the on-curve SignedTxn.Lsig form it exists to replace. Its
-		// program bytes are charged by logicSigProgramFeeContribution instead.
-		fee: 0,
 		// The public key is a program, and the signature its encoded arguments,
 		// so they are bounded like LogicSig.Logic and LogicSig.Args.
 		maxPublicKeySize: func() int { return bounds.MaxLogicSigMaxSize },
@@ -226,8 +203,8 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost) basics.M
 	return cost.feeContribution(proto)
 }
 
-// Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge can
-// already be nonzero under fixed signature pricing.
+// Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge
+// already applies to transaction fields in v42 and v43.
 func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
 	allowance := Ed25519SigCost()
 	// MulInt saturates, so an overflow charges the most it can.
@@ -241,7 +218,11 @@ func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
 // reject it. The ls scheme pays for its program under LogicSig pricing.
 func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigScheme) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
-		return sigSchemes[scheme].fee
+		// Falcon-1024 was the only SaltedKeySig scheme in v42 and v43.
+		if scheme == protocol.SigSchemeFalcon1024 {
+			return 2e6
+		}
+		return 0
 	}
 	cost, ok := SigSchemeCost(scheme)
 	if !ok {

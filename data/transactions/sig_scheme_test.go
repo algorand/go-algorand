@@ -72,45 +72,43 @@ func TestSigSchemeBoundsCoverSchemes(t *testing.T) {
 	}
 }
 
-// TestSigCostFees pins the legacy v43 surcharges and the vFuture fees.
+// TestSigCostFees pins Falcon-1024's surcharge in v42 and v43 and every
+// scheme's surcharge in vFuture.
 func TestSigCostFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	fixed := config.Consensus[protocol.ConsensusV43]
+	unknown := protocol.SigScheme{'x', '1'}
+	for _, version := range []protocol.ConsensusVersion{protocol.ConsensusV42, protocol.ConsensusV43} {
+		proto := config.Consensus[version]
+		require.False(t, proto.SigCostPricingEnabled(), version)
+		require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024), version)
+		require.Zero(t, SigSchemeFeeContribution(proto, unknown), version)
+	}
+
 	future := config.Consensus[protocol.ConsensusFuture]
-	require.False(t, fixed.SigCostPricingEnabled())
 	require.True(t, future.SigCostPricingEnabled())
 	require.Equal(t, basics.Micros(100), future.PerByteTxnSurcharge)
 	require.Equal(t, basics.Micros(50), future.PerSigOpBudgetSurcharge)
 
 	// ML-DSA-44 exceeds the allowance by 3668 bytes and 1998 budget units.
 	// Its 366_800 + 99_900 micros round to 450_000.
-	covered := make(map[protocol.SigScheme]bool)
-	for _, tc := range []struct {
-		scheme            protocol.SigScheme
-		legacy, surcharge basics.Micros
-	}{
-		{protocol.SigSchemeFalcon1024, 2e6, 300_000},
-		{protocol.SigSchemeFalcon512, 1e6, 150_000},
-		{protocol.SigSchemeMLDSA44, 2e6, 450_000},
-		{protocol.SigSchemeMLDSA65, 3e6, 750_000},
-		{protocol.SigSchemeMLDSA87, 4e6, 1_100_000},
-		{protocol.SigSchemeEd25519, 0, 0},
-		{protocol.SigSchemeSecp256k1, 0, 50_000},
-		{protocol.SigSchemeSecp256r1, 0, 150_000},
-		{protocol.SigSchemeLogicSig, 0, 0},
-	} {
-		covered[tc.scheme] = true
-		require.Equal(t, tc.legacy, SigSchemeFeeContribution(fixed, tc.scheme), tc.scheme)
-		require.Equal(t, tc.surcharge, SigSchemeFeeContribution(future, tc.scheme), tc.scheme)
+	expected := map[protocol.SigScheme]basics.Micros{
+		protocol.SigSchemeFalcon1024: 300_000,
+		protocol.SigSchemeFalcon512:  150_000,
+		protocol.SigSchemeMLDSA44:    450_000,
+		protocol.SigSchemeMLDSA65:    750_000,
+		protocol.SigSchemeMLDSA87:    1_100_000,
+		protocol.SigSchemeEd25519:    0,
+		protocol.SigSchemeSecp256k1:  50_000,
+		protocol.SigSchemeSecp256r1:  150_000,
+		protocol.SigSchemeLogicSig:   0,
 	}
 	for scheme := range sigSchemes {
-		require.True(t, covered[scheme], "%s has no expected fee", scheme)
+		require.Contains(t, expected, scheme)
+		require.Equal(t, expected[scheme], SigSchemeFeeContribution(future, scheme), scheme)
 	}
 
-	unknown := protocol.SigScheme{'x', '1'}
-	require.Zero(t, SigSchemeFeeContribution(fixed, unknown))
 	require.Zero(t, SigSchemeFeeContribution(future, unknown))
 	_, ok := SigSchemeCost(unknown)
 	require.False(t, ok)
@@ -174,7 +172,7 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.Equal(t, SigCost{Bytes: 3829, OpBudget: 6082}, k1.Add(m4))
 	require.Equal(t, basics.Micros(600_000), SigCostFeeContribution(proto, k1.Add(m4)))
 
-	// Under fixed pricing the cost is not charged.
+	// v43's per-byte surcharge does not apply to signatures.
 	require.Zero(t, SigCostFeeContribution(config.Consensus[protocol.ConsensusV43], SigCost{Bytes: 1e6, OpBudget: 1e6}))
 }
 

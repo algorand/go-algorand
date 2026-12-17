@@ -652,8 +652,8 @@ type ConsensusParams struct {
 	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
 	// unit of verification budget above one plain Ed25519 signature. Each
 	// scheme has a fixed budget independent of message length and AVM pricing.
-	// Zero selects the legacy surcharge for each scheme and disables both
-	// the byte and verification charges for signatures.
+	// Zero disables both signature charges and preserves Falcon-1024's
+	// fixed surcharge of two minimum fees.
 	PerSigOpBudgetSurcharge basics.Micros
 
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
@@ -775,8 +775,8 @@ func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
 }
 
-// SigCostPricingEnabled reports whether a SaltedKeySig pays for the bytes and
-// opcode budget of its scheme rather than the scheme's fixed surcharge.
+// SigCostPricingEnabled reports whether a SaltedKeySig pays for its scheme's
+// bytes and verification budget.
 func (proto ConsensusParams) SigCostPricingEnabled() bool {
 	return proto.PerSigOpBudgetSurcharge != 0
 }
