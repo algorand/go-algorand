@@ -257,7 +257,7 @@ func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	t.Parallel()
 
 	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
-	policy := transactions.HybridPolicy{Version: 1, Threshold: 1, Members: []transactions.HybridMember{{Address: ed.Address}}}
+	policy := transactions.HybridPolicy{Threshold: 1, Members: []transactions.HybridMember{{Address: ed.Address}}}
 	pk, err := policy.Encode()
 	require.NoError(t, err)
 	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, pk)
@@ -275,9 +275,9 @@ func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	require.NoError(t, err)
 	tracer := &mocktracer.Tracer{}
 	eval.Tracer = tracer
-	eval.proto.MaxHybridBytes = 144
+	eval.proto.MaxHybridBytes = 143
 
-	// The second transaction needs 49 policy bytes and 96 signer bytes.
+	// The second transaction needs 48 policy bytes and 96 signer bytes.
 	// The first transaction's overpayment cannot buy another byte.
 	app := txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], Fee: 1_000_000, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
 	pay := txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: addrs[0], Fee: 0, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
@@ -301,7 +301,7 @@ func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	require.Empty(t, tracer.Events)
 	require.Empty(t, eval.block.Payset)
 
-	eval.proto.MaxHybridBytes = 145
+	eval.proto.MaxHybridBytes = 144
 	require.NoError(t, eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...))
 	require.Len(t, eval.block.Payset, 2)
 }

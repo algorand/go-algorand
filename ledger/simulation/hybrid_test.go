@@ -40,7 +40,7 @@ func TestHybridFees(t *testing.T) {
 	defer env.Close()
 
 	var keys [3]basics_testing.SaltedKeySigTestAccount
-	policy := transactions.HybridPolicy{Version: 1, Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
+	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
 	for i := range keys {
 		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), protocol.SigSchemeEd25519)
 		policy.Members[i].Address = keys[i].Address
@@ -89,13 +89,13 @@ func TestHybridFees(t *testing.T) {
 		*proof = sign(msg, 2)
 		result := simulate(stxn)
 		require.Empty(t, result.FailureMessage)
-		require.Equal(t, basics.Micros(1_111_800), result.GroupUsage)
+		require.Equal(t, basics.Micros(1_111_700), result.GroupUsage)
 		require.EqualValues(t, 1112, result.GroupFeesPaid.Raw)
 
 		*proof = sign(msg, 3)
 		result = simulate(stxn)
 		require.Contains(t, result.FailureMessage, "fees is less than")
-		require.Equal(t, basics.Micros(1_207_500), result.GroupUsage)
+		require.Equal(t, basics.Micros(1_207_400), result.GroupUsage)
 
 		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1)} {
 			*proof = invalid
@@ -127,7 +127,7 @@ int 1`,
 	group[0].SKsig = sign(group[0].Txn, 2)
 	result := simulate(group...)
 	require.Empty(t, result.FailureMessage)
-	require.Equal(t, basics.Micros(3_111_800), result.GroupUsage)
+	require.Equal(t, basics.Micros(3_111_700), result.GroupUsage)
 	require.EqualValues(t, 3112, result.GroupFeesPaid.Raw)
 	require.Len(t, result.Txns[1].Txn.EvalDelta.InnerTxns, 1)
 
