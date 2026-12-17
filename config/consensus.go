@@ -1710,13 +1710,14 @@ func initConsensusProtocols() {
 
 	Consensus[protocol.ConsensusVFnet5] = vFnet5
 
-	// vFnet6 is the vFuture preview on FNet, without RequireLogicSigArgAccess
+	// vFnet6 is the vFuture preview on FNet
 	vFnet6 := v43
 	vFnet6.ApprovedUpgrades = map[protocol.ConsensusVersion]uint64{}
 
 	vFnet6.LogicSigVersion = 14
 	vFnet6.EnableSigSchemeFalcon512 = true
 	vFnet6.EnableSigSchemeEd25519 = true
+	vFnet6.RequireLogicSigArgAccess = true
 	vFnet6.AllowGroupedHeartbeats = true
 
 	vFnet6.EnableSigSchemeLogicSig = true

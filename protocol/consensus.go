@@ -285,8 +285,7 @@ const ConsensusVFnet4 = ConsensusVersion("fnet4")
 const ConsensusVFnet5 = ConsensusVersion("fnet5")
 
 // ConsensusVFnet6 is the vFuture preview on AF's FNet, with the parameters
-// ConsensusFuture has on top of ConsensusV43, including TEAL v14, except
-// RequireLogicSigArgAccess.
+// ConsensusFuture has on top of ConsensusV43, including TEAL v14.
 const ConsensusVFnet6 = ConsensusVersion("fnet6")
 
 // !!! ********************* !!!
