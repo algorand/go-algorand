@@ -442,5 +442,8 @@ func testingenvWithOptions(t testing.TB, opts testEnvOptions) (*data.Ledger, []a
 		bal[raddr] = rbal
 	}
 
-	return ledger, roots, parts, tx, release
+	return ledger, roots, parts, tx, func() {
+		release()
+		ledger.Close()
+	}
 }
