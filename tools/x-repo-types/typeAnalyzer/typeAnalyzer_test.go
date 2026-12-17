@@ -214,12 +214,14 @@ func TestDiffErrors(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	testcases := []struct {
-		name           string
-		x              any
-		y              any
-		unreleased     map[string]bool
-		equal          bool
-		wantUnreleased []string
+		name            string
+		x               any
+		y               any
+		xUnreleased     map[string]bool
+		yUnreleased     map[string]bool
+		equal           bool
+		wantXUnreleased []string
+		wantYUnreleased []string
 	}{
 		{
 			name:  "basic equal",
@@ -327,26 +329,26 @@ func TestDiffErrors(t *testing.T) {
 			equal: true,
 		},
 		{
-			name:           "unreleased field missing from y",
-			x:              struct{ A, B int }{},
-			y:              struct{ A int }{},
-			unreleased:     map[string]bool{"B": true},
-			equal:          true,
-			wantUnreleased: []string{"B"},
+			name:            "unreleased field missing from y",
+			x:               struct{ A, B int }{},
+			y:               struct{ A int }{},
+			xUnreleased:     map[string]bool{"B": true},
+			equal:           true,
+			wantXUnreleased: []string{"B"},
 		},
 		{
-			name:       "unreleased field present in y",
-			x:          struct{ A, B int }{},
-			y:          struct{ A, B int }{},
-			unreleased: map[string]bool{"B": true},
-			equal:      true,
+			name:        "unreleased field present in y",
+			x:           struct{ A, B int }{},
+			y:           struct{ A, B int }{},
+			xUnreleased: map[string]bool{"B": true},
+			equal:       true,
 		},
 		{
-			name:       "unlisted field still required",
-			x:          struct{ A, B int }{},
-			y:          struct{ A int }{},
-			unreleased: map[string]bool{"C": true},
-			equal:      false,
+			name:        "unlisted field still required",
+			x:           struct{ A, B int }{},
+			y:           struct{ A int }{},
+			xUnreleased: map[string]bool{"C": true},
+			equal:       false,
 		},
 		{
 			name: "unreleased field does not hide a nested diff",
@@ -354,17 +356,43 @@ func TestDiffErrors(t *testing.T) {
 				A struct{ C int }
 				B int
 			}{},
-			y:              struct{ A struct{ D int } }{},
-			unreleased:     map[string]bool{"B": true},
-			equal:          false,
-			wantUnreleased: []string{"B"},
+			y:               struct{ A struct{ D int } }{},
+			xUnreleased:     map[string]bool{"B": true},
+			equal:           false,
+			wantXUnreleased: []string{"B"},
 		},
 		{
-			name:       "unreleased applies only at top level",
-			x:          struct{ A struct{ B, C int } }{},
-			y:          struct{ A struct{ C int } }{},
-			unreleased: map[string]bool{"B": true},
-			equal:      false,
+			name:        "unreleased applies only at top level",
+			x:           struct{ A struct{ B, C int } }{},
+			y:           struct{ A struct{ C int } }{},
+			xUnreleased: map[string]bool{"B": true},
+			equal:       false,
+		},
+		{
+			name:            "unreleased field missing from x",
+			x:               struct{ A int }{},
+			y:               struct{ A, B int }{},
+			yUnreleased:     map[string]bool{"B": true},
+			equal:           true,
+			wantYUnreleased: []string{"B"},
+		},
+		{
+			name:            "unreleased field renamed",
+			x:               struct{ A, B int }{},
+			y:               struct{ A, C int }{},
+			xUnreleased:     map[string]bool{"B": true},
+			yUnreleased:     map[string]bool{"C": true},
+			equal:           true,
+			wantXUnreleased: []string{"B"},
+			wantYUnreleased: []string{"C"},
+		},
+		{
+			name:            "rename of a field released in y",
+			x:               struct{ A, B int }{},
+			y:               struct{ A, C int }{},
+			xUnreleased:     map[string]bool{"B": true},
+			equal:           false,
+			wantXUnreleased: []string{"B"},
 		},
 	}
 
@@ -372,16 +400,22 @@ func TestDiffErrors(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			xRoot, yRoot, diff, err := StructDiff(tc.x, tc.y, nil, tc.unreleased)
+			xRoot, yRoot, diff, err := StructDiff(tc.x, tc.y, nil, tc.xUnreleased, tc.yUnreleased)
 			require.NoError(t, err)
 			require.Equal(t, tc.equal, diff.Empty(), "test case: %s, report: %s", tc.name, Report(xRoot, yRoot, diff))
-			var unreleased []string
-			if diff != nil {
-				for _, tgt := range diff.Unreleased {
-					unreleased = append(unreleased, tgt.ChildName.Name)
+			names := func(tgts []Target) []string {
+				var names []string
+				for _, tgt := range tgts {
+					names = append(names, tgt.ChildName.Name)
 				}
+				return names
 			}
-			require.Equal(t, tc.wantUnreleased, unreleased)
+			var xUnreleased, yUnreleased []string
+			if diff != nil {
+				xUnreleased, yUnreleased = names(diff.XUnreleased), names(diff.YUnreleased)
+			}
+			require.Equal(t, tc.wantXUnreleased, xUnreleased)
+			require.Equal(t, tc.wantYUnreleased, yUnreleased)
 		})
 	}
 }

@@ -37,10 +37,11 @@ var diffExclusions = map[string]bool{
 	`github.com/algorand/go-algorand/crypto :: "crypto.PublicKey" (array)`: true,
 }
 
-// xUnreleased names top-level fields of x that y may lack without failing the
-// diff, because no released version of x uses them yet. It is nil unless a
-// file run alongside this one (such as unreleased.go) sets it in an init().
-var xUnreleased map[string]bool
+// xUnreleased and yUnreleased name top-level fields of x (or y) that the other
+// type may lack without failing the diff, because no released version uses
+// them yet. They are nil unless a file run alongside this one (such as
+// unreleased.go) sets them in an init().
+var xUnreleased, yUnreleased map[string]bool
 
 // --------------- TYPE TREE DATA STRUCTURES --------------- //
 
@@ -140,9 +141,10 @@ type TargetPair struct {
 type Diff struct {
 	CommonPath   []TargetPair
 	Xdiff, Ydiff []Target
-	// Unreleased are top-level fields of X missing from Y that were allowed
-	// by StructDiff's unreleased set. They do not make the Diff non-Empty.
-	Unreleased []Target
+	// XUnreleased are top-level fields of X missing from Y that StructDiff's
+	// xUnreleased set allowed, and YUnreleased the reverse. They do not make
+	// the Diff non-Empty.
+	XUnreleased, YUnreleased []Target
 }
 
 // Empty reports whether there was any difference at all.
@@ -327,44 +329,61 @@ func (tgt *Target) Visit(actions ...func(Target)) {
 
 // StructDiff compares two structs by building their type tree and then
 // calling targetTreeDiff on the trees. Top-level fields of x named in
-// unreleased that y lacks are moved to the Diff's Unreleased list instead.
-func StructDiff(x, y any, exclusions, unreleased map[string]bool) (TypeNode, TypeNode, *Diff, error) {
+// xUnreleased that y lacks, and of y named in yUnreleased that x lacks, are
+// moved to the Diff's XUnreleased and YUnreleased lists instead.
+func StructDiff(x, y any, exclusions, xUnreleased, yUnreleased map[string]bool) (TypeNode, TypeNode, *Diff, error) {
 	xRoot, yRoot := MakeType(x), MakeType(y)
 	xRoot.Build()
 	yRoot.Build()
 
 	// Prune before diffing: targetTreeDiff only descends into children when
 	// the field sets match, so a missing unreleased field would otherwise hide
-	// differences further down.
-	var pruned []Target
-	if len(unreleased) > 0 && xRoot.IsStruct() {
-		inY := make(map[string]bool)
-		for _, tgt := range yRoot.Targets() {
-			inY[tgt.ChildName.SerializationInfo()] = true
-		}
-		var kept []ChildName
-		for _, tgt := range xRoot.Targets() {
-			if unreleased[tgt.ChildName.Name] && !inY[tgt.ChildName.SerializationInfo()] {
-				pruned = append(pruned, tgt)
-				delete(*xRoot.children, tgt.ChildName.String())
-				continue
-			}
-			kept = append(kept, tgt.ChildName)
-		}
-		xRoot.ChildNames = kept
-	}
+	// differences further down. Both field sets are taken before either side
+	// is pruned, so an unreleased field renamed on one side is allowed on both.
+	xFields, yFields := xRoot.fieldSet(), yRoot.fieldSet()
+	xPruned := xRoot.pruneUnreleased(xUnreleased, yFields)
+	yPruned := yRoot.pruneUnreleased(yUnreleased, xFields)
 
 	diff, err := targetTreeDiff(Target{TypeNode: xRoot}, Target{TypeNode: yRoot}, exclusions)
 	if err != nil {
 		return xRoot, yRoot, nil, err
 	}
-	if len(pruned) > 0 {
+	if len(xPruned) > 0 || len(yPruned) > 0 {
 		if diff == nil {
 			diff = &Diff{}
 		}
-		diff.Unreleased = pruned
+		diff.XUnreleased, diff.YUnreleased = xPruned, yPruned
 	}
 	return xRoot, yRoot, diff, nil
+}
+
+// fieldSet returns the serialization keys of t's top-level fields.
+func (t *TypeNode) fieldSet() map[string]bool {
+	fields := make(map[string]bool)
+	for _, tgt := range t.Targets() {
+		fields[tgt.ChildName.SerializationInfo()] = true
+	}
+	return fields
+}
+
+// pruneUnreleased removes the top-level fields of struct t that are named in
+// unreleased and absent from other, and returns them.
+func (t *TypeNode) pruneUnreleased(unreleased, other map[string]bool) []Target {
+	if len(unreleased) == 0 || !t.IsStruct() {
+		return nil
+	}
+	var pruned []Target
+	var kept []ChildName
+	for _, tgt := range t.Targets() {
+		if unreleased[tgt.ChildName.Name] && !other[tgt.ChildName.SerializationInfo()] {
+			pruned = append(pruned, tgt)
+			delete(*t.children, tgt.ChildName.String())
+			continue
+		}
+		kept = append(kept, tgt.ChildName)
+	}
+	t.ChildNames = kept
+	return pruned
 }
 
 // targetTreeDiff recursively computes a diff between two Target's x and y considering only data
@@ -513,19 +532,25 @@ SOURCE: 		%s
 `, i+1, &tgt.ChildName, &tgt.TypeNode))
 			}
 		}
-		if len(d.Unreleased) > 0 {
+		for _, u := range []struct {
+			from, to *TypeNode
+			fields   []Target
+		}{{&x, &y, d.XUnreleased}, {&y, &x, d.YUnreleased}} {
+			if len(u.fields) == 0 {
+				continue
+			}
 			sb.WriteString(`
 --------------------------------------------------------
 		UNRELEASED (allowed to differ)
 --------------------------------------------------------
 EXISTS IN:	 	`)
-			sb.WriteString(fmt.Sprintf("%q", &x))
+			fmt.Fprintf(&sb, "%q", u.from)
 			sb.WriteString(`
 MISSING FROM:		`)
-			sb.WriteString(fmt.Sprintf("%q", &y))
-			sb.WriteString(fmt.Sprintf("\n%d FIELDS TOTAL:\n", len(d.Unreleased)))
-			for i, tgt := range d.Unreleased {
-				sb.WriteString(fmt.Sprintf("(%d) %s\n", i+1, &tgt.ChildName))
+			fmt.Fprintf(&sb, "%q", u.to)
+			fmt.Fprintf(&sb, "\n%d FIELDS TOTAL:\n", len(u.fields))
+			for i, tgt := range u.fields {
+				fmt.Fprintf(&sb, "(%d) %s\n", i+1, &tgt.ChildName)
 			}
 		}
 	}

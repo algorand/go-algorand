@@ -14,9 +14,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
 
-// The ignore tag keeps go-algorand/config out of this module's go.mod. xrt.go
-// runs this file alongside main.go and typeAnalyzer.go only when comparing
-// config.ConsensusParams, after go-getting config's dependencies.
+// The ignore tag keeps go-algorand/config and the SDK's config out of this
+// module's go.mod. xrt.go runs this file alongside main.go and typeAnalyzer.go
+// only when comparing config.ConsensusParams with the SDK's, after go-getting
+// both packages' dependencies.
 
 //go:build ignore
 
@@ -25,27 +26,36 @@ package main
 import (
 	"reflect"
 
+	sdkprotocol "github.com/algorand/go-algorand-sdk/v2/protocol"
+	sdkconfig "github.com/algorand/go-algorand-sdk/v2/protocol/config"
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/protocol"
 )
 
-// A ConsensusParams field that only vFuture sets is unreleased, so the SDK
-// need not carry it yet. It becomes required when a numbered version sets it,
+func init() {
+	xUnreleased = unreleasedFields(reflect.ValueOf(config.Consensus), string(protocol.ConsensusFuture))
+	yUnreleased = unreleasedFields(reflect.ValueOf(sdkconfig.Consensus), string(sdkprotocol.ConsensusFuture))
+}
+
+// unreleasedFields returns the ConsensusParams fields that only vFuture sets in
+// consensus, a map from version to ConsensusParams. Such a field need not exist
+// in the other repo yet; it becomes required when a numbered version sets it,
 // normally when vFuture is promoted. Only top-level fields are considered: a
 // new field inside an existing struct such as Payouts is still required.
-func init() {
-	xUnreleased = make(map[string]bool)
-	t := reflect.TypeOf(config.ConsensusParams{})
+func unreleasedFields(consensus reflect.Value, future string) map[string]bool {
+	unreleased := make(map[string]bool)
+	t := consensus.Type().Elem()
 	for i := range t.NumField() {
 		released := false
-		for v, params := range config.Consensus {
-			if v != protocol.ConsensusFuture && !reflect.ValueOf(params).Field(i).IsZero() {
+		for iter := consensus.MapRange(); iter.Next(); {
+			if iter.Key().String() != future && !iter.Value().Field(i).IsZero() {
 				released = true
 				break
 			}
 		}
 		if !released {
-			xUnreleased[t.Field(i).Name] = true
+			unreleased[t.Field(i).Name] = true
 		}
 	}
+	return unreleased
 }

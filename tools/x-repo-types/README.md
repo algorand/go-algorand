@@ -53,7 +53,8 @@ as an element in the set `diffExclusions` of `typeAnalyzer/typeAnalyzer.go`.
 
 ### Unreleased consensus parameters
 
-When comparing `config.ConsensusParams`, a field that only `vFuture` sets may be missing from the other
-repo: the report lists it as `UNRELEASED` and CI shows a warning, but the comparison passes. Once a numbered
+When comparing `config.ConsensusParams` with the SDK's, a field that only `vFuture` sets, in either repo, may
+be missing from the other repo: the report lists it as `UNRELEASED` and CI shows a warning, but the comparison
+passes. This also covers renaming such a field in one repo. Once a numbered
 consensus version sets the field (usually when `vFuture` is promoted), it is required like any other field.
 `typeAnalyzer/unreleased.go` computes this set and is only run for that comparison.
