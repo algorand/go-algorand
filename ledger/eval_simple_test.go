@@ -219,6 +219,46 @@ func TestBlockEvaluator(t *testing.T) {
 	require.Equal(t, bal2new.MicroAlgos.Raw, bal2.MicroAlgos.Raw-minFee.Raw)
 }
 
+func TestFeeSinkSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// Make the first app the fee sink so it can issue inner transactions from that address.
+	gen, addrs, _ := ledgertesting.NewTestGenesis()
+	gen.FeeSink = basics.AppIndex(1001).Address()
+	ledgertesting.TestConsensusRange(t, 39, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, gen, cv, cfg)
+		defer dl.Close()
+
+		app := dl.fundedApp(addrs[0], 1_000_000, main(`
+			itxn_begin
+			int acfg; itxn_field TypeEnum
+			int 1;    itxn_field ConfigAssetTotal
+			itxn_submit
+		`))
+		require.Equal(t, gen.FeeSink, app.Address())
+
+		create := &txntest.Txn{Type: "acfg", Sender: gen.FeeSink, AssetParams: basics.AssetParams{Total: 1}}
+		call := &txntest.Txn{Type: "appl", Sender: addrs[0], ApplicationID: app}
+		if ver <= 43 {
+			dl.txn(create)
+			dl.txn(call)
+		} else {
+			dl.txn(create, "transaction from fee sink")
+			dl.txn(call, "transaction from fee sink")
+		}
+		create.Sender = gen.RewardsPool
+		dl.txn(create, "transaction from incentive pool")
+
+		pay := &txntest.Txn{Type: "pay", Sender: gen.FeeSink, Receiver: gen.RewardsPool, Amount: 1}
+		if ver < 40 {
+			dl.txn(pay)
+		} else {
+			dl.txn(pay, "cannot spend from fee sink")
+		}
+	})
+}
+
 func TestSpecialAddressRewardsAndPayout(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

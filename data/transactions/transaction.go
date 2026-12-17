@@ -499,7 +499,7 @@ func (tx Transaction) WellFormed(spec SpecialAddresses, proto config.ConsensusPa
 	if tx.Sender == spec.RewardsPool {
 		return fmt.Errorf("transaction from incentive pool is invalid")
 	}
-	if proto.DisallowSpecialAddressAuth && tx.Sender == spec.FeeSink {
+	if proto.DisallowFeeSinkSender && tx.Sender == spec.FeeSink {
 		return fmt.Errorf("transaction from fee sink is invalid")
 	}
 	if tx.Sender.IsZero() {
