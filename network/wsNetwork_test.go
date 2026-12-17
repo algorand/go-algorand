@@ -493,13 +493,22 @@ func TestWebsocketProposalPayloadCompression(t *testing.T) {
 			netB.phonebook.ReplacePeerList([]string{addrA}, "default", phonebook.RelayRole)
 			netB.Start()
 			defer netStop(t, netB, "B")
+			// zstdCompressMsg compresses only messages that compression makes shorter
 			messages := [][]byte{
-				[]byte("foo"),
-				[]byte("bar"),
+				[]byte(strings.Repeat("foo", 16)),
+				[]byte(strings.Repeat("bar", 16)),
 			}
 			matcher := newMessageMatcher(t, messages)
 			counterDone := matcher.done
-			netB.RegisterHandlers([]TaggedMessageHandler{{Tag: protocol.ProposalPayloadTag, MessageHandler: matcher}})
+			// Proposal payloads reach the handler still compressed.
+			inflate := HandlerFunc(func(msg IncomingMessage) OutgoingMessage {
+				require.Equal(t, zstdCompressionMagic[:], msg.Data[:len(zstdCompressionMagic)])
+				data, err := DecompressProposal(msg.Data)
+				require.NoError(t, err)
+				msg.Data = data
+				return matcher.Handle(msg)
+			})
+			netB.RegisterHandlers([]TaggedMessageHandler{{Tag: protocol.ProposalPayloadTag, MessageHandler: inflate}})
 
 			readyTimeout := time.NewTimer(2 * time.Second)
 			waitReady(t, netA, readyTimeout.C)
@@ -560,13 +569,13 @@ func TestWebsocketVoteCompression(t *testing.T) {
 			netB.Start()
 			defer netStop(t, netB, "B")
 
-			// ps is empty, so this is a valid vote
+			// ps is omitted (always-zero legacy field), so this is a valid vote
 			vote1 := map[string]any{
 				"cred": map[string]any{"pf": crypto.VrfProof{1}},
 				"r":    map[string]any{"rnd": uint64(2), "snd": [32]byte{3}},
 				"sig": map[string]any{
 					"p": [32]byte{4}, "p1s": [64]byte{5}, "p2": [32]byte{6},
-					"p2s": [64]byte{7}, "ps": [64]byte{}, "s": [64]byte{9},
+					"p2s": [64]byte{7}, "s": [64]byte{9},
 				},
 			}
 			// ps is not empty: vpack compression will fail, but it will still be sent through
@@ -895,6 +904,7 @@ func (nc *nopConn) WriteMessage(int, []byte) error              { return nil }
 func (nc *nopConn) WriteControl(int, []byte, time.Time) error   { return nil }
 func (nc *nopConn) CloseWithMessage([]byte, time.Time) error    { return nil }
 func (nc *nopConn) SetReadLimit(limit int64)                    {}
+func (nc *nopConn) SetReadDeadline(time.Time) error             { return nil }
 func (nc *nopConn) CloseWithoutFlush() error                    { return nil }
 func (nc *nopConn) SetPingHandler(h func(appData string) error) {}
 func (nc *nopConn) SetPongHandler(h func(appData string) error) {}
@@ -1214,7 +1224,9 @@ func TestDupFilter(t *testing.T) {
 	defer netStop(t, netB, "B")
 	counter := &messageCounterHandler{t: t, limit: 1, done: make(chan struct{})}
 	netB.RegisterHandlers([]TaggedMessageHandler{{Tag: protocol.AgreementVoteTag, MessageHandler: counter}})
-	debugTag2 := protocol.ProposalPayloadTag
+	// A large tag the network sends filter messages for as its messages
+	// arrive. Proposal payloads are not one: Relay sends theirs.
+	debugTag2 := protocol.VoteBundleTag
 	counter2 := &messageCounterHandler{t: t, limit: 1, done: make(chan struct{})}
 	netB.RegisterHandlers([]TaggedMessageHandler{{Tag: debugTag2, MessageHandler: counter2}})
 
@@ -3673,10 +3685,17 @@ func testWebsocketDisconnection(t *testing.T, disconnectFunc func(wn *WebsocketN
 	netB.Start()
 	defer netStop(t, netB, "B")
 
+	// Proposal payloads reach the handler still compressed.
+	firstByte := func(msg IncomingMessage) byte {
+		data, err := DecompressProposal(msg.Data)
+		assert.NoError(t, err)
+		return data[0]
+	}
+
 	msgHandlerA := func(msg IncomingMessage) (out OutgoingMessage) {
 		// if we received a message, send a message back.
-		if msg.Data[0]%10 == 2 {
-			netA.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{msg.Data[0] + 8}, true, nil)
+		if b := firstByte(msg); b%10 == 2 {
+			netA.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{b + 8}, true, nil)
 		}
 		return
 	}
@@ -3688,8 +3707,9 @@ func testWebsocketDisconnection(t *testing.T, disconnectFunc func(wn *WebsocketN
 			disconnectFunc(netB, &out)
 		} else {
 			// if we received a message, send a message back.
-			netB.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{msg.Data[0] + 1}, true, nil)
-			netB.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{msg.Data[0] + 2}, true, nil)
+			b := firstByte(msg)
+			netB.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{b + 1}, true, nil)
+			netB.Broadcast(context.Background(), protocol.ProposalPayloadTag, []byte{b + 2}, true, nil)
 		}
 		return
 	}
@@ -3934,12 +3954,12 @@ func TestPreparePeerData(t *testing.T) {
 		"r":    map[string]any{"rnd": uint64(1), "snd": [32]byte{}},
 		"sig": map[string]any{
 			"p": [32]byte{}, "p1s": [64]byte{}, "p2": [32]byte{},
-			"p2s": [64]byte{}, "ps": [64]byte{}, "s": [64]byte{},
+			"p2s": [64]byte{}, "s": [64]byte{},
 		},
 	}
 	reqs := []broadcastRequest{
 		{tag: protocol.AgreementVoteTag, data: protocol.EncodeReflect(vote)},
-		{tag: protocol.ProposalPayloadTag, data: []byte("data")},
+		{tag: protocol.ProposalPayloadTag, data: []byte(strings.Repeat("data", 16))},
 		{tag: protocol.TxnTag, data: []byte("txn")},
 		{tag: protocol.StateProofSigTag, data: []byte("stateproof")},
 	}
@@ -4789,6 +4809,71 @@ func TestSendMessageCallbackDrain(t *testing.T) {
 	)
 }
 
+// TestRespondSendQueueFull checks that Respond on a peer whose bulk send queue is full returns
+// errSendQFull without waiting for room, calls OnRelease, and leaves the queue as it was.
+func TestRespondSendQueueFull(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	const queueLen = 4
+	// the peer is not started, so no write loop takes messages from its queue
+	destPeer := wsPeer{
+		closing:            make(chan struct{}),
+		sendBufferHighPrio: make(chan sendMessage, queueLen),
+		sendBufferBulk:     make(chan sendMessage, queueLen),
+		conn:               &nopConnSingleton,
+	}
+
+	var released atomic.Int32
+	reqMsg := IncomingMessage{Sender: &destPeer, Tag: protocol.UniEnsBlockReqTag}
+	outMsg := OutgoingMessage{OnRelease: func() { released.Add(1) }, Topics: Topics{MakeTopic("val", []byte("blah"))}}
+
+	for range queueLen {
+		require.NoError(t, destPeer.Respond(context.Background(), reqMsg, outMsg))
+	}
+	require.Len(t, destPeer.sendBufferBulk, queueLen)
+	require.Zero(t, released.Load())
+
+	// the deadline ends the test instead of hanging if Respond waits for room
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := destPeer.Respond(ctx, reqMsg, outMsg)
+	require.ErrorIs(t, err, errSendQFull)
+	require.Less(t, time.Since(start), time.Second)
+	require.Len(t, destPeer.sendBufferBulk, queueLen)
+	require.EqualValues(t, 1, released.Load())
+}
+
+// TestRespondAfterClose checks that Respond on a peer that Close has already drained calls
+// OnRelease exactly once for every response and leaves nothing in the send queue.
+func TestRespondAfterClose(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// the peer is not started, so no write loop takes messages from its queue
+	destPeer := wsPeer{
+		closing:            make(chan struct{}),
+		sendBufferHighPrio: make(chan sendMessage, sendBufferLength),
+		sendBufferBulk:     make(chan sendMessage, sendBufferLength),
+		conn:               &nopConnSingleton,
+	}
+	destPeer.log = logging.TestingLog(t)
+	destPeer.Close(time.Now().Add(time.Second))
+
+	// With the queue empty and wp.closing closed, both the send and the closing case of the
+	// select in Respond are ready, and Go picks one at random for each response.
+	const responses = 100
+	var released atomic.Int32
+	reqMsg := IncomingMessage{Sender: &destPeer, Tag: protocol.UniEnsBlockReqTag}
+	outMsg := OutgoingMessage{OnRelease: func() { released.Add(1) }, Topics: Topics{MakeTopic("val", []byte("blah"))}}
+	for range responses {
+		require.NoError(t, destPeer.Respond(context.Background(), reqMsg, outMsg))
+	}
+	require.EqualValues(t, responses, released.Load())
+	require.Empty(t, destPeer.sendBufferBulk)
+}
+
 // TestWsNetworkPhonebookMix ensures p2p addresses are not added into wsNetwork via phonebook
 func TestWsNetworkPhonebookMix(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -4894,9 +4979,19 @@ func TestWebsocketNetworkHTTPClient(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode) // no such handler
 
-	resp, err = c.Do(&http.Request{URL: &url.URL{Path: "/v1/" + genesisID + "/gossip"}})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusPreconditionFailed, resp.StatusCode) // not enough ws peer headers
+	wantBody := fmt.Sprintf("unsupported protocol version (server supports %v)", netA.supportedProtocolVersions)
+	for _, header := range []http.Header{
+		nil,
+		{ProtocolVersionHeader: {"unknown-peer-version"}},
+	} {
+		resp, err = c.Do(&http.Request{URL: &url.URL{Path: "/v1/" + genesisID + "/gossip"}, Header: header})
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusPreconditionFailed, resp.StatusCode)
+		require.Equal(t, wantBody, string(body))
+	}
 
 	_, err = netB.GetHTTPClient("invalid")
 	require.ErrorContains(t, err, `could not parse a host from url`)
@@ -5280,4 +5375,99 @@ func TestWebsocketPeerSweep(t *testing.T) {
 			require.Equal(t, !admitted, wn.identityTracker.setIdentity(&wsPeer{identity: late.identity}))
 		})
 	}
+}
+
+// TestHTTPRequestBodyReadTimeout checks that ReadTimeout applies to the request body.
+func TestHTTPRequestBodyReadTimeout(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	netA := makeTestWebsocketNode(t)
+	require.Equal(t, httpServerReadTimeout, netA.server.ReadTimeout)
+	netA.server.ReadTimeout = 200 * time.Millisecond
+	netA.Start()
+	defer netStop(t, netA, "A")
+
+	addrA, postListen := netA.Address()
+	require.True(t, postListen)
+	parsedA, err := url.Parse(addrA)
+	require.NoError(t, err)
+
+	conn, err := net.Dial("tcp", parsedA.Host)
+	require.NoError(t, err)
+	defer conn.Close()
+	// the body is not sent
+	_, err = conn.Write([]byte("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n"))
+	require.NoError(t, err)
+
+	// ReadAll returns without an error only if the server closes the connection before the deadline
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	response, err := io.ReadAll(conn)
+	require.NoError(t, err)
+	require.Contains(t, string(response), "HTTP/1.1 404 Not Found")
+	require.Contains(t, string(response), "Connection: close")
+}
+
+// TestIncomingConnectionLimitsCountPending checks that checkIncomingConnectionLimits counts the
+// connections it admitted until addPeer registers them or they are released, per host and in total.
+func TestIncomingConnectionLimitsCountPending(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	conf := defaultConfig
+	conf.MaxConnectionsPerIP = 2
+	conf.IncomingConnectionsLimit = 3
+	wn := makeTestWebsocketNodeWithConfig(t, conf)
+	defer wn.ctxCancel()
+	wn.ready.Store(1)
+	check := func(host string) int {
+		return wn.checkIncomingConnectionLimits(httptest.NewRecorder(), nil, host, "", "")
+	}
+	release := func(host string) {
+		wn.peersLock.Lock()
+		defer wn.peersLock.Unlock()
+		wn.releaseIncomingConnectionLocked(host)
+	}
+	addPeer := func(host string, outgoing bool) {
+		p := &wsPeer{
+			wsPeerCore: makePeerCore(context.Background(), wn, logging.TestingLog(t), nil, "test", nil, host),
+			conn:       &idleConn{closed: make(chan struct{})},
+			outgoing:   outgoing,
+		}
+		require.Equal(t, peerAdmitted, wn.addPeer(p))
+		t.Cleanup(func() { p.CloseAndWait(time.Now()) })
+	}
+
+	require.Equal(t, http.StatusOK, check("10.0.0.1"))
+	require.Equal(t, http.StatusOK, check("10.0.0.1"))
+	require.Equal(t, http.StatusServiceUnavailable, check("10.0.0.1"))
+	require.Equal(t, http.StatusOK, check("10.0.0.2"))
+	require.Equal(t, http.StatusServiceUnavailable, check("10.0.0.3"))
+	require.Equal(t, map[string]int{"10.0.0.1": 2, "10.0.0.2": 1}, wn.incomingPending)
+	require.Equal(t, 3, wn.incomingPendingTotal)
+
+	// addPeer moves a connection from incomingPending to wn.peers
+	addPeer("10.0.0.1", false)
+	require.Equal(t, map[string]int{"10.0.0.1": 1, "10.0.0.2": 1}, wn.incomingPending)
+	require.Equal(t, 2, wn.incomingPendingTotal)
+	require.Equal(t, http.StatusServiceUnavailable, check("10.0.0.1"))
+	require.Equal(t, http.StatusServiceUnavailable, check("10.0.0.3"))
+
+	// a released connection no longer counts
+	release("10.0.0.2")
+	require.Equal(t, http.StatusOK, check("10.0.0.3"))
+	release("10.0.0.1")
+	release("10.0.0.3")
+	require.Empty(t, wn.incomingPending)
+	require.Zero(t, wn.incomingPendingTotal)
+
+	// releasing a host with nothing pending changes nothing
+	release("10.0.0.4")
+	addPeer("10.0.0.4", false)
+	require.Empty(t, wn.incomingPending)
+	require.Zero(t, wn.incomingPendingTotal)
+
+	// outgoing peers do not count against IncomingConnectionsLimit
+	addPeer("", true)
+	require.Equal(t, http.StatusOK, check("10.0.0.5"))
+	require.Equal(t, http.StatusServiceUnavailable, check("10.0.0.6"))
 }

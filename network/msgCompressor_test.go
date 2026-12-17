@@ -17,6 +17,7 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -42,7 +43,7 @@ var (
 		"r":    map[string]any{"rnd": uint64(2), "snd": [32]byte{3}},
 		"sig": map[string]any{
 			"p": [32]byte{4}, "p1s": [64]byte{5}, "p2": [32]byte{6},
-			"p2s": [64]byte{7}, "ps": [64]byte{}, "s": [64]byte{9},
+			"p2s": [64]byte{7}, "s": [64]byte{9},
 		},
 	}
 	sampleVote2 = map[string]any{
@@ -50,7 +51,7 @@ var (
 		"r":    map[string]any{"rnd": uint64(3), "snd": [32]byte{4}},
 		"sig": map[string]any{
 			"p": [32]byte{5}, "p1s": [64]byte{6}, "p2": [32]byte{7},
-			"p2s": [64]byte{8}, "ps": [64]byte{}, "s": [64]byte{10},
+			"p2s": [64]byte{8}, "s": [64]byte{10},
 		},
 	}
 	sampleVote3 = map[string]any{
@@ -58,7 +59,7 @@ var (
 		"r":    map[string]any{"rnd": uint64(4), "snd": [32]byte{5}},
 		"sig": map[string]any{
 			"p": [32]byte{6}, "p1s": [64]byte{7}, "p2": [32]byte{8},
-			"p2s": [64]byte{9}, "ps": [64]byte{}, "s": [64]byte{11},
+			"p2s": [64]byte{9}, "s": [64]byte{11},
 		},
 	}
 )
@@ -70,8 +71,7 @@ func TestZstdDecompress(t *testing.T) {
 	msg := []byte(strings.Repeat("1", 2048))
 	compressed, err := zstd.Compress(nil, msg)
 	require.NoError(t, err)
-	d := zstdProposalDecompressor{}
-	decompressed, err := d.convert(compressed)
+	decompressed, err := DecompressProposal(compressed)
 	require.NoError(t, err)
 	require.Equal(t, msg, decompressed)
 
@@ -79,8 +79,8 @@ func TestZstdDecompress(t *testing.T) {
 	msg = []byte(strings.Repeat("1", MaxDecompressedMessageSize+10))
 	compressed, err = zstd.Compress(nil, msg)
 	require.NoError(t, err)
-	decompressed, err = d.convert(compressed)
-	require.ErrorContains(t, err, `proposal data is too large: 5250628`)
+	decompressed, err = DecompressProposal(compressed)
+	require.ErrorContains(t, err, `Destination buffer is too small`)
 	require.Nil(t, decompressed)
 }
 
@@ -88,13 +88,12 @@ func TestZstdCompressMsg(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	ppt := len(protocol.ProposalPayloadTag)
-	data := []byte("data")
+	data := bytes.Repeat([]byte("data"), 16)
 	comp, msg := zstdCompressMsg([]byte(protocol.ProposalPayloadTag), data)
 	require.Empty(t, msg)
 	require.Equal(t, []byte(protocol.ProposalPayloadTag), comp[:ppt])
 	require.Equal(t, zstdCompressionMagic[:], comp[ppt:ppt+len(zstdCompressionMagic)])
-	d := zstdProposalDecompressor{}
-	decompressed, err := d.convert(comp[ppt:])
+	decompressed, err := DecompressProposal(comp[ppt:])
 	require.NoError(t, err)
 	require.Equal(t, data, decompressed)
 }
@@ -113,7 +112,6 @@ func TestWsPeerMsgDataConverterConvert(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	c := wsPeerMsgCodec{}
-	c.ppdec = zstdProposalDecompressor{}
 	tag := protocol.AgreementVoteTag
 	data := []byte("data")
 
@@ -121,24 +119,20 @@ func TestWsPeerMsgDataConverterConvert(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data, r)
 
+	// Proposal payloads are passed on as they arrived, compressed or not;
+	// their handler calls DecompressProposal.
 	tag = protocol.ProposalPayloadTag
 	l := converterTestLogger{}
 	c.log = &l
-	c.ppdec = zstdProposalDecompressor{}
 	r, err = c.decompress(tag, data)
 	require.NoError(t, err)
 	require.Equal(t, data, r)
-	require.Equal(t, 1, l.warnMsgCount)
-
-	l = converterTestLogger{}
-	c.log = &l
 
 	comp, err := zstd.Compress(nil, data)
 	require.NoError(t, err)
-
 	r, err = c.decompress(tag, comp)
 	require.NoError(t, err)
-	require.Equal(t, data, r)
+	require.Equal(t, comp, r)
 	require.Equal(t, 0, l.warnMsgCount)
 }
 

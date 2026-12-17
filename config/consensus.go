@@ -629,6 +629,26 @@ type ConsensusParams struct {
 	// ed scheme's salted-address profile.
 	EnableSigSchemeEd25519 bool
 
+	// EnableSigSchemeMLDSA44 enables ML-DSA-44 transaction authorization for
+	// the m4 scheme.
+	EnableSigSchemeMLDSA44 bool
+
+	// EnableSigSchemeMLDSA65 enables ML-DSA-65 transaction authorization for
+	// the m6 scheme.
+	EnableSigSchemeMLDSA65 bool
+
+	// EnableSigSchemeMLDSA87 enables ML-DSA-87 transaction authorization for
+	// the m8 scheme.
+	EnableSigSchemeMLDSA87 bool
+
+	// EnableSigSchemeSecp256k1 enables ECDSA secp256k1 transaction
+	// authorization for the k1 scheme.
+	EnableSigSchemeSecp256k1 bool
+
+	// EnableSigSchemeSecp256r1 enables ECDSA secp256r1 transaction
+	// authorization for the r1 scheme.
+	EnableSigSchemeSecp256r1 bool
+
 	// EnableSigSchemeLogicSig enables transaction authorization by a LogicSig
 	// carried in a SaltedKeySig under the ls scheme, whose address commits to the
 	// program and a salt. Unlike the LogicSig in SignedTxn.Lsig, such an account
@@ -651,6 +671,13 @@ type ConsensusParams struct {
 	// for global state and extra pages of apps it neither created nor opted
 	// into.
 	CloseRequiresBaseMinBalance bool
+
+	// DiscardFailedInnerClearStateDelta empties the EvalDelta of an inner
+	// ClearState call whose ClearStateProgram fails or rejects, as it always
+	// has been for a top-level call. Without it, the inner transaction's
+	// ApplyData keeps the state changes and logs the program noted before
+	// failing, though none of them took effect.
+	DiscardFailedInnerClearStateDelta bool
 }
 
 // ProposerPayoutRules puts several related consensus parameters in one place. The same
@@ -701,6 +728,12 @@ type ProposerPayoutRules struct {
 	// the account address. An online account will be challenged about once
 	// every interval*2^bits rounds.
 	ChallengeBits int
+
+	// SuspendIneligible makes every online account subject to suspension for
+	// absenteeism or a failed challenge, and lets a challenged account
+	// heartbeat without a fee, whether or not it is IncentiveEligible. Without
+	// it, only IncentiveEligible accounts are.
+	SuspendIneligible bool
 }
 
 // BonusPlan describes how the "extra" proposer payouts are to be made.  It
@@ -1589,8 +1622,17 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeEd25519 = true
 	vFuture.RequireLogicSigArgAccess = true
 	vFuture.AllowGroupedHeartbeats = true
+	vFuture.Payouts.SuspendIneligible = true
 
 	vFuture.EnableSigSchemeLogicSig = true
+	vFuture.DiscardFailedInnerClearStateDelta = true
+
+	vFuture.EnableSigSchemeMLDSA44 = true
+	vFuture.EnableSigSchemeMLDSA65 = true
+	vFuture.EnableSigSchemeMLDSA87 = true
+
+	vFuture.EnableSigSchemeSecp256k1 = true
+	vFuture.EnableSigSchemeSecp256r1 = true
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 
