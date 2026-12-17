@@ -19,7 +19,9 @@ package node
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
@@ -27,12 +29,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/agreement"
+	"github.com/algorand/go-algorand/catchup"
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/data/account"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/txntest"
+	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/ledger/simulation"
 	"github.com/algorand/go-algorand/logging"
 	"github.com/algorand/go-algorand/protocol"
@@ -149,17 +153,101 @@ func TestDevModeWarning(t *testing.T) {
 	require.Contains(t, foundEntry.Message, "Follower running on a devMode network. Must submit txns to a different node.")
 }
 
+func startCatchpointTestFollower(t *testing.T) *AlgorandFollowerNode {
+	t.Helper()
+	cfg := config.GetDefaultLocal()
+	cfg.EnableFollowMode = true
+	cfg.DisableNetworking = true
+	node, err := MakeFollower(logging.TestingLog(t), t.TempDir(), cfg, nil, followNodeDefaultGenesis())
+	require.NoError(t, err)
+	t.Cleanup(node.ledger.Close)
+	require.NoError(t, node.Start())
+	t.Cleanup(node.Stop)
+	return node
+}
+
+func TestFollowerCatchpointAbortBeforeModeChange(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	node := startCatchpointTestFollower(t)
+
+	// StartCatchup registered a service, but its first stage failed before suspending the follower.
+	syncRound := basics.Round(10000)
+	require.NoError(t, node.SetSyncRound(syncRound))
+	node.mu.Lock()
+	node.catchpointCatchupService = &catchup.CatchpointCatchupService{}
+	ctx := node.ctx
+	node.mu.Unlock()
+
+	require.Same(t, ctx, <-node.SetCatchpointCatchupMode(false))
+	require.Nil(t, node.catchpointCatchupService)
+	require.Equal(t, syncRound, node.GetSyncRound())
+}
+
+func TestFollowerStopAllowsStatusDuringCatchpointCleanup(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	cfg := config.GetDefaultLocal()
+	cfg.EnableFollowMode = true
+	cfg.DisableNetworking = true
+	node, err := MakeFollower(logging.TestingLog(t), t.TempDir(), cfg, nil, followNodeDefaultGenesis())
+	require.NoError(t, err)
+	defer node.ledger.Close()
+	require.NoError(t, node.Start())
+	label := "10000#" + strings.Repeat("A", 52)
+	a := &blockedCatchpointReset{
+		CatchpointCatchupAccessor: ledger.MakeCatchpointCatchupAccessor(node.ledger.Ledger, node.log),
+		entered:                   make(chan struct{}),
+		release:                   make(chan struct{}),
+	}
+	require.NoError(t, a.SetLabel(t.Context(), label))
+	require.NoError(t, a.SetState(t.Context(), ledger.CatchpointCatchupStateLedgerDownload))
+	cs, err := catchup.MakeResumedCatchpointCatchupService(t.Context(), node, node.log, node.net, a, cfg)
+	require.NoError(t, err)
+	node.mu.Lock()
+	node.catchpointCatchupService = cs
+	require.NoError(t, cs.Start(node.ctx))
+	node.mu.Unlock()
+
+	require.NoError(t, node.AbortCatchup(label))
+	<-a.entered
+	stopped := make(chan struct{})
+	go func() {
+		node.Stop()
+		close(stopped)
+	}()
+	<-node.ctx.Done()
+	statusDone := make(chan error, 1)
+	go func() {
+		_, err := node.Status()
+		statusDone <- err
+	}()
+	select {
+	case err := <-statusDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Error("Status blocked during catchpoint cleanup")
+	}
+	require.ErrorIs(t, node.StartCatchup(label), context.Canceled)
+	require.ErrorIs(t, node.AbortCatchup(label), context.Canceled)
+	close(a.release)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not finish after catchpoint cleanup")
+	}
+}
+
 func TestFastCatchupResume(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
-	node := setupFollowNode(t)
-	node.ctx = context.Background()
+	node := startCatchpointTestFollower(t)
 
 	// Initialize sync round to a future round.
 	syncRound := basics.Round(10000)
-	node.SetSyncRound(syncRound)
+	require.NoError(t, node.SetSyncRound(syncRound))
 	require.Equal(t, syncRound, node.GetSyncRound())
 
+	<-node.SetCatchpointCatchupMode(true)
 	// Force catchpoint catchup mode to end, this should set the sync round to the current ledger round (0).
 	out := node.SetCatchpointCatchupMode(false)
 	<-out
