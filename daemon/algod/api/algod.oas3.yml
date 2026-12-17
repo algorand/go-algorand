@@ -3588,6 +3588,12 @@
           "A multisignature of the program. Consensus no longer accepts it; lmsig replaces it.",
           "A multisignature of the program and the multisig address, so that it cannot delegate another address with the same members.",
           "A salted-key signature of the program and the delegating address."
+        ],
+        "x-enum-varnames": [
+          "Sig",
+          "Msig",
+          "Lmsig",
+          "SaltedKeySig"
         ]
       },
       "LogicSignature": {
@@ -5293,6 +5299,12 @@
           "A multisignature.",
           "A logic signature.",
           "A salted-key signature, which is tagged with its signature scheme."
+        ],
+        "x-enum-varnames": [
+          "Sig",
+          "Msig",
+          "Lsig",
+          "SaltedKeySig"
         ]
       },
       "SignedTransaction": {
