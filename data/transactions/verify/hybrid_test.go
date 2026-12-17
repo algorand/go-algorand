@@ -43,7 +43,7 @@ func TestHybridTransactions(t *testing.T) {
 	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 1, protocol.SigSchemeEd25519)
 	f1Signer, f1Addr, f1 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeFalcon1024)
 	_, ed2Addr, ed2 := makeSaltedKeySigFieldsForScheme(t, 3, protocol.SigSchemeEd25519)
-	policy := transactions.HybridPolicy{Version: 1, Threshold: 1, Members: make([]transactions.HybridMember, 255)}
+	policy := transactions.HybridPolicy{Threshold: 1, Members: make([]transactions.HybridMember, 255)}
 	policy.Members[0].Address = edAddr
 	policy.Members[1].Address = ed2Addr
 	policy.Members[254].Address = f1Addr

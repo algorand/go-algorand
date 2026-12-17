@@ -1436,8 +1436,8 @@ func TestHybridBlock(t *testing.T) {
 	const n = 198
 	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
 	policy := transactions.HybridPolicy{
-		Version: transactions.HybridVersion, Threshold: n,
-		Members: slices.Repeat([]transactions.HybridMember{{Address: ed.Address}}, n),
+		Threshold: n,
+		Members:   slices.Repeat([]transactions.HybridMember{{Address: ed.Address}}, n),
 	}
 	pk, err := policy.Encode()
 	require.NoError(t, err)

@@ -32,24 +32,19 @@ import (
 )
 
 const (
-	// HybridVersion selects both the policy and proof encoding.
-	HybridVersion = 1
-
 	maxHybridMembers = 255
 
-	hybridPolicyHeaderSize = 1 + 8 // version and threshold
+	hybridPolicyHeaderSize = 8 // threshold
 	hybridMemberSize       = 8 + len(basics.Address{})
 	maxHybridSignatureSize = 48 * 1024
 )
 
-// HybridPolicy encodes the hs public key as a one-byte version,
-// the threshold, then each member's extra weight and 32-byte address in order.
-// The threshold and extra weights are big-endian uint64 values (8 bytes each).
-// The address commits to the fixed-width encoding, including the version.
+// HybridPolicy encodes the hs public key as the threshold followed by each
+// member's extra weight and 32-byte address in order. Integers are big-endian
+// uint64 values. The scheme tag selects the policy and proof encodings.
 //
 //msgp:ignore HybridPolicy
 type HybridPolicy struct {
-	Version   uint8
 	Threshold uint64
 	Members   []HybridMember
 }
@@ -63,10 +58,7 @@ type HybridMember struct {
 	Address     basics.Address
 }
 
-func checkHybridHeader(version uint8, threshold uint64, n int) error {
-	if version != HybridVersion {
-		return fmt.Errorf("unsupported hs policy version %d", version)
-	}
+func checkHybridHeader(threshold uint64, n int) error {
 	if threshold == 0 {
 		return errors.New("hs threshold must be positive")
 	}
@@ -78,11 +70,10 @@ func checkHybridHeader(version uint8, threshold uint64, n int) error {
 
 // Encode returns the policy bytes for SaltedKeySig.PublicKey.
 func (p HybridPolicy) Encode() ([]byte, error) {
-	if err := checkHybridHeader(p.Version, p.Threshold, len(p.Members)); err != nil {
+	if err := checkHybridHeader(p.Threshold, len(p.Members)); err != nil {
 		return nil, err
 	}
-	pk := make([]byte, 1, hybridPolicyHeaderSize+hybridMemberSize*len(p.Members))
-	pk[0] = p.Version
+	pk := make([]byte, 0, hybridPolicyHeaderSize+hybridMemberSize*len(p.Members))
 	pk = binary.BigEndian.AppendUint64(pk, p.Threshold)
 	for _, m := range p.Members {
 		pk = binary.BigEndian.AppendUint64(pk, m.ExtraWeight)
@@ -95,9 +86,9 @@ func readHybridHeader(pk []byte) (threshold uint64, n int, err error) {
 	if len(pk) < hybridPolicyHeaderSize || (len(pk)-hybridPolicyHeaderSize)%hybridMemberSize != 0 {
 		return 0, 0, fmt.Errorf("invalid hs policy length %d", len(pk))
 	}
-	threshold = binary.BigEndian.Uint64(pk[1:])
+	threshold = binary.BigEndian.Uint64(pk)
 	n = (len(pk) - hybridPolicyHeaderSize) / hybridMemberSize
-	return threshold, n, checkHybridHeader(pk[0], threshold, n)
+	return threshold, n, checkHybridHeader(threshold, n)
 }
 
 // DecodeHybridPolicy decodes the fixed-width public key of an hs account.
@@ -106,7 +97,7 @@ func DecodeHybridPolicy(pk []byte) (HybridPolicy, error) {
 	if err != nil {
 		return HybridPolicy{}, err
 	}
-	p := HybridPolicy{Version: pk[0], Threshold: threshold, Members: make([]HybridMember, n)}
+	p := HybridPolicy{Threshold: threshold, Members: make([]HybridMember, n)}
 	for i := range p.Members {
 		p.Members[i] = readHybridMember(pk, i)
 	}

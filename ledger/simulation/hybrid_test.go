@@ -40,7 +40,7 @@ func TestHybridFees(t *testing.T) {
 	defer env.Close()
 
 	var keys [3]basics_testing.SaltedKeySigTestAccount
-	policy := transactions.HybridPolicy{Version: 1, Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
+	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
 	for i := range keys {
 		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), protocol.SigSchemeEd25519)
 		policy.Members[i].Address = keys[i].Address
