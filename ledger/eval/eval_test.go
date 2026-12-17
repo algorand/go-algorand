@@ -53,7 +53,7 @@ import (
 var testPoolAddr = basics.Address{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
 var testSinkAddr = basics.Address{0x2c, 0x2a, 0x6c, 0xe9, 0xa9, 0xa7, 0xc2, 0x8c, 0x22, 0x95, 0xfd, 0x32, 0x4f, 0x77, 0xa5, 0x4, 0x8b, 0x42, 0xc2, 0xb7, 0xa8, 0x54, 0x84, 0xb6, 0x80, 0xb1, 0xe1, 0x3d, 0x59, 0x9b, 0xeb, 0x36}
 
-func TestCheckGroupFeesBigLogicSigProgram(t *testing.T) {
+func TestCheckGroupFeesBigLogicSigSizes(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	proto := config.Consensus[protocol.ConsensusFuture]
@@ -62,36 +62,68 @@ func TestCheckGroupFeesBigLogicSigProgram(t *testing.T) {
 	tests := []struct {
 		name        string
 		programSize int
+		argsSize    int
 		fees        []uint64
 		wantErr     bool
 	}{
 		{
-			name:        "singleton underpaid",
+			name:        "program singleton underpaid",
 			programSize: freeSize + 1,
 			fees:        []uint64{proto.MinTxnFee},
 			wantErr:     true,
 		},
 		{
-			name:        "singleton paid",
+			name:        "program singleton paid",
 			programSize: freeSize + 1,
 			fees:        []uint64{proto.MinTxnFee + 1},
 		},
 		{
-			name:        "pooled surcharge underpaid",
+			name:        "program pooled surcharge underpaid",
 			programSize: 2*freeSize + 1,
 			fees:        []uint64{proto.MinTxnFee, proto.MinTxnFee},
 			wantErr:     true,
 		},
 		{
-			name:        "pooled surcharge paid by another group member",
+			name:        "program pooled surcharge paid by another group member",
 			programSize: 2*freeSize + 1,
+			fees:        []uint64{proto.MinTxnFee, proto.MinTxnFee + 1},
+		},
+		{
+			name:        "args singleton underpaid",
+			programSize: freeSize,
+			argsSize:    freeSize + 1,
+			fees:        []uint64{proto.MinTxnFee},
+			wantErr:     true,
+		},
+		{
+			name:        "args singleton paid",
+			programSize: freeSize,
+			argsSize:    freeSize + 1,
+			fees:        []uint64{proto.MinTxnFee + 1},
+		},
+		{
+			name:        "args pooled surcharge underpaid",
+			programSize: freeSize,
+			argsSize:    2*freeSize + 1,
+			fees:        []uint64{proto.MinTxnFee, proto.MinTxnFee},
+			wantErr:     true,
+		},
+		{
+			name:        "args pooled surcharge paid by another group member",
+			programSize: freeSize,
+			argsSize:    2*freeSize + 1,
 			fees:        []uint64{proto.MinTxnFee, proto.MinTxnFee + 1},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// This test checks fee enforcement; the LogicSig program is not executed.
 			program := make([]byte, tt.programSize)
+			var args [][]byte
+			if tt.argsSize > 0 {
+				args = [][]byte{make([]byte, tt.argsSize)}
+			}
 			logicSigSender := basics.Address(logic.HashProgram(program))
 
 			genesisInitState, addrs, _ := ledgertesting.Genesis(10)
@@ -127,6 +159,7 @@ func TestCheckGroupFeesBigLogicSigProgram(t *testing.T) {
 				},
 				Lsig: transactions.LogicSig{
 					Logic: program,
+					Args:  args,
 				},
 			}}
 
@@ -170,6 +203,49 @@ func TestCheckGroupFeesBigLogicSigProgram(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+// TestCheckGroupFeesSingletonHeartbeatWithLargeArgs checks that the challenge
+// discount waives only the base fee; the args surcharge still applies.
+// This tests fee accounting directly, without validating the heartbeat,
+// verifying its LogicSig, or checking eligibility for the challenge discount.
+func TestCheckGroupFeesSingletonHeartbeatWithLargeArgs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	args := txntest.MakeLogicSigArgs(int(proto.MaxAbsoluteLogicSigArgsSize))
+	program, err := txntest.GenerateUnsaltedArgReadingProgramOfSize(uint(5+2*len(args)), uint(proto.LogicSigVersion), uint(len(args)))
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name     string
+		discount bool
+		usage    basics.Micros
+		fee      uint64
+	}{
+		{"normal heartbeat", false, 2_500_000, 2500},
+		{"challenged heartbeat", true, 1_500_000, 1500},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			heartbeat := transactions.SignedTxn{
+				Txn: transactions.Transaction{
+					Type: protocol.HeartbeatTx,
+					Header: transactions.Header{
+						Fee: basics.MicroAlgos{Raw: test.fee - 1},
+					},
+					HeartbeatTxnFields: &transactions.HeartbeatTxnFields{HbChallengeDiscount: test.discount},
+				},
+				Lsig: transactions.LogicSig{Logic: program, Args: args},
+			}
+
+			usage, paid := transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			require.Equal(t, test.usage, usage)
+			require.Error(t, CheckGroupFees(paid, usage, proto.MinFee()))
+
+			heartbeat.Txn.Fee.Raw = test.fee
+			usage, paid = transactions.SummarizeFees([]transactions.SignedTxnWithAD{heartbeat.WithAD()}, proto)
+			require.NoError(t, CheckGroupFees(paid, usage, proto.MinFee()))
 		})
 	}
 }
@@ -1105,6 +1181,11 @@ type evalTestLedger struct {
 // newTestLedger creates a in memory Ledger that is as realistic as
 // possible.  It has Rewards and FeeSink properly configured.
 func newTestLedger(t testing.TB, balances bookkeeping.GenesisBalances) *evalTestLedger {
+	return newTestLedgerWithProto(t, balances, protocol.ConsensusFuture)
+}
+
+// newTestLedgerWithProto is newTestLedger with a chosen consensus version.
+func newTestLedgerWithProto(t testing.TB, balances bookkeeping.GenesisBalances, protoVersion protocol.ConsensusVersion) *evalTestLedger {
 	l := &evalTestLedger{
 		blocks:        make(map[basics.Round]bookkeeping.Block),
 		roundBalances: make(map[basics.Round]map[basics.Address]basics.AccountData),
@@ -1114,7 +1195,6 @@ func newTestLedger(t testing.TB, balances bookkeeping.GenesisBalances) *evalTest
 		boxes:         make(map[string][]byte),
 	}
 
-	protoVersion := protocol.ConsensusFuture
 	proto := config.Consensus[protoVersion]
 
 	crypto.RandBytes(l.genesisHash[:])
@@ -1856,7 +1936,16 @@ func TestAbsenteeChecks(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	genesisInitState, addrs, keys := ledgertesting.GenesisWithProto(10, protocol.ConsensusFuture)
+	// v43 is the last version in which only IncentiveEligible accounts can be
+	// suspended.
+	t.Run("v43", func(t *testing.T) { testAbsenteeChecks(t, protocol.ConsensusV43, false) })
+	t.Run("vFuture", func(t *testing.T) { testAbsenteeChecks(t, protocol.ConsensusFuture, true) })
+}
+
+func testAbsenteeChecks(t *testing.T, cv protocol.ConsensusVersion, suspendIneligible bool) {
+	require.Equal(t, suspendIneligible, config.Consensus[cv].Payouts.SuspendIneligible)
+
+	genesisInitState, addrs, keys := ledgertesting.GenesisWithProto(10, cv)
 
 	// add 32 more addresses, we can get a suspension by challenge
 	for i := 0; i < 32; i++ {
@@ -1881,10 +1970,10 @@ func TestAbsenteeChecks(t *testing.T) {
 		case 3:
 			tmp.LastProposed = 1 // we want addrs[3] to be a proposer, and never suspend itself
 		case 5:
-			tmp.LastHeartbeat = 1 // like addr[1] but !IncentiveEligible, no suspend
+			tmp.LastHeartbeat = 1 // like addr[1] but !IncentiveEligible, suspend only if suspendIneligible
 			tmp.IncentiveEligible = false
 		case 6:
-			tmp.LastProposed = 1 // like addr[2] but !IncentiveEligible, no suspend
+			tmp.LastProposed = 1 // like addr[2] but !IncentiveEligible, suspend only if suspendIneligible
 			tmp.IncentiveEligible = false
 		default:
 			if i < 10 { // make 0,3,4,7,8,9 unsuspendable
@@ -1910,11 +1999,11 @@ func TestAbsenteeChecks(t *testing.T) {
 	// pretend this node is participating on behalf of addrs[3] and addrs[4]
 	proposers := []basics.Address{addrs[3], addrs[4]}
 
-	l := newTestLedger(t, bookkeeping.GenesisBalances{
+	l := newTestLedgerWithProto(t, bookkeeping.GenesisBalances{
 		Balances:    genesisInitState.Accounts,
 		FeeSink:     testSinkAddr,
 		RewardsPool: testPoolAddr,
-	})
+	}, cv)
 
 	newBlock := bookkeeping.MakeBlock(l.blocks[0].BlockHeader)
 
@@ -1928,10 +2017,12 @@ func TestAbsenteeChecks(t *testing.T) {
 		blkEval = l.nextBlock(t)
 
 		switch vb.Block().Round() {
-		case 202: // 2 out of 10 genesis accounts are now absent
-			require.Len(t, vb.Block().AbsentParticipationAccounts, 2, addrs)
-			require.Contains(t, vb.Block().AbsentParticipationAccounts, addrs[1])
-			require.Contains(t, vb.Block().AbsentParticipationAccounts, addrs[2])
+		case 202: // 2 out of 10 genesis accounts are now absent, or 4 if suspendIneligible
+			absent := []basics.Address{addrs[1], addrs[2]}
+			if suspendIneligible {
+				absent = append(absent, addrs[5], addrs[6])
+			}
+			require.ElementsMatch(t, absent, vb.Block().AbsentParticipationAccounts, addrs)
 		case 1000:
 			challenge = vb.Block().BlockHeader.Seed[0]
 		default:
@@ -1981,8 +2072,13 @@ func TestAbsenteeChecks(t *testing.T) {
 	require.Empty(t, validatedBlock.Block().ExpiredParticipationAccounts)
 
 	// Of the 32 extra accounts, make sure only the one matching the challenge is suspended
-	require.Len(t, validatedBlock.Block().AbsentParticipationAccounts, 1)
-	require.Contains(t, validatedBlock.Block().AbsentParticipationAccounts, challenged, challenged.String())
+	absent := []basics.Address{challenged}
+	// addrs[8] is not IncentiveEligible and has never proposed or heartbeat,
+	// so if suspendIneligible it fails the challenge when its address matches.
+	if suspendIneligible && addrs[8][0]>>3 == challenge>>3 {
+		absent = append(absent, addrs[8])
+	}
+	require.ElementsMatch(t, absent, validatedBlock.Block().AbsentParticipationAccounts, challenged.String())
 	foundChallenged := false
 	for i := byte(0); i < 32; i++ {
 		if i == challenge>>3 {
@@ -2023,6 +2119,17 @@ func TestAbsenteeChecks(t *testing.T) {
 	badBlock.AbsentParticipationAccounts = append(badBlock.AbsentParticipationAccounts, basics.Address{0x01})
 	_, err = Eval(context.Background(), l, badBlock, true, verify.GetMockedCache(true), nil, l.tracer)
 	require.ErrorContains(t, err, "not Online")
+
+	// addrs[5] has not been seen since round 1, but is not IncentiveEligible.
+	// If suspendIneligible, it was already suspended in round 202.
+	badBlock = goodBlock
+	badBlock.AbsentParticipationAccounts = append(badBlock.AbsentParticipationAccounts, addrs[5])
+	_, err = Eval(context.Background(), l, badBlock, true, verify.GetMockedCache(true), nil, l.tracer)
+	if suspendIneligible {
+		require.ErrorContains(t, err, "not Online")
+	} else {
+		require.ErrorContains(t, err, "not IncentiveEligible")
+	}
 
 	// Add more than the expected number of accounts
 	badBlock = goodBlock
