@@ -4987,6 +4987,8 @@ func TestLinearOpcodes(t *testing.T) {
 	for _, spec := range OpSpecs {
 		if spec.Version < backBranchEnabledVersion {
 			require.Zero(t, spec.OpDetails.FullCost.chunkCost, spec)
+			// checkStep can't compute a static cost from a cost fn
+			require.Nil(t, spec.OpDetails.FullCost.fn, spec.Name)
 		}
 	}
 }
@@ -6021,8 +6023,8 @@ func TestCostByLongest(t *testing.T) {
 	// chunk costs, and is missing (so free) if the program ends early.
 	counted := costDescriptor{baseCost: 1, chunkCost: 1, chunkSize: 32, countCost: 2}.check()
 	a.Equal("1 + 1 per 32 bytes of A + 2 per thing", counted.docCost(1, "thing"))
-	a.Equal(1+2+2*7, counted.compute([]byte{0x00, 0x01, 0x07}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
-	a.Equal(1+2, counted.compute([]byte{0x00, 0x01}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
+	a.Equal(1+2+2*7, counted.compute(&EvalContext{program: []byte{0x00, 0x01, 0x07}}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
+	a.Equal(1+2, counted.compute(&EvalContext{program: []byte{0x00, 0x01}}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
 	a.Panics(func() { costByLength(1, 1, 32, 0).costByCount(1, 256) })
 
 	a.Panics(func() { costDescriptor{baseCost: 1, longestOf: 2}.check() })
