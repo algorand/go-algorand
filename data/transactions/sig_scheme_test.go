@@ -17,7 +17,6 @@
 package transactions
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -92,16 +91,16 @@ func TestSigCostFees(t *testing.T) {
 	require.Equal(t, basics.Micros(50), future.PerSigOpBudgetSurcharge)
 
 	// ML-DSA-44 exceeds the allowance by 3668 bytes and 1998 budget units.
-	// Its 366_800 + 99_900 micros round to 450_000.
+	// Its surcharge is 366_800 + 99_900 = 466_700 micros.
 	expected := map[protocol.SigScheme]basics.Micros{
-		protocol.SigSchemeFalcon1024: 300_000,
-		protocol.SigSchemeFalcon512:  150_000,
-		protocol.SigSchemeMLDSA44:    450_000,
-		protocol.SigSchemeMLDSA65:    750_000,
-		protocol.SigSchemeMLDSA87:    1_100_000,
-		protocol.SigSchemeEd25519:    0,
-		protocol.SigSchemeSecp256k1:  50_000,
-		protocol.SigSchemeSecp256r1:  150_000,
+		protocol.SigSchemeFalcon1024: 315_200,
+		protocol.SigSchemeFalcon512:  154_600,
+		protocol.SigSchemeMLDSA44:    466_700,
+		protocol.SigSchemeMLDSA65:    727_100,
+		protocol.SigSchemeMLDSA87:    1_095_400,
+		protocol.SigSchemeEd25519:    3_200,
+		protocol.SigSchemeSecp256k1:  13_300,
+		protocol.SigSchemeSecp256r1:  53_800,
 		protocol.SigSchemeLogicSig:   0,
 	}
 	for scheme := range sigSchemes {
@@ -117,7 +116,7 @@ func TestSigCostFees(t *testing.T) {
 }
 
 // TestSigSchemeCost pins the fee inputs independently of AVM opcode costs.
-// A change to either input may be invisible after rounding a single signature.
+// A budget below the allowance still counts when signatures are combined.
 func TestSigSchemeCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -129,8 +128,8 @@ func TestSigSchemeCost(t *testing.T) {
 		protocol.SigSchemeMLDSA65:    {Bytes: 5261, OpBudget: 5870},
 		protocol.SigSchemeMLDSA87:    {Bytes: 7219, OpBudget: 9320},
 		protocol.SigSchemeEd25519:    {Bytes: 96, OpBudget: 1722},
-		protocol.SigSchemeSecp256k1:  {Bytes: 97, OpBudget: 2362},
-		protocol.SigSchemeSecp256r1:  {Bytes: 97, OpBudget: 4622},
+		protocol.SigSchemeSecp256k1:  {Bytes: 97, OpBudget: 1922},
+		protocol.SigSchemeSecp256r1:  {Bytes: 97, OpBudget: 2732},
 	}
 	for _, ts := range basics_testing.SigSchemeTests {
 		require.Contains(t, expected, ts.Scheme)
@@ -157,41 +156,22 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.Equal(t, basics.Micros(100_000), SigCostFeeContribution(proto, SigCost{Bytes: 0, OpBudget: 1722 + 2000}))
 	require.Equal(t, basics.Micros(200_000), SigCostFeeContribution(proto, SigCost{Bytes: 64 + 1000, OpBudget: 1722 + 2000}))
 
-	// With one shared allowance, two salted Ed25519 signatures round up from
-	// 98_900 to 100_000 micros even though each alone rounds to zero.
+	// A second salted Ed25519 signature pays for all 96 bytes and 1722 units.
 	edSalted, ok := SigSchemeCost(protocol.SigSchemeEd25519)
 	require.True(t, ok)
-	require.Zero(t, SigCostFeeContribution(proto, edSalted))
-	require.Equal(t, basics.Micros(100_000), SigCostFeeContribution(proto, edSalted.Add(edSalted)))
+	require.Equal(t, basics.Micros(3_200), SigCostFeeContribution(proto, edSalted))
+	require.Equal(t, basics.Micros(98_900), SigCostFeeContribution(proto, edSalted.Add(edSalted)))
 
-	// A mixed pair shares the same single allowance and rounding step.
+	// A mixed pair also shares one allowance.
 	k1, ok := SigSchemeCost(protocol.SigSchemeSecp256k1)
 	require.True(t, ok)
 	m4, ok := SigSchemeCost(protocol.SigSchemeMLDSA44)
 	require.True(t, ok)
-	require.Equal(t, SigCost{Bytes: 3829, OpBudget: 6082}, k1.Add(m4))
-	require.Equal(t, basics.Micros(600_000), SigCostFeeContribution(proto, k1.Add(m4)))
+	require.Equal(t, SigCost{Bytes: 3829, OpBudget: 5642}, k1.Add(m4))
+	require.Equal(t, basics.Micros(572_500), SigCostFeeContribution(proto, k1.Add(m4)))
 
 	// v43's per-byte surcharge does not apply to signatures.
 	require.Zero(t, SigCostFeeContribution(config.Consensus[protocol.ConsensusV43], SigCost{Bytes: 1e6, OpBudget: 1e6}))
-}
-
-func TestRoundToSigSchemeFeeStep(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	t.Parallel()
-
-	for in, want := range map[basics.Micros]basics.Micros{
-		0:      0,
-		24_999: 0,
-		25_000: 50_000, // halves round up
-		50_000: 50_000,
-		74_999: 50_000,
-		75_000: 100_000,
-		// Saturates rather than wrapping to zero.
-		math.MaxUint64: math.MaxUint64 / 50_000 * 50_000,
-	} {
-		require.Equal(t, want, roundToSigSchemeFeeStep(in), in)
-	}
 }
 
 // TestSigSchemeLogicSigFee pins the ls scheme's lack of a surcharge. An ls

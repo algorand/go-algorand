@@ -116,14 +116,14 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeSecp256k1: {
 		verifier:         crypto.Secp256k1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256k1 },
-		opBudget:         2362,
+		opBudget:         1922,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
 	protocol.SigSchemeSecp256r1: {
 		verifier:         crypto.Secp256r1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256r1 },
-		opBudget:         4622,
+		opBudget:         2732,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
@@ -193,9 +193,8 @@ func SigSchemeCost(scheme protocol.SigScheme) (cost SigCost, ok bool) {
 // SigCostFeeContribution prices the summed signature costs of one transaction
 // in millionths of a basic min fee. It returns zero unless SigCostPricingEnabled.
 //
-// Charge extra bytes and verification budget separately. Apply the Ed25519
-// allowance once and round the total once so that small charges, such as the
-// extra bytes of salted Ed25519, do not each round to zero.
+// Apply the Ed25519 byte and verification allowances once per transaction.
+// FeeForUsage rounds the group's total fee to whole microAlgos.
 func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost) basics.Micros {
 	if !proto.SigCostPricingEnabled() {
 		return 0
@@ -210,7 +209,7 @@ func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
 	// MulInt saturates, so an overflow charges the most it can.
 	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-allowance.Bytes))
 	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-allowance.OpBudget))
-	return roundToSigSchemeFeeStep(basics.AddSaturate(byteFee, budgetFee))
+	return basics.AddSaturate(byteFee, budgetFee)
 }
 
 // SigSchemeFeeContribution returns the scheme's surcharge in millionths of a
@@ -229,17 +228,6 @@ func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigS
 		return 0
 	}
 	return cost.feeContribution(proto)
-}
-
-// sigSchemeFeeStep is the granularity of SigCostFeeContribution: 0.05 of a min
-// fee. It is coarse enough that a salted Ed25519 account, whose 32-byte public
-// key costs 0.0032, pays only the min fee.
-const sigSchemeFeeStep basics.Micros = 50_000
-
-// roundToSigSchemeFeeStep rounds m to the nearest multiple of sigSchemeFeeStep,
-// rounding halves up.
-func roundToSigSchemeFeeStep(m basics.Micros) basics.Micros {
-	return basics.AddSaturate(m, sigSchemeFeeStep/2) / sigSchemeFeeStep * sigSchemeFeeStep
 }
 
 // maxSigSchemePublicKeySize and maxSigSchemeSignatureSize are the largest sizes over all

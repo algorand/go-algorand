@@ -123,7 +123,7 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 
 	fixture := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeFalcon1024)
 	proto := fixture.proto
-	const falconSurcharge basics.Micros = 300_000
+	const falconSurcharge basics.Micros = 315_200
 	const falconFee = 1e6 + falconSurcharge
 
 	baseTxn := SignedTxn{Txn: fixture.txn}
@@ -187,8 +187,8 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	}
 	require.Equal(t, basics.Micros(1e6), unknownSKsigSigned.FeeFactor(proto))
 	require.Equal(t, basics.Micros(1e6), unknownDelegatedSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(1e6), edSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(1e6), edDelegatedSKsigSigned.FeeFactor(proto))
+	require.Equal(t, basics.Micros(1_003_200), edSKsigSigned.FeeFactor(proto))
+	require.Equal(t, basics.Micros(1_003_200), edDelegatedSKsigSigned.FeeFactor(proto))
 	require.Equal(t, falconFee, sksigSigned.FeeFactor(proto))
 	require.Equal(t, falconFee, delegatedSKsigSigned.FeeFactor(proto))
 	require.Equal(t, delegatedSKsigSigned.FeeFactor(proto), rekeyedDelegatedSKsigSigned.FeeFactor(proto))
@@ -214,14 +214,18 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 
 	requiredFee, _, overflow := proto.MinFee().FeeForUsage(sksigSigned.FeeFactor(proto), 1e6, 0)
 	require.False(t, overflow)
-	require.Equal(t, uint64(1300), requiredFee.Raw)
+	require.Equal(t, uint64(1316), requiredFee.Raw)
 
 	requiredDelegatedFee, _, overflow := proto.MinFee().FeeForUsage(delegatedSKsigSigned.FeeFactor(proto), 1e6, 0)
 	require.False(t, overflow)
 	require.Equal(t, requiredFee, requiredDelegatedFee)
 
-	usage, _ := SummarizeFees(WrapSignedTxnsWithAD([]SignedTxn{regularSigned, delegatedSKsigSigned}), proto)
-	require.Equal(t, 1e6+falconFee, usage)
+	// Two payments of 1003.2 microAlgos each need 2007 when pooled.
+	usage, _ := SummarizeFees(WrapSignedTxnsWithAD([]SignedTxn{edSKsigSigned, edDelegatedSKsigSigned}), proto)
+	require.Equal(t, basics.Micros(2_006_400), usage)
+	groupFee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	require.False(t, overflow)
+	require.Equal(t, uint64(2007), groupFee.Raw)
 }
 
 // TestLogicSigSaltedKeySigFee checks that a program authorizing from an ls-scheme

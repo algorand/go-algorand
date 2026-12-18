@@ -1025,14 +1025,12 @@ int %d
 `
 	// Literal versions: v13 has shipped, so its costs must not change.
 	testAcceptRange(t, fmt.Sprintf(source, testLogicBudget-2500-8), fidoVersion, 13)
-	testAcceptRange(t, fmt.Sprintf(source, testLogicBudget-2210-8), 14, AssemblerMaxVersion)
+	testAcceptRange(t, fmt.Sprintf(source, testLogicBudget-2450-8), 14, AssemblerMaxVersion)
 }
 
-// TestVerifyCosts pins the costs of the verification opcodes that hash their
-// message, at v13 and from v14, by message length. The inputs need not verify:
-// a budget too small for the opcode reports its cost before it runs. Programs
-// run under the latest consensus version, so a v13 program keeps v13 costs
-// there. Literal versions: v13 has shipped, so its costs must not change.
+// TestVerifyCosts checks ECDSA key decompression and the verifiers that hash
+// their message. A low budget exposes the opcode cost before inputs are checked.
+// Run both versions under the latest consensus to catch changes to v13 costs.
 func TestVerifyCosts(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -1047,6 +1045,12 @@ func TestVerifyCosts(t *testing.T) {
 		name := strings.Fields(op)[0]
 		require.ErrorContains(t, err, fmt.Sprintf("dynamic cost budget exceeded, executing %s (%d)", name, cost), "%s v%d", op, v)
 	}
+
+	check("pushint 33; bzero", "ecdsa_pk_decompress Secp256k1", 13, 650)
+	check("pushint 33; bzero", "ecdsa_pk_decompress Secp256k1", 14, 210)
+	check("pushint 33; bzero", "ecdsa_pk_decompress Secp256r1", 13, 2400)
+	check("pushint 33; bzero", "ecdsa_pk_decompress Secp256r1", 14, 270)
+
 	// setup pushes a message of n bytes, then a signature (or proof) and a
 	// public key of the given sizes.
 	setup := func(n, sig, pk int) string {
