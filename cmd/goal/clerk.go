@@ -385,6 +385,31 @@ func parseLease(cmd *cobra.Command) (leaseBytes [32]byte) {
 	return
 }
 
+// ConstructPayment estimates the fee before it knows about the LogicSig.
+// Price the delegation and its program as a standalone transaction, then
+// check the pool's fee for the signed size.
+func setLogicSigFee(stxn *transactions.SignedTxn, proto config.ConsensusParams, feePerByte uint64) error {
+	usage, _ := transactions.SummarizeFees([]transactions.SignedTxnWithAD{{SignedTxn: *stxn}}, proto)
+	minimum, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	if overflow {
+		return fmt.Errorf("required transaction fee overflow")
+	}
+	stxn.Txn.Fee.Raw = max(stxn.Txn.Fee.Raw, minimum.Raw)
+
+	// A larger fee can increase its own encoded length.
+	for feePerByte != 0 {
+		required, overflow := basics.OMul(feePerByte, uint64(stxn.GetEncodedLength()))
+		if overflow {
+			return fmt.Errorf("suggested transaction fee overflow")
+		}
+		if required <= stxn.Txn.Fee.Raw {
+			break
+		}
+		stxn.Txn.Fee.Raw = required
+	}
+	return nil
+}
+
 var sendCmd = &cobra.Command{
 	Use:   "send",
 	Short: "Send money to an address",
@@ -467,9 +492,7 @@ var sendCmd = &cobra.Command{
 		// (we don't use accountList.getAddressByName because this address likely doesn't correspond to an account)
 		payment.RekeyTo = parseRekey(rekeyToAddress)
 
-		// ConstructPayment fills in the suggested fee when fee=0. But if the user actually used --fee=0 on the
-		// commandline, we ought to do what they asked (especially now that zero or low fees make sense in
-		// combination with other txns that cover the groups's fee.
+		// Preserve an explicit --fee=0 for pooled transactions.
 		explicitFee := cmd.Flags().Changed("fee")
 		if explicitFee {
 			payment.Fee = basics.MicroAlgos{Raw: fee}
@@ -499,6 +522,11 @@ var sendCmd = &cobra.Command{
 				AuthAddr: authAddr,
 			}
 			authorizeWithProgram(&uncheckedTxn, lsig, saltedProgram)
+			if !explicitFee {
+				if feeErr := setLogicSigFee(&uncheckedTxn, config.Consensus[proto], params.Fee); feeErr != nil {
+					reportErrorf(errorConstructingTX, feeErr)
+				}
+			}
 			blockHeader := bookkeeping.BlockHeader{
 				UpgradeState: bookkeeping.UpgradeState{
 					CurrentProtocol: proto,

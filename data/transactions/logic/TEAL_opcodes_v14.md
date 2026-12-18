@@ -49,7 +49,7 @@ The 32 byte public key is the last element on the stack, preceded by the 64 byte
 - Bytecode: 0x05 {uint8}
 - Stack: ..., A: [32]byte, B: [32]byte, C: [32]byte, D: [32]byte, E: [32]byte &rarr; ..., bool
 - for (data A, signature B, C and pubkey D, E) verify the signature of the data against the pubkey => {0 or 1}
-- **Cost**: Secp256k1=1700; Secp256r1=2210
+- **Cost**: Secp256k1=1700; Secp256r1=2450
 - Availability: v5
 
 ### ECDSA Curves
@@ -67,7 +67,7 @@ The 32 byte Y-component of a public key is the last element on the stack, preced
 - Bytecode: 0x06 {uint8}
 - Stack: ..., A: [33]byte &rarr; ..., X: [32]byte, Y: [32]byte
 - decompress pubkey A into components X, Y
-- **Cost**: Secp256k1=650; Secp256r1=2400
+- **Cost**: Secp256k1=210; Secp256r1=270
 - Availability: v5
 
 The 33 byte public key in a compressed form to be decompressed into X and Y (top) components. All values are big-endian encoded.
