@@ -1670,7 +1670,8 @@ func initConsensusProtocols() {
 	// vFnetX are like vAlphaX but for AF's FNet. These are the genesis and
 	// historical protocols for the FNet network; a mainline node needs them to
 	// open the FNet genesis ledger (proto fnet1) and to replay the pre-V40 chain.
-	// The on-chain upgrade path was fnet1->fnet2->fnet3->fnet4->V40.
+	// The on-chain upgrade path was fnet1->fnet2->fnet3->fnet4->V40->V41->fnet5,
+	// continuing to fnet6.
 	vFnet1 := v39
 	vFnet1.ApprovedUpgrades = map[protocol.ConsensusVersion]uint64{}
 	vFnet1.LogicSigVersion = 11 // When moving this to a release, put a new higher LogicSigVersion here
@@ -1725,6 +1726,33 @@ func initConsensusProtocols() {
 	vFnet5.EnableSelectF128 = true
 
 	Consensus[protocol.ConsensusVFnet5] = vFnet5
+
+	// vFnet6 is the vFuture preview on FNet
+	vFnet6 := v43
+	vFnet6.ApprovedUpgrades = map[protocol.ConsensusVersion]uint64{}
+
+	vFnet6.LogicSigVersion = 14
+	vFnet6.EnableSigSchemeFalcon512 = true
+	vFnet6.EnableSigSchemeEd25519 = true
+	vFnet6.RequireLogicSigArgAccess = true
+	vFnet6.AllowGroupedHeartbeats = true
+
+	vFnet6.EnableSigSchemeLogicSig = true
+	vFnet6.DiscardFailedInnerClearStateDelta = true
+
+	vFnet6.EnableSigSchemeMLDSA44 = true
+	vFnet6.EnableSigSchemeMLDSA65 = true
+	vFnet6.EnableSigSchemeMLDSA87 = true
+
+	vFnet6.EnableSigSchemeSecp256k1 = true
+	vFnet6.EnableSigSchemeSecp256r1 = true
+
+	Consensus[protocol.ConsensusVFnet6] = vFnet6
+
+	// fnet5 can be upgraded to fnet6. As with the other FNet protocols the delay
+	// is MinUpgradeWaitRounds, which ApplyShorterUpgradeRoundsForDevNetworks
+	// applies on the fnet network.
+	vFnet5.ApprovedUpgrades[protocol.ConsensusVFnet6] = 10000
 }
 
 // Global defines global Algorand protocol parameters which should not be overridden.
