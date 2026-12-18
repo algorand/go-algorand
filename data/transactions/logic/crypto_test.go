@@ -1122,7 +1122,7 @@ func TestSigSchemeOpBudget(t *testing.T) {
 		protocol.SigSchemeSecp256k1:  ecdsaCost(Secp256k1),
 		protocol.SigSchemeSecp256r1:  ecdsaCost(Secp256r1),
 	}
-	require.Equal(t, budgets[protocol.SigSchemeEd25519], transactions.Ed25519SigCost().OpBudget, "plain Ed25519 allowance")
+	require.Equal(t, budgets[protocol.SigSchemeEd25519], transactions.Ed25519SigCost.OpBudget, "plain Ed25519 allowance")
 	for _, ts := range basics_testing.SigSchemeTests {
 		if ts.Scheme == protocol.SigSchemeMLDSA87 {
 			// Its signature exceeds maxStringSize, so there is no AVM opcode.

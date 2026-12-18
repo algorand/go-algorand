@@ -17,6 +17,7 @@
 package transactions
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -137,7 +138,7 @@ func TestSigSchemeCost(t *testing.T) {
 		require.True(t, ok, ts.Name)
 		require.Equal(t, expected[ts.Scheme], cost, ts.Name)
 	}
-	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722}, Ed25519SigCost())
+	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722}, Ed25519SigCost)
 }
 
 // TestSigCostFeeContribution checks that the byte and verification allowances
@@ -147,7 +148,7 @@ func TestSigCostFeeContribution(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	ed := Ed25519SigCost()
+	ed := Ed25519SigCost
 	require.Zero(t, SigCostFeeContribution(proto, ed))
 
 	// Budget below the allowance does not offset bytes above it, nor the other
@@ -169,6 +170,10 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, SigCost{Bytes: 3829, OpBudget: 5642}, k1.Add(m4))
 	require.Equal(t, basics.Micros(572_500), SigCostFeeContribution(proto, k1.Add(m4)))
+
+	// Overflow in one component must not affect the other.
+	require.Equal(t, SigCost{Bytes: math.MaxInt, OpBudget: 1722}, ed.Add(SigCost{Bytes: math.MaxInt}))
+	require.Equal(t, SigCost{Bytes: 64, OpBudget: math.MaxInt}, ed.Add(SigCost{OpBudget: math.MaxInt}))
 
 	// v43's per-byte surcharge does not apply to signatures.
 	require.Zero(t, SigCostFeeContribution(config.Consensus[protocol.ConsensusV43], SigCost{Bytes: 1e6, OpBudget: 1e6}))

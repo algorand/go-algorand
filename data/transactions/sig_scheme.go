@@ -19,6 +19,7 @@ package transactions
 import (
 	"crypto/mldsa"
 	"errors"
+	"math"
 
 	"github.com/algorand/msgp/msgp"
 
@@ -60,9 +61,6 @@ type sigScheme struct {
 }
 
 func constSize(n int) func() int { return func() int { return n } }
-
-// Plain and salted Ed25519 signatures have the same verification cost.
-const ed25519OpBudget = 1722
 
 // sigSchemes lists every SaltedKeySig scheme. To add one:
 //   - add its protocol.SigScheme tag,
@@ -130,7 +128,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeEd25519: {
 		verifier:         crypto.Ed25519SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeEd25519 },
-		opBudget:         ed25519OpBudget,
+		opBudget:         Ed25519SigCost.OpBudget,
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
@@ -159,26 +157,35 @@ func SigSchemeEnabled(proto config.ConsensusParams, scheme protocol.SigScheme) b
 }
 
 // SigCost is the byte count and fixed verification budget of one or more
-// signatures before applying the transaction's Ed25519 allowance.
+// signatures before applying the transaction's Ed25519 allowance. Both
+// fields must be nonnegative.
 type SigCost struct {
 	Bytes    int
 	OpBudget int
 }
 
-// Add returns the sum of c and o.
+// Add sums each component independently, saturating on overflow.
 func (c SigCost) Add(o SigCost) SigCost {
-	return SigCost{Bytes: c.Bytes + o.Bytes, OpBudget: c.OpBudget + o.OpBudget}
+	add := func(a, b int) int {
+		if a > math.MaxInt-b {
+			return math.MaxInt
+		}
+		return a + b
+	}
+	return SigCost{Bytes: add(c.Bytes, o.Bytes), OpBudget: add(c.OpBudget, o.OpBudget)}
 }
 
 // Ed25519SigCost is the allowance included in the min fee. Plain Ed25519
 // needs no extra public key because the authorizer's address is the key.
-func Ed25519SigCost() SigCost {
-	return SigCost{Bytes: len(crypto.Signature{}), OpBudget: ed25519OpBudget}
-}
+var Ed25519SigCost = SigCost{Bytes: len(crypto.Signature{}), OpBudget: 1722}
 
 // SigSchemeCost returns the cost of one signature. Count the public key and
-// maximum signature size so clients know the fee before signing. An unknown
-// scheme or ls, which has no signature to check, returns ok=false.
+// maximum signature size so clients know the fee before signing.
+//
+// Unknown schemes and ls return ok=false. An ls account uses the existing
+// LogicSig execution budget, and logicSigProgramFeeContribution charges for
+// program bytes above the group's allowance. Callers pricing hybrid signatures
+// must account for any embedded LogicSigs separately.
 func SigSchemeCost(scheme protocol.SigScheme) (cost SigCost, ok bool) {
 	s, ok := sigSchemes[scheme]
 	if !ok || s.verifier == nil {
@@ -205,10 +212,9 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost) basics.M
 // Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge
 // already applies to transaction fields in v42 and v43.
 func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
-	allowance := Ed25519SigCost()
 	// MulInt saturates, so an overflow charges the most it can.
-	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-allowance.Bytes))
-	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-allowance.OpBudget))
+	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-Ed25519SigCost.Bytes))
+	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-Ed25519SigCost.OpBudget))
 	return basics.AddSaturate(byteFee, budgetFee)
 }
 
