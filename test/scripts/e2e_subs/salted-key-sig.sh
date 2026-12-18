@@ -53,9 +53,10 @@ ${gcmd} clerk send -a 6666 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1316 -o enoug
 algokey salted sign -t enough.tx -k pq.sk -o enough-signed.tx
 ${gcmd} clerk rawsend -f enough-signed.tx
 
-## Show that a delegated LogicSig signed by the PQ account can authorize a txn
+# Omit --fee on delegated payments. The balance checks verify that goal
+# includes the signing scheme's surcharge exactly once.
 algokey salted sign-program -k pq.sk -p pq-true.tok -o pq-true.lsig
-${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1316 -L pq-true.lsig
+${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" -L pq-true.lsig
 
 BALANCE=$(${gcmd} account balance -a "${PQADDRESS}" | awk '{ print $1 }')
 EXPECT=$((FUNDING - 6666 - 1316 - 7777 - 1316))
@@ -94,7 +95,7 @@ ${gcmd} clerk rawsend -f enough512-signed.tx
 
 ## Show that a delegated LogicSig signed by the PQ-512 account can authorize a txn
 algokey salted sign-program -k pq512.sk -p pq-true.tok -o pq-true512.lsig
-${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1155 -L pq-true512.lsig
+${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" -L pq-true512.lsig
 
 BALANCE512=$(${gcmd} account balance -a "${PQ512ADDRESS}" | awk '{ print $1 }')
 EXPECT512=$((FUNDING - 6666 - 1155 - 7777 - 1155))
@@ -131,7 +132,10 @@ algokey salted sign -t ed.tx -k pq-ed.sk -o ed-signed.tx
 ${gcmd} clerk rawsend -f ed-signed.tx
 
 algokey salted sign-program -k pq-ed.sk -p pq-true.tok -o pq-ed-true.lsig
-${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 1004 -L pq-ed-true.lsig
+# An explicit zero fee must survive for fee pooling.
+${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 0 -L pq-ed-true.lsig -o pooled-ed.tx
+msgpacktool -d < pooled-ed.tx | jq -e '.txn and (.txn.fee // 0) == 0'
+${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" -L pq-ed-true.lsig
 
 BALANCEED=$(${gcmd} account balance -a "${EDADDRESS}" | awk '{ print $1 }')
 EXPECTED=$((FUNDING - 6666 - 1004 - 7777 - 1004))
@@ -182,7 +186,7 @@ for SCHEME_FEE in ml-dsa-44:1467:1.467mA ml-dsa-65:1728:1.728mA ml-dsa-87:2096:2
 
     ## Show that a delegated LogicSig signed by the ML-DSA account can authorize a txn
     algokey salted sign-program -k "${SCHEME}.sk" -p pq-true.tok -o "pq-true-${SCHEME}.lsig"
-    ${gcmd} clerk send -a 7777 -f "${MLADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -L "pq-true-${SCHEME}.lsig"
+    ${gcmd} clerk send -a 7777 -f "${MLADDRESS}" -t "${ACCOUNT}" -L "pq-true-${SCHEME}.lsig"
 
     BALANCEML=$(${gcmd} account balance -a "${MLADDRESS}" | awk '{ print $1 }')
     EXPECTML=$((FUNDING - 6666 - FEE - 7777 - FEE))
@@ -228,7 +232,7 @@ for SCHEME_FEE in secp256k1:1014:1.014mA secp256r1:1054:1.054mA; do
 
     ## Show that a delegated LogicSig signed by the ECDSA account can authorize a txn
     algokey salted sign-program -k "${SCHEME}.sk" -p pq-true.tok -o "pq-true-${SCHEME}.lsig"
-    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -L "pq-true-${SCHEME}.lsig"
+    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" -L "pq-true-${SCHEME}.lsig"
 
     BALANCEEC=$(${gcmd} account balance -a "${ECADDRESS}" | awk '{ print $1 }')
     EXPECTEC=$((FUNDING - 6666 - FEE - 7777 - FEE))
