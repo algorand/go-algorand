@@ -102,11 +102,16 @@ func testChallengesOnce(t *testing.T, a *require.Assertions) (retry bool) {
 	// time takes a few rounds each, and all must land early enough for the
 	// check below.
 	var pending []pendingRekeyreg
-	// eligible accounts1 will get challenged with node offline, and suspended
+	// Before Payouts.SuspendIneligible, only IncentiveEligible accounts can be
+	// challenged. With it, every online account can.
+	challengeable := func(address string) bool {
+		return proto.Payouts.SuspendIneligible || eligible(address)
+	}
+	// challengeable accounts1 will get challenged with node offline, and suspended
 	for _, account := range accounts1 {
 		pending = append(pending, startRekeyreg(a, c1, proto, account.Address, eligible(account.Address)))
 	}
-	// eligible accounts2 will get challenged, but node2 will heartbeat for them
+	// challengeable accounts2 will get challenged, but node2 will heartbeat for them
 	for _, account := range accounts2 {
 		pending = append(pending, startRekeyreg(a, c2, proto, account.Address, eligible(account.Address)))
 	}
@@ -138,17 +143,17 @@ func testChallengesOnce(t *testing.T, a *require.Assertions) (retry bool) {
 	challenge := blk.BlockHeader.Seed[0] & mask // high bit
 
 	// match1 are the accounts from node1 that match the challenge, but only
-	// eligible ones are truly challenged and could be suspended.
+	// challengeable ones are truly challenged and could be suspended.
 	match1 := util.MakeSet[basics.Address]()
-	eligible1 := util.MakeSet[basics.Address]() // matched AND eligible
+	challenged1 := util.MakeSet[basics.Address]() // matched AND challengeable
 	for _, account := range accounts1 {
 		address, err := basics.UnmarshalChecksumAddress(account.Address)
 		a.NoError(err)
 		if address[0]&mask == challenge {
 			t.Logf("%v of node 1 was challenged %v by %v\n", address, address[0], challenge)
 			match1.Add(address)
-			if eligible(address.String()) {
-				eligible1.Add(address)
+			if challengeable(address.String()) {
+				challenged1.Add(address)
 			}
 		}
 	}
@@ -157,15 +162,15 @@ func testChallengesOnce(t *testing.T, a *require.Assertions) (retry bool) {
 	}
 
 	match2 := util.MakeSet[basics.Address]()
-	eligible2 := util.MakeSet[basics.Address]() // matched AND eligible
+	challenged2 := util.MakeSet[basics.Address]() // matched AND challengeable
 	for _, account := range accounts2 {
 		address, err := basics.UnmarshalChecksumAddress(account.Address)
 		a.NoError(err)
 		if address[0]&mask == challenge {
 			t.Logf("%v of node 2 was challenged %v by %v\n", address, address[0], challenge)
 			match2.Add(address)
-			if eligible(address.String()) {
-				eligible2.Add(address)
+			if challengeable(address.String()) {
+				challenged2.Add(address)
 			}
 		}
 	}
@@ -188,13 +193,13 @@ func testChallengesOnce(t *testing.T, a *require.Assertions) (retry bool) {
 	lucky := util.MakeSet[basics.Address]()
 	fixture.WithEveryBlock(challengeRound, challengeRound+grace/2, func(block bookkeeping.Block) {
 		t.Logf("1st half Block %d, proposed by %s\n", block.Round(), block.Proposer())
-		if eligible2.Contains(block.Proposer()) {
+		if challenged2.Contains(block.Proposer()) {
 			lucky.Add(block.Proposer())
 		}
 		a.Empty(block.AbsentParticipationAccounts) // nobody suspended during grace
 	})
 
-	// In the second half of the grace period, Node 2 should heartbeat for its eligible accounts
+	// In the second half of the grace period, Node 2 should heartbeat for its challenged accounts
 	beated := util.MakeSet[basics.Address]()
 	fixture.WithEveryBlock(challengeRound+grace/2+1, challengeRound+grace, func(block bookkeeping.Block) {
 		t.Logf("2nd half Block %d, proposed by %s\n", block.Round(), block.Proposer())
@@ -202,39 +207,39 @@ func testChallengesOnce(t *testing.T, a *require.Assertions) (retry bool) {
 			hb := txn.Txn.HeartbeatTxnFields
 			t.Logf("Heartbeat txn %v in position %d round %d\n", hb, i, block.Round())
 			a.Contains(match2, hb.HbAddress, hb.HbAddress)                 // only Node 2 is alive
-			a.Contains(eligible2, hb.HbAddress, hb.HbAddress)              // only eligible accounts get heartbeat
+			a.Contains(challenged2, hb.HbAddress, hb.HbAddress)            // only challenged accounts get heartbeat
 			a.NotContains(beated, hb.HbAddress, "rebeat %s", hb.HbAddress) // beat only once
 			beated.Add(hb.HbAddress)
 			a.NotContains(lucky, hb.HbAddress, "unneeded %s", hb.HbAddress) // we should not see a heartbeat from an account that proposed
 		}
-		if eligible2.Contains(block.Proposer()) {
+		if challenged2.Contains(block.Proposer()) {
 			lucky.Add(block.Proposer())
 		}
 		a.Empty(block.AbsentParticipationAccounts) // nobody suspended during grace
 	})
-	a.Equal(eligible2, util.Union(beated, lucky))
+	a.Equal(challenged2, util.Union(beated, lucky))
 
 	blk, err = fixture.WaitForBlockWithTimeout(challengeRound + grace + 1)
 	a.NoError(err)
-	a.Equal(eligible1, util.MakeSet(blk.AbsentParticipationAccounts...))
+	a.Equal(challenged1, util.MakeSet(blk.AbsentParticipationAccounts...))
 	c2.WaitForRound(challengeRound + grace + 1) // synch with c2 so next loop is trustworthy
 
-	// node 1 challenged (eligible) accounts are suspended because node 1 is off
+	// node 1 challenged accounts are suspended because node 1 is off
 	for address := range match1 {
 		data, err := c2.AccountData(address.String())
 		a.NoError(err)
-		if eligible1.Contains(address) {
+		if challenged1.Contains(address) {
 			a.Equal(basics.Offline, data.Status, "%v was not offline in round %d. (%d and %d)",
 				address, challengeRound+grace+1, data.LastHeartbeat, data.LastProposed)
 		} else {
 			a.Equal(basics.Online, data.Status, "%v was not online in round %d. (%d and %d)",
-				address, challengeRound+grace+1, data.LastHeartbeat, data.LastProposed) // not eligible, so not suspended
+				address, challengeRound+grace+1, data.LastHeartbeat, data.LastProposed) // not challengeable, so not suspended
 		}
 		a.NotZero(data.VoteID, address)
 		a.False(data.IncentiveEligible, address) // suspension turns off flag
 	}
 
-	// node 2 challenged accounts are not suspended (saved by heartbeat or weren't eligible)
+	// node 2 challenged accounts are not suspended (saved by heartbeat or weren't challengeable)
 	for address := range match2 {
 		data, err := c2.AccountData(address.String())
 		a.NoError(err)
