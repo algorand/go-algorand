@@ -81,13 +81,13 @@ func TestSigCostFees(t *testing.T) {
 	unknown := protocol.SigScheme{'x', '1'}
 	for _, version := range []protocol.ConsensusVersion{protocol.ConsensusV42, protocol.ConsensusV43} {
 		proto := config.Consensus[version]
-		require.False(t, proto.SigCostPricingEnabled(), version)
+		require.Zero(t, proto.SigCostVersion, version)
 		require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024), version)
 		require.Zero(t, SigSchemeFeeContribution(proto, unknown), version)
 	}
 
 	future := config.Consensus[protocol.ConsensusFuture]
-	require.True(t, future.SigCostPricingEnabled())
+	require.Equal(t, uint64(1), future.SigCostVersion)
 	require.Equal(t, basics.Micros(100), future.PerByteTxnSurcharge)
 	require.Equal(t, basics.Micros(50), future.PerSigOpBudgetSurcharge)
 
@@ -110,13 +110,23 @@ func TestSigCostFees(t *testing.T) {
 	}
 
 	require.Zero(t, SigSchemeFeeContribution(future, unknown))
-	_, ok := SigSchemeCost(unknown)
+	_, ok := SigSchemeCost(future, unknown)
 	require.False(t, ok)
-	_, ok = SigSchemeCost(protocol.SigSchemeLogicSig)
+	_, ok = SigSchemeCost(future, protocol.SigSchemeLogicSig)
+	require.False(t, ok)
+
+	// The version selects the pricing model independently of either rate.
+	bytesOnly := future
+	bytesOnly.PerSigOpBudgetSurcharge = 0
+	require.Equal(t, basics.Micros(366_800), SigSchemeFeeContribution(bytesOnly, protocol.SigSchemeMLDSA44))
+	fixed := future
+	fixed.SigCostVersion = 0
+	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(fixed, protocol.SigSchemeFalcon1024))
+	_, ok = SigSchemeCost(fixed, protocol.SigSchemeFalcon1024)
 	require.False(t, ok)
 }
 
-// TestSigSchemeCost pins the fee inputs independently of AVM opcode costs.
+// TestSigSchemeCost pins the version 1 fee inputs independently of AVM costs.
 // A budget below the allowance still counts when signatures are combined.
 func TestSigSchemeCost(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -132,13 +142,13 @@ func TestSigSchemeCost(t *testing.T) {
 		protocol.SigSchemeSecp256k1:  {Bytes: 97, OpBudget: 1922},
 		protocol.SigSchemeSecp256r1:  {Bytes: 97, OpBudget: 2732},
 	}
-	for _, ts := range basics_testing.SigSchemeTests {
-		require.Contains(t, expected, ts.Scheme)
-		cost, ok := SigSchemeCost(ts.Scheme)
-		require.True(t, ok, ts.Name)
-		require.Equal(t, expected[ts.Scheme], cost, ts.Name)
+	proto := config.ConsensusParams{SigCostVersion: 1}
+	require.Len(t, sigOpBudgets[1], len(expected))
+	for scheme, want := range expected {
+		cost, ok := SigSchemeCost(proto, scheme)
+		require.True(t, ok, scheme)
+		require.Equal(t, want, cost, scheme)
 	}
-	require.Equal(t, SigCost{Bytes: 64, OpBudget: 1722}, Ed25519SigCost)
 }
 
 // TestSigCostFeeContribution checks that the byte and verification allowances
@@ -148,7 +158,7 @@ func TestSigCostFeeContribution(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	ed := Ed25519SigCost
+	ed := SigCost{Bytes: 64, OpBudget: 1722}
 	require.Zero(t, SigCostFeeContribution(proto, ed))
 
 	// Budget below the allowance does not offset bytes above it, nor the other
@@ -158,15 +168,15 @@ func TestSigCostFeeContribution(t *testing.T) {
 	require.Equal(t, basics.Micros(200_000), SigCostFeeContribution(proto, SigCost{Bytes: 64 + 1000, OpBudget: 1722 + 2000}))
 
 	// A second salted Ed25519 signature pays for all 96 bytes and 1722 units.
-	edSalted, ok := SigSchemeCost(protocol.SigSchemeEd25519)
+	edSalted, ok := SigSchemeCost(proto, protocol.SigSchemeEd25519)
 	require.True(t, ok)
 	require.Equal(t, basics.Micros(3_200), SigCostFeeContribution(proto, edSalted))
 	require.Equal(t, basics.Micros(98_900), SigCostFeeContribution(proto, edSalted.Add(edSalted)))
 
 	// A mixed pair also shares one allowance.
-	k1, ok := SigSchemeCost(protocol.SigSchemeSecp256k1)
+	k1, ok := SigSchemeCost(proto, protocol.SigSchemeSecp256k1)
 	require.True(t, ok)
-	m4, ok := SigSchemeCost(protocol.SigSchemeMLDSA44)
+	m4, ok := SigSchemeCost(proto, protocol.SigSchemeMLDSA44)
 	require.True(t, ok)
 	require.Equal(t, SigCost{Bytes: 3829, OpBudget: 5642}, k1.Add(m4))
 	require.Equal(t, basics.Micros(572_500), SigCostFeeContribution(proto, k1.Add(m4)))

@@ -1092,7 +1092,8 @@ func TestSigSchemeOpBudget(t *testing.T) {
 	t.Parallel()
 
 	const msgLen = 256
-	version := config.Consensus[protocol.ConsensusFuture].LogicSigVersion
+	proto := config.Consensus[protocol.ConsensusFuture]
+	version := proto.LogicSigVersion
 	opCost := func(name string, sizes []int, immediates ...byte) int {
 		t.Helper()
 		spec, ok := OpsByName[version][name]
@@ -1122,7 +1123,6 @@ func TestSigSchemeOpBudget(t *testing.T) {
 		protocol.SigSchemeSecp256k1:  ecdsaCost(Secp256k1),
 		protocol.SigSchemeSecp256r1:  ecdsaCost(Secp256r1),
 	}
-	require.Equal(t, budgets[protocol.SigSchemeEd25519], transactions.Ed25519SigCost.OpBudget, "plain Ed25519 allowance")
 	for _, ts := range basics_testing.SigSchemeTests {
 		if ts.Scheme == protocol.SigSchemeMLDSA87 {
 			// Its signature exceeds maxStringSize, so there is no AVM opcode.
@@ -1130,7 +1130,7 @@ func TestSigSchemeOpBudget(t *testing.T) {
 		}
 		expected, ok := budgets[ts.Scheme]
 		require.True(t, ok, "missing AVM cost for %s", ts.Name)
-		cost, ok := transactions.SigSchemeCost(ts.Scheme)
+		cost, ok := transactions.SigSchemeCost(proto, ts.Scheme)
 		require.True(t, ok, ts.Name)
 		require.Equal(t, expected, cost.OpBudget, "%s vs AVM v%d at %d bytes", ts.Name, version, msgLen)
 	}

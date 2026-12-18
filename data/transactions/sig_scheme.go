@@ -38,7 +38,7 @@ var (
 	ErrSigSchemeNotEnabled = errors.New("signature scheme not enabled")
 )
 
-// sigScheme is everything the protocol knows about one SaltedKeySig scheme.
+// sigScheme describes how to verify and size one SaltedKeySig scheme.
 type sigScheme struct {
 	// verifier checks the scheme's signature bytes. It is nil for ls, which
 	// authorizes by evaluating a program, so callers must ask IsLogicSig first.
@@ -48,10 +48,6 @@ type sigScheme struct {
 	// flag itself must stay in config.ConsensusParams, which is versioned and
 	// can be set from a custom consensus.json.
 	enabled func(config.ConsensusParams) bool
-
-	// opBudget is the fixed verification cost per signature for fee purposes.
-	// The values were calibrated against AVM v14 costs for a 256-byte message.
-	opBudget int
 
 	// maxPublicKeySize and maxSignatureSize bound the scheme's bytes on the
 	// wire. They are functions so that a scheme's sizes may come from
@@ -67,7 +63,7 @@ func constSize(n int) func() int { return func() int { return n } }
 //   - add an entry here, with a crypto.SigSchemeVerifier (implementing
 //     crypto.SigSchemeBatchPreparer if the scheme is batch-verified) unless, like ls,
 //     it does not authorize by checking signature bytes,
-//   - set its fixed verification budget and cover it in TestSigSchemeCost,
+//   - include its verification budget in sigOpBudgets and TestSigSchemeCost,
 //   - add its config.ConsensusParams enable flag,
 //   - add the signing/private-key ops in cmd/algokey,
 //   - add it to basics_testing.SigSchemeTests.
@@ -75,60 +71,48 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 	protocol.SigSchemeFalcon1024: {
 		verifier:         crypto.Falcon1024SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnablePQSchemeFalcon1024 },
-		opBudget:         1430,
 		maxPublicKeySize: constSize(crypto.Falcon1024PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon1024MaxSignatureSize),
 	},
 	protocol.SigSchemeFalcon512: {
 		verifier:         crypto.Falcon512SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeFalcon512 },
-		opBudget:         710,
 		maxPublicKeySize: constSize(crypto.Falcon512PublicKeySize),
 		maxSignatureSize: constSize(crypto.Falcon512MaxSignatureSize),
 	},
 	protocol.SigSchemeMLDSA44: {
 		verifier:         crypto.MLDSA44SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA44 },
-		opBudget:         3720,
 		maxPublicKeySize: constSize(mldsa.MLDSA44PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA44SignatureSize),
 	},
 	protocol.SigSchemeMLDSA65: {
 		verifier:         crypto.MLDSA65SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA65 },
-		opBudget:         5870,
 		maxPublicKeySize: constSize(mldsa.MLDSA65PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA65SignatureSize),
 	},
-	// ML-DSA-87's signature exceeds the AVM value limit. Estimate its
-	// verification cost from ML-DSA-65's base (5850) times the measured
-	// time ratio (1.59), rounded to 9300, plus 20 for hashing.
 	protocol.SigSchemeMLDSA87: {
 		verifier:         crypto.MLDSA87SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeMLDSA87 },
-		opBudget:         9320,
 		maxPublicKeySize: constSize(mldsa.MLDSA87PublicKeySize),
 		maxSignatureSize: constSize(mldsa.MLDSA87SignatureSize),
 	},
-	// ECDSA's verification budget includes sha256, ecdsa_pk_decompress and ecdsa_verify.
 	protocol.SigSchemeSecp256k1: {
 		verifier:         crypto.Secp256k1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256k1 },
-		opBudget:         1922,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
 	protocol.SigSchemeSecp256r1: {
 		verifier:         crypto.Secp256r1SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeSecp256r1 },
-		opBudget:         2732,
 		maxPublicKeySize: constSize(crypto.ECDSAPublicKeySize),
 		maxSignatureSize: constSize(crypto.ECDSASignatureSize),
 	},
 	protocol.SigSchemeEd25519: {
 		verifier:         crypto.Ed25519SchemeVerifier{},
 		enabled:          func(proto config.ConsensusParams) bool { return proto.EnableSigSchemeEd25519 },
-		opBudget:         Ed25519SigCost.OpBudget,
 		maxPublicKeySize: constSize(len(crypto.PublicKey{})),
 		maxSignatureSize: constSize(len(crypto.Signature{})),
 	},
@@ -175,25 +159,43 @@ func (c SigCost) Add(o SigCost) SigCost {
 	return SigCost{Bytes: add(c.Bytes, o.Bytes), OpBudget: add(c.OpBudget, o.OpBudget)}
 }
 
-// Ed25519SigCost is the allowance included in the min fee. Plain Ed25519
-// needs no extra public key because the authorizer's address is the key.
-var Ed25519SigCost = SigCost{Bytes: len(crypto.Signature{}), OpBudget: 1722}
+// sigOpBudgets is indexed by SigCostVersion. Add a new table to reprice
+// signatures so older protocols keep their original budgets. Version zero
+// has no table because it uses a fixed surcharge.
+var sigOpBudgets = [config.MaxSigCostVersion + 1]map[protocol.SigScheme]int{
+	// Version 1 uses AVM v14 costs for a 256-byte message.
+	1: {
+		protocol.SigSchemeEd25519:    1722,
+		protocol.SigSchemeFalcon1024: 1430,
+		protocol.SigSchemeFalcon512:  710,
+		protocol.SigSchemeMLDSA44:    3720,
+		protocol.SigSchemeMLDSA65:    5870,
+		// ML-DSA-87's signature exceeds the AVM value limit. Scale ML-DSA-65's
+		// base (5850) by the measured time ratio (1.59), round to 9300,
+		// and add 20 for hashing.
+		protocol.SigSchemeMLDSA87: 9320,
+		// ECDSA includes sha256, ecdsa_pk_decompress and ecdsa_verify.
+		protocol.SigSchemeSecp256k1: 1922,
+		protocol.SigSchemeSecp256r1: 2732,
+	},
+}
 
 // SigSchemeCost returns the cost of one signature. Count the public key and
 // maximum signature size so clients know the fee before signing.
 //
-// Unknown schemes and ls return ok=false. An ls account uses the existing
+// Version zero, unknown schemes and ls return ok=false. An ls account uses the
 // LogicSig execution budget, and logicSigProgramFeeContribution charges for
 // program bytes above the group's allowance. Callers pricing hybrid signatures
 // must account for any embedded LogicSigs separately.
-func SigSchemeCost(scheme protocol.SigScheme) (cost SigCost, ok bool) {
-	s, ok := sigSchemes[scheme]
-	if !ok || s.verifier == nil {
+func SigSchemeCost(proto config.ConsensusParams, scheme protocol.SigScheme) (cost SigCost, ok bool) {
+	budget, ok := sigOpBudgets[proto.SigCostVersion][scheme]
+	if !ok {
 		return SigCost{}, false
 	}
+	s := sigSchemes[scheme]
 	return SigCost{
 		Bytes:    s.maxPublicKeySize() + s.maxSignatureSize(),
-		OpBudget: s.opBudget,
+		OpBudget: budget,
 	}, true
 }
 
@@ -212,9 +214,12 @@ func SigCostFeeContribution(proto config.ConsensusParams, cost SigCost) basics.M
 // Callers must check SigCostPricingEnabled first. PerByteTxnSurcharge
 // already applies to transaction fields in v42 and v43.
 func (c SigCost) feeContribution(proto config.ConsensusParams) basics.Micros {
+	// Plain Ed25519 uses the authorizer's address as its public key and
+	// the same verification budget as salted Ed25519.
+	edBudget := sigOpBudgets[proto.SigCostVersion][protocol.SigSchemeEd25519]
 	// MulInt saturates, so an overflow charges the most it can.
-	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-Ed25519SigCost.Bytes))
-	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-Ed25519SigCost.OpBudget))
+	byteFee, _ := proto.PerByteTxnSurcharge.MulInt(max(0, c.Bytes-len(crypto.Signature{})))
+	budgetFee, _ := proto.PerSigOpBudgetSurcharge.MulInt(max(0, c.OpBudget-edBudget))
 	return basics.AddSaturate(byteFee, budgetFee)
 }
 
@@ -229,7 +234,7 @@ func SigSchemeFeeContribution(proto config.ConsensusParams, scheme protocol.SigS
 		}
 		return 0
 	}
-	cost, ok := SigSchemeCost(scheme)
+	cost, ok := SigSchemeCost(proto, scheme)
 	if !ok {
 		return 0
 	}

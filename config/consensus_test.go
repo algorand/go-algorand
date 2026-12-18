@@ -28,6 +28,8 @@ func TestConsensusParams(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	for proto, params := range Consensus {
+		require.LessOrEqual(t, params.SigCostVersion, uint64(MaxSigCostVersion), proto)
+
 		// Our implementation of Payset.Commit() assumes that
 		// SupportSignedTxnInBlock implies not PaysetCommitUnsupported.
 		if params.SupportSignedTxnInBlock && params.PaysetCommit == PaysetCommitUnsupported {
