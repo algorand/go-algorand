@@ -58,3 +58,22 @@ func TestRuntimeMetrics(t *testing.T) {
 		require.Contains(t, m, tname)
 	}
 }
+
+func TestRuntimeMetricsCustomSelection(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	rm := NewRuntimeMetrics(
+		"/sched/goroutines:goroutines",
+		"/cpu/classes/total:cpu-seconds",
+		"/gc/heap/allocs-by-size:bytes",
+		"/nonexistent:bytes",
+	)
+	var sb strings.Builder
+	rm.WriteMetric(&sb, `host="x"`)
+	output := sb.String()
+
+	require.Regexp(t, `(?m)^algod_go_sched_goroutines_goroutines\{host="x"\} [0-9]+$`, output)
+	require.Regexp(t, `(?m)^algod_go_cpu_classes_total_cpu_seconds\{host="x"\} [0-9]+(\.[0-9]+)?$`, output)
+	require.NotContains(t, output, "algod_go_gc_heap_allocs_by_size_bytes")
+	require.NotContains(t, output, "algod_go_nonexistent_bytes")
+}
