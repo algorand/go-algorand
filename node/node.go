@@ -730,8 +730,8 @@ func (node *AlgorandFullNode) GetPendingTransaction(txID transactions.Txid) (res
 		// Keep looking in the ledger.
 	}
 
-	// quick check for confirmed transactions with LastValid in future
-	// this supposed to cover most of the cases where REST checks for the most recent txns
+	// CheckConfirmedTail gives the round of a transaction confirmed in the last
+	// MaxTxnLife rounds, so the only block to read is the one that has it.
 	if r, confirmed := node.ledger.CheckConfirmedTail(txID); confirmed {
 		tx, foundBlk, err := node.ledger.LookupTxid(txID, r)
 		if err == nil && foundBlk {
@@ -741,55 +741,6 @@ func (node *AlgorandFullNode) GetPendingTransaction(txID transactions.Txid) (res
 				ApplyData:      tx.ApplyData,
 			}, true
 		}
-	}
-	// if found in the pool and not in the tail then return without looking into blocks
-	// because the check appears to be too early
-	if found {
-		return res, found
-	}
-
-	// fallback to blocks lookup
-	var maxLife basics.Round
-	latest := node.ledger.Latest()
-	proto, err := node.ledger.ConsensusParams(latest)
-	if err == nil {
-		maxLife = basics.Round(proto.MaxTxnLife)
-	} else {
-		node.log.Errorf("node.GetPendingTransaction: cannot get consensus params for latest round %v", latest)
-	}
-
-	// Search from newest to oldest round up to the max life of a transaction.
-	maxRound := latest
-	minRound := maxRound.SubSaturate(maxLife)
-
-	// Since we're using uint64, if the minRound is 0, we need to check for an underflow.
-	if minRound == 0 {
-		minRound++
-	}
-
-	// If we did find the transaction, we know there is no point
-	// checking rounds earlier or later than validity rounds
-	if found {
-		if tx.Txn.FirstValid > minRound {
-			minRound = tx.Txn.FirstValid
-		}
-
-		if tx.Txn.LastValid < maxRound {
-			maxRound = tx.Txn.LastValid
-		}
-	}
-
-	for r := maxRound; r >= minRound; r-- {
-		tx, found, err := node.ledger.LookupTxid(txID, r)
-		if err != nil || !found {
-			continue
-		}
-
-		return TxnWithStatus{
-			Txn:            tx.SignedTxn,
-			ConfirmedRound: r,
-			ApplyData:      tx.ApplyData,
-		}, true
 	}
 
 	// Return whatever we found in the pool (if anything).
