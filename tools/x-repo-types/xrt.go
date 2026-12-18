@@ -325,7 +325,8 @@ func serializationDiff(artifactPath, xRepo, xPkgPath, xType, yRepo, yPkgPath, yT
 	}
 	runArgs := []string{"run", main, typeAnalyzer}
 
-	if xRepo+"/"+xPkgPath == "github.com/algorand/go-algorand/config" && xType == "ConsensusParams" {
+	if xRepo+"/"+xPkgPath == "github.com/algorand/go-algorand/config" && xType == "ConsensusParams" &&
+		yRepo+"/"+yPkgPath == "github.com/algorand/go-algorand-sdk/v2/protocol/config" && yType == "ConsensusParams" {
 		unreleased := filepath.Join(artifactPath, "unreleased.go")
 		err = os.WriteFile(unreleased, []byte(unreleasedGo), 0644)
 		if err != nil {
