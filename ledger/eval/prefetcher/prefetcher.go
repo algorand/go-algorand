@@ -517,11 +517,7 @@ func (p *paysetPrefetcher) prefetch(ctx context.Context) {
 	// create a few go-routines to asynchronously perform prefetches, no more than there are
 	// tasks: an empty block starts none and has nothing to wait for.
 	for range min(int64(asyncAccountLoadingThreadCount), tasksCount) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.asyncPrefetchRoutine(tasksQueue, &taskIdx, groupDoneCh)
-		}()
+		wg.Go(func() { p.asyncPrefetchRoutine(tasksQueue, &taskIdx, groupDoneCh) })
 	}
 
 	// iterate on the transaction groups tasks. This array retains the original order.
