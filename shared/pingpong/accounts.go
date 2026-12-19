@@ -260,14 +260,24 @@ func (pps *WorkerState) integrateAccountInfo(addr string, ppa *pingPongAccount, 
 		}
 	}
 	// assets held
+	held := make(map[basics.AssetIndex]bool)
 	if ai.Assets != nil {
 		for _, holding := range *ai.Assets {
 			assetID := holding.AssetID
+			held[assetID] = true
 			pps.cinfo.OptIns[assetID] = uniqueAppend(pps.cinfo.OptIns[assetID], addr)
 			if ppa.holdings == nil {
 				ppa.holdings = make(map[basics.AssetIndex]uint64)
 			}
 			ppa.holdings[assetID] = holding.Amount
+		}
+	}
+	// A holding the ledger doesn't show was recorded from transactions that
+	// have not committed, and may never: a credit can expire in the pool, taking
+	// the sends that spend it along. Left in place, every send from it fails.
+	for assetID := range ppa.holdings {
+		if !held[assetID] {
+			ppa.holdings[assetID] = 0
 		}
 	}
 	// apps created by this account
