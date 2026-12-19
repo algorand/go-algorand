@@ -460,3 +460,53 @@ int 1
 		require.Equal(t, basics.MarkApp, mark)
 	})
 }
+
+// TestMarkAppAccountClose checks that an app account marked as an app account
+// can still be closed by its app, leaving no record behind.
+func TestMarkAppAccountClose(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genBalances, addrs, _ := ledgertesting.NewTestGenesis()
+	ledgertesting.TestConsensusRange(t, 42, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, genBalances, cv, cfg)
+		defer dl.Close()
+		recording := config.Consensus[cv].RecordAuthMarks
+
+		// An app that, on a NoOp call after creation, closes its own account
+		// to the caller.
+		app := dl.fundedApp(addrs[0], 1_000_000, `#pragma version 10
+txn ApplicationID
+bz ok
+txn OnCompletion
+int NoOp
+==
+bz ok
+itxn_begin
+int pay
+itxn_field TypeEnum
+txn Sender
+itxn_field CloseRemainderTo
+itxn_submit
+ok:
+int 1
+`)
+
+		// The first call marks the funded account.
+		dl.txn(&txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], ApplicationID: app, OnCompletion: transactions.OptInOC})
+		mark, _ := dl.marks(app.Address())
+		if recording {
+			require.Equal(t, basics.MarkApp, mark)
+		}
+
+		// Closing it leaves no record, so no mark.
+		dl.txn(&txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], ApplicationID: app})
+		require.Equal(t, basics.AccountData{}, withoutRewardsBase(lookup(t, dl.generator, app.Address())))
+		require.Equal(t, basics.AccountData{}, withoutRewardsBase(lookup(t, dl.validator, app.Address())))
+
+		// Funded again, it starts unmarked until the app is next called.
+		dl.txn(pay(addrs[0], app.Address(), 1_000_000))
+		mark, _ = dl.marks(app.Address())
+		require.True(t, mark.IsZero())
+	})
+}
