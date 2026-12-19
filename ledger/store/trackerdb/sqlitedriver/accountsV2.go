@@ -274,7 +274,7 @@ func (r *accountsV2Reader) OnlineAccountsAll(maxAccounts uint64) ([]trackerdb.Pe
 		var buf []byte
 		var rowid int64
 		data := trackerdb.PersistedOnlineAccountData{}
-		err := rows.Scan(&rowid, &addrbuf, &data.UpdRound, &buf)
+		err = rows.Scan(&rowid, &addrbuf, &data.UpdRound, &buf)
 		if err != nil {
 			return nil, err
 		}
@@ -298,6 +298,9 @@ func (r *accountsV2Reader) OnlineAccountsAll(maxAccounts uint64) ([]trackerdb.Pe
 			return nil, err
 		}
 		result = append(result, data)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -324,7 +327,7 @@ ORDER BY address`, rnd, voteRnd)
 		var addr basics.Address
 		var baseData trackerdb.BaseOnlineAccountData
 		var updround sql.NullInt64
-		err := rows.Scan(&addrbuf, &buf, &updround)
+		err = rows.Scan(&addrbuf, &buf, &updround)
 		if err != nil {
 			return nil, err
 		}
@@ -342,6 +345,9 @@ ORDER BY address`, rnd, voteRnd)
 			return nil, fmt.Errorf("duplicate address in expired online accounts: %s", addr.String())
 		}
 		ret[addr] = &oadata
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	return ret, nil
 }
@@ -428,6 +434,9 @@ func (r *accountsV2Reader) LoadTxTail(ctx context.Context, dbRound basics.Round)
 		roundData = append(roundData, tail)
 		roundHash = append(roundHash, crypto.Hash(data))
 		expectedRound--
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, 0, err
 	}
 	// reverse the array ordering in-place so that it would be incremental order.
 	for i := 0; i < len(roundData)/2; i++ {
@@ -569,6 +578,7 @@ func (r *accountsV2Reader) LoadAllFullAccounts(
 
 		count++
 	}
+	err = baseRows.Err()
 	return
 }
 
@@ -641,6 +651,9 @@ func (r *accountsV2Reader) LoadFullAccount(ctx context.Context, resourcesTable s
 			return
 		}
 	}
+	if err = resRows.Err(); err != nil {
+		return
+	}
 
 	if uint64(len(ad.AssetParams)) != data.TotalAssetParams {
 		err = fmt.Errorf("%s assets params mismatch: %d != %d", addr.String(), len(ad.AssetParams), data.TotalAssetParams)
@@ -679,6 +692,9 @@ func (r *accountsV2Reader) AccountsOnlineRoundParams() (onlineRoundParamsData []
 		}
 
 		onlineRoundParamsData = append(onlineRoundParamsData, data)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	return
 }
@@ -780,6 +796,9 @@ func (w *accountsV2Writer) onlineAccountsDelete(forgetBefore basics.Round, table
 		}
 		// delete all subsequent entries
 		rowids = append(rowids, rowid.Int64)
+	}
+	if err = rows.Err(); err != nil {
+		return err
 	}
 
 	return onlineAccountsDeleteByRowIDs(w.e, rowids, table)
