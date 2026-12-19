@@ -63,8 +63,8 @@ func (cb *roundCowState) checkMark(sender basics.Address, acct ledgercore.Accoun
 // recordMark records used as the Mark of sender's current authorizer: in Mark
 // if sender is not rekeyed, otherwise in AuthMark. It runs before the
 // transaction is applied, so that an app called by the transaction sees its
-// sender's Mark, and so that Rekey has not yet changed the authorizer. A Mark,
-// once recorded, is never overwritten.
+// sender's Mark, and so that Rekey has not yet changed the authorizer. See
+// basics.Mark.Updated for when a recorded Mark changes.
 func (cb *roundCowState) recordMark(sender basics.Address, used basics.Mark) error {
 	if used.IsZero() {
 		return nil
@@ -77,10 +77,11 @@ func (cb *roundCowState) recordMark(sender basics.Address, used basics.Mark) err
 	if !acct.AuthAddr.IsZero() {
 		target = &acct.AuthMark
 	}
-	if !target.IsZero() {
+	updated := target.Updated(used)
+	if updated == *target {
 		return nil
 	}
-	*target = used
+	*target = updated
 	return cb.putAccount(sender, acct)
 }
 

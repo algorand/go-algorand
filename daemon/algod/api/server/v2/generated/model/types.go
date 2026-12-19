@@ -211,7 +211,7 @@ type Account struct {
 	// LastProposed The round in which this account last proposed the block.
 	LastProposed *basics.Round `json:"last-proposed,omitempty"`
 
-	// Mark \[mark\] the kind of authorization this account has used while it was its own authorizer: e (Ed25519), m (multisig), l (LogicSig contract account), a (app), or s followed by the salted-key signature scheme (for example sf1 or sm4). Omitted if none has been recorded. A missing mark only means none has been recorded since recording began, not that the account uses Ed25519. If the account is marked m, l, a or s, an Ed25519 signature is refused for it.
+	// Mark \[mark\] the kind of authorization this account has used while it was its own authorizer: e (Ed25519), m (multisig), l (LogicSig contract account), a (app), or s followed by the salted-key signature scheme (for example sf1 or sm4). Omitted if none has been recorded. A missing mark only means none has been recorded since recording began, not that the account uses Ed25519. If the account is marked m, l, a or s, an Ed25519 signature is refused for it. An e mark is replaced if the account is later authorized in one of those ways, since that proves the earlier Ed25519 signature was forged; no other mark is ever replaced.
 	Mark *string `json:"mark,omitempty"`
 
 	// MinBalance MicroAlgo balance required by the account.

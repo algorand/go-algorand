@@ -179,7 +179,7 @@ func TestMarkEnforcement(t *testing.T) {
 }
 
 // TestMarkRecording checks that each kind of authorization is recorded on the
-// account's first use, and that a Mark is never overwritten.
+// account's first use, and when a recorded Mark changes.
 func TestMarkRecording(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -217,11 +217,23 @@ func TestMarkRecording(t *testing.T) {
 			require.Equal(t, c.mark, mark)
 		}
 
-		// A later use of another kind does not overwrite the first.
+		// An Ed25519 Mark followed by a contract-account LogicSig is how a
+		// forged signature on a dormant LogicSig account looks once its program
+		// is used again. The LogicSig use replaces the Mark, and the forged key
+		// is refused from then on.
 		dl.authTxn(pay(addrs[1], addrs[0], 1), byLsig)
 		mark, _ := dl.marks(addrs[1])
 		if recording {
-			require.Equal(t, basics.MarkEd25519, mark)
+			require.Equal(t, basics.MarkLsig, mark)
+			dl.authTxn(pay(addrs[1], addrs[0], 1), bySig, markErr)
+		}
+
+		// A hashed-address Mark is never replaced, not even by another
+		// hashed-address kind.
+		dl.authTxn(pay(addrs[3], addrs[0], 1), byLsig)
+		mark, _ = dl.marks(addrs[3])
+		if recording {
+			require.Equal(t, basics.MarkMsig, mark)
 		}
 
 		// Marks survive a reload from the database.
@@ -427,6 +439,20 @@ int 1
 		mark, authMark := dl.marks(addrs[1])
 		require.Equal(t, expect(basics.MarkEd25519), mark)
 		require.Equal(t, expect(basics.MarkApp), authMark)
+
+		// A forged Ed25519 signature on a dormant app account marks it e, but
+		// the app's next call replaces that with a, and the forged key is
+		// refused from then on.
+		dormant := dl.fundedApp(addrs[0], 1_000_000, source)
+		dl.authTxn(pay(dormant.Address(), addrs[0], 1), bySig)
+		mark, _ = dl.marks(dormant.Address())
+		require.Equal(t, expect(basics.MarkEd25519), mark)
+		dl.txn(&txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], ApplicationID: dormant, OnCompletion: transactions.OptInOC})
+		mark, _ = dl.marks(dormant.Address())
+		require.Equal(t, expect(basics.MarkApp), mark)
+		if recording {
+			dl.authTxn(pay(dormant.Address(), addrs[0], 1), bySig, markErr)
+		}
 
 		// Creating an app fails if someone has already authorized a
 		// transaction as its address. Each transaction below advances the

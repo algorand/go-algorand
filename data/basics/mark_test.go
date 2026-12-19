@@ -57,6 +57,31 @@ func TestMark(t *testing.T) {
 	require.Equal(t, protocol.SigSchemeFalcon1024, m.SigScheme())
 }
 
+func TestMarkUpdated(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	salted := SaltedMark(protocol.SigSchemeFalcon512)
+	all := []Mark{{}, MarkEd25519, MarkMsig, MarkLsig, MarkApp, salted}
+	for _, m := range all {
+		for _, used := range all[1:] {
+			got := m.Updated(used)
+			switch {
+			case m.IsZero():
+				// An unmarked address takes the first authorization.
+				require.Equal(t, used, got, "%q then %q", m, used)
+			case m == MarkEd25519 && used.IsHashedAddress():
+				// A hashed-address use shows the Ed25519 Mark was forged.
+				require.Equal(t, used, got, "%q then %q", m, used)
+			default:
+				// Otherwise the Mark stays, so a hashed-address Mark is never
+				// replaced, not even by another hashed-address kind.
+				require.Equal(t, m, got, "%q then %q", m, used)
+			}
+		}
+	}
+}
+
 func TestMarkEncoding(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

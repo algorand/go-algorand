@@ -392,19 +392,24 @@ func closeOutApplication(balances Balances, sender basics.Address, appIdx basics
 }
 
 // markAppAccount marks the account of app appIdx as an app account, if the
-// account exists and has no Mark yet. Marking on every call, rather than only
-// when the app issues an inner transaction, protects the common pattern of
-// funding an app's account and calling the app in one group.
+// account exists, as basics.Mark.Updated allows. Marking on every call, rather
+// than only when the app issues an inner transaction, protects the common
+// pattern of funding an app's account and calling the app in one group, and
+// replaces an Ed25519 Mark that a forged signature left on a dormant account.
 func markAppAccount(balances Balances, appIdx basics.AppIndex) error {
 	addr := appIdx.Address()
 	acct, err := balances.Get(addr, false)
 	if err != nil {
 		return err
 	}
-	if acct.IsZero() || !acct.Mark.IsZero() {
+	if acct.IsZero() {
 		return nil
 	}
-	acct.Mark = basics.MarkApp
+	updated := acct.Mark.Updated(basics.MarkApp)
+	if updated == acct.Mark {
+		return nil
+	}
+	acct.Mark = updated
 	return balances.Put(addr, acct)
 }
 

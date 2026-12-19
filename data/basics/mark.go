@@ -78,6 +78,18 @@ func (m Mark) IsHashedAddress() bool {
 	return m == MarkMsig || m == MarkLsig || m == MarkApp || m.IsSalted()
 }
 
+// Updated returns the Mark to keep for an address marked m that has just been
+// authorized as used shows. An unmarked address takes used. MarkEd25519 is
+// replaced by a hashed-address Mark, because authorizing as a hashed address
+// proves the address is a hash, so the earlier Ed25519 signature must have been
+// forged. Otherwise m is kept, so a hashed-address Mark is never replaced.
+func (m Mark) Updated(used Mark) Mark {
+	if m.IsZero() || (m == MarkEd25519 && used.IsHashedAddress()) {
+		return used
+	}
+	return m
+}
+
 // String returns the Mark's ASCII with trailing zero bytes dropped, such as "e"
 // or "sm4", or "" for an unrecorded Mark.
 func (m Mark) String() string {
