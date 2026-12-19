@@ -238,6 +238,8 @@ type Account struct {
 	// * sig
 	// * msig
 	// * lsig
+	//
+	// Not populated by algod; see mark and auth-mark.
 	SigType *AccountSigType `json:"sig-type,omitempty"`
 
 	// Status \[onl\] delegation status of the account's MicroAlgos
@@ -269,6 +271,8 @@ type Account struct {
 // * sig
 // * msig
 // * lsig
+//
+// Not populated by algod; see mark and auth-mark.
 type AccountSigType string
 
 // AccountApplicationResource AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.

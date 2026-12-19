@@ -1150,7 +1150,7 @@
             "x-go-type": "basics.Round"
           },
           "sig-type": {
-            "description": "Indicates what type of signature is used by this account, must be one of:\n* sig\n* msig\n* lsig",
+            "description": "Indicates what type of signature is used by this account, must be one of:\n* sig\n* msig\n* lsig\n\nNot populated by algod; see mark and auth-mark.",
             "enum": [
               "sig",
               "msig",
