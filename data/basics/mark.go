@@ -68,12 +68,13 @@ func (m Mark) IsZero() bool {
 	return m == Mark{}
 }
 
-// ForbidsEd25519 reports whether an address with this Mark must not be
-// authorized by an Ed25519 signature. LogicSig, multisig, app and salted-key
-// addresses are hashes that can lie on the Edwards25519 curve, so a quantum
-// adversary could compute an Ed25519 key for one, though no honest holder has
-// one.
-func (m Mark) ForbidsEd25519() bool {
+// IsHashedAddress reports whether the Mark shows that the address is a hash
+// (of a LogicSig program, multisig, app, or salted key, including salted
+// Ed25519 "sed") rather than an Ed25519 public key. Such a hash can lie on the
+// Edwards25519 curve, so a quantum adversary could compute a private key for it,
+// though no honest holder has one. An unsalted Ed25519 signature must therefore
+// never authorize such an address.
+func (m Mark) IsHashedAddress() bool {
 	return m == MarkMsig || m == MarkLsig || m == MarkApp || m.IsSalted()
 }
 

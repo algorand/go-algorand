@@ -31,9 +31,9 @@ func TestMark(t *testing.T) {
 
 	var none protocol.SigScheme
 	cases := []struct {
-		mark    Mark
-		str     string
-		forbids bool
+		mark   Mark
+		str    string
+		hashed bool
 	}{
 		{Mark{}, "", false},
 		{MarkEd25519, "e", false},
@@ -45,7 +45,7 @@ func TestMark(t *testing.T) {
 	}
 	for _, c := range cases {
 		require.Equal(t, c.str, c.mark.String())
-		require.Equal(t, c.forbids, c.mark.ForbidsEd25519(), c.str)
+		require.Equal(t, c.hashed, c.mark.IsHashedAddress(), c.str)
 		require.Equal(t, c.str == "", c.mark.IsZero(), c.str)
 	}
 

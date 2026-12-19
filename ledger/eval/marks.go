@@ -53,7 +53,7 @@ func (cb *roundCowState) checkMark(sender basics.Address, acct ledgercore.Accoun
 	if err != nil {
 		return err
 	}
-	if governing.ForbidsEd25519() {
+	if governing.IsHashedAddress() {
 		return fmt.Errorf("%v may not be authorized by an Ed25519 signature: its authorizer is marked %q",
 			sender, governing.String())
 	}
