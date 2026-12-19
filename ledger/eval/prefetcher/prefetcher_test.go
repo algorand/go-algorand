@@ -143,6 +143,11 @@ type loadedAccountDataEntryKey struct {
 	address       basics.Address
 }
 
+func appAddressPtr(aidx basics.AppIndex) *basics.Address {
+	addr := aidx.Address()
+	return &addr
+}
+
 func convertLoadedAccountDataEntries(entries []prefetcher.LoadedAccountDataEntry) map[loadedAccountDataEntryKey]*ledgercore.AccountData {
 	res := make(map[loadedAccountDataEntryKey]*ledgercore.AccountData)
 
@@ -521,6 +526,11 @@ func TestEvaluatorPrefetcher(t *testing.T) {
 						AccountBaseData: ledgercore.AccountBaseData{MicroAlgos: basics.MicroAlgos{Raw: 100000000}},
 					},
 				},
+				{
+					// An app call marks its app's account, so it is prefetched.
+					Address: appAddressPtr(10),
+					Data:    &ledgercore.AccountData{},
+				},
 				/*
 					{
 						Address: makeAddressPtr(4),
@@ -611,6 +621,11 @@ func TestEvaluatorPrefetcher(t *testing.T) {
 					Data: &ledgercore.AccountData{
 						AccountBaseData: ledgercore.AccountBaseData{MicroAlgos: basics.MicroAlgos{Raw: 100000000}},
 					},
+				},
+				{
+					// An app call marks its app's account, so it is prefetched.
+					Address: appAddressPtr(10),
+					Data:    &ledgercore.AccountData{},
 				},
 				// 4 and 5 are here because when using Access, if accounts are
 				// not used in a cross product, they are assumed prefetch

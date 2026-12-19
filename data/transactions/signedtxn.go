@@ -183,6 +183,30 @@ func (s SignedTxn) HasSignature() bool {
 	return !s.Sig.Blank() || !s.Msig.Blank() || !s.Lsig.Blank() || !s.SKsig.Blank()
 }
 
+// Mark returns the basics.Mark for the kind of authorization s carries, or the
+// zero Mark if it carries none. A delegated LogicSig is classified by its
+// delegating signature, since that signature, not the program, ties it to the
+// authorizing address.
+func (s SignedTxn) Mark() basics.Mark {
+	switch {
+	case !s.Sig.Blank():
+		return basics.MarkEd25519
+	case !s.Msig.Blank():
+		return basics.MarkMsig
+	case !s.SKsig.Blank():
+		return basics.SaltedMark(s.SKsig.Scheme)
+	case s.Lsig.Blank():
+		return basics.Mark{}
+	case !s.Lsig.Sig.Blank():
+		return basics.MarkEd25519
+	case !s.Lsig.Msig.Blank(), !s.Lsig.LMsig.Blank():
+		return basics.MarkMsig
+	case !s.Lsig.SKsig.Blank():
+		return basics.SaltedMark(s.Lsig.SKsig.Scheme)
+	}
+	return basics.MarkLsig
+}
+
 // signatureFeeContribution dispatches the fee contribution of the signature type.
 func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics.Micros {
 	if !s.SKsig.Blank() {

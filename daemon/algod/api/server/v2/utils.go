@@ -108,6 +108,29 @@ func addrOrNil(addr basics.Address) *string {
 	return &ret
 }
 
+// markOrNil returns the Mark's ASCII form, such as "e" or "sm4", or nil if no
+// Mark has been recorded.
+func markOrNil(mark basics.Mark) *string {
+	if mark.IsZero() {
+		return nil
+	}
+	ret := mark.String()
+	return &ret
+}
+
+// nilToZeroMark parses the form markOrNil produces.
+func nilToZeroMark(str *string) (basics.Mark, error) {
+	var mark basics.Mark
+	if str == nil {
+		return mark, nil
+	}
+	if len(*str) == 0 || len(*str) > len(mark) {
+		return mark, fmt.Errorf("invalid mark %q", *str)
+	}
+	copy(mark[:], *str)
+	return mark, nil
+}
+
 func digestOrNil(digest crypto.Digest) *[]byte {
 	if digest.IsZero() {
 		return nil
