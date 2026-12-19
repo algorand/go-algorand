@@ -960,6 +960,10 @@ func (pps *WorkerState) sendFromTo(
 		}
 
 		if sendErr != nil {
+			if len(updates) == 0 && update != nil {
+				updates = []txnUpdate{update}
+			}
+			pps.refreshAssetSenders(client, updates)
 			err = sendErr
 			return
 		}
@@ -1237,6 +1241,28 @@ type assetUpdate struct {
 	aidx basics.AssetIndex
 	amt  uint64
 	fee  uint64
+}
+
+// refreshAssetSenders sets the recorded holding of the sender of each asset
+// transfer in updates, which the node refused, to its holding in the ledger.
+// apply records holdings from the transfers the node accepted, so a credit
+// that expires before it commits leaves its receiver's recorded holding too
+// high, and every send from it then fails. The background refresh doesn't
+// correct it when the account's opt-in hasn't committed either: the ledger
+// then has no holding, and the lookup here fails, so that counts as none.
+func (pps *WorkerState) refreshAssetSenders(client *libgoal.Client, updates []txnUpdate) {
+	for _, u := range updates {
+		au, ok := u.(*assetUpdate)
+		if !ok {
+			continue
+		}
+		var amount uint64
+		resp, err := client.AccountAssetInformation(au.from, au.aidx)
+		if err == nil && resp.AssetHolding != nil {
+			amount = resp.AssetHolding.Amount
+		}
+		pps.accounts[au.from].holdings[au.aidx] = amount
+	}
 }
 
 func (au *assetUpdate) apply(pps *WorkerState) {
