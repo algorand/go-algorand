@@ -51,10 +51,10 @@ func TestMark(t *testing.T) {
 
 	// Only a salted-key Mark carries a scheme.
 	require.False(t, MarkLsig.IsSalted())
-	require.Equal(t, none, MarkLsig.Scheme())
+	require.Equal(t, none, MarkLsig.SigScheme())
 	m := SaltedMark(protocol.SigSchemeFalcon1024)
 	require.True(t, m.IsSalted())
-	require.Equal(t, protocol.SigSchemeFalcon1024, m.Scheme())
+	require.Equal(t, protocol.SigSchemeFalcon1024, m.SigScheme())
 }
 
 func TestMarkEncoding(t *testing.T) {

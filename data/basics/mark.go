@@ -57,9 +57,9 @@ func (m Mark) IsSalted() bool {
 	return m[0] == saltedKind
 }
 
-// Scheme returns the SigScheme recorded in a salted-key Mark, or the zero
+// SigScheme returns the SigScheme recorded in a salted-key Mark, or the zero
 // SigScheme.
-func (m Mark) Scheme() protocol.SigScheme {
+func (m Mark) SigScheme() protocol.SigScheme {
 	return protocol.SigScheme{m[1], m[2]}
 }
 
