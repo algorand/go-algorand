@@ -409,6 +409,8 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 	for accountsAdjusted > 0 {
 		accountsAdjusted = 0
 		adjStart := time.Now()
+		// sent maps the payments of this pass to the accounts they fund.
+		sent := make(map[transactions.Txid]string)
 		for addr, acct := range pps.accounts {
 			if addr == pps.cfg.SrcAccount {
 				continue
@@ -440,6 +442,7 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 				return err
 			}
 			srcFunds -= tx.Fee.Raw
+			sent[tx.ID()] = addr
 			accountsAdjusted++
 			if !pps.cfg.Quiet {
 				fmt.Printf("account balance for key %s will be %d\n", addr, minFund)
@@ -449,18 +452,77 @@ func (pps *WorkerState) fundAccounts(client *libgoal.Client) error {
 		}
 		pps.accounts[pps.cfg.SrcAccount].setBalance(srcFunds)
 		waitStart := time.Now()
-		// wait until all the above transactions are sent, or that we have no more transactions
-		// in our pending transaction pool coming from the source account.
-		err = waitPendingTransactions([]string{pps.cfg.SrcAccount}, client)
-		if err != nil {
-			return err
+		pending, waitErr := waitSentTransactions(client, []string{pps.cfg.SrcAccount}, sent)
+		if waitErr != nil {
+			return waitErr
 		}
 		waitStop := time.Now()
 		if !pps.cfg.Quiet {
 			fmt.Printf("%d sent (%s); waited %s\n", accountsAdjusted, waitStart.Sub(adjStart).String(), waitStop.Sub(waitStart).String())
 		}
+		if pending > 0 {
+			fmt.Printf("%d of %d funding payments still pending after %d rounds; funding their accounts again if short\n", pending, len(sent), sentTxnWaitRounds)
+		}
+		// A payment can leave the pool without being committed, or still be
+		// pending, so the balances set above are re-read, and the next pass
+		// funds the accounts that are short.
+		for _, addr := range sent {
+			balance, balanceErr := client.GetBalance(addr)
+			if balanceErr != nil {
+				return balanceErr
+			}
+			pps.accounts[addr].setBalance(balance)
+		}
 	}
 	return err
+}
+
+// sentTxnWaitRounds bounds how long setup waits for the transactions it sent to
+// leave the transaction pool.
+const sentTxnWaitRounds = 10
+
+// waitSentTransactions waits until none of the transactions in sent, which
+// senders sent, is in the node's transaction pool, or until sentTxnWaitRounds
+// rounds have passed, and returns how many are still there. Other pingpong
+// processes on the node may send from the same source account, so only sent is
+// waited for. The network can drop a transaction after this node accepted it,
+// and nothing sends it again, so it stays in this node's pool until its last
+// valid round.
+func waitSentTransactions(client *libgoal.Client, senders []string, sent map[transactions.Txid]string) (int, error) {
+	if len(sent) == 0 {
+		return 0, nil
+	}
+	status, err := client.Status()
+	if err != nil {
+		return 0, err
+	}
+	deadline := status.LastRound + sentTxnWaitRounds
+	for {
+		pending := 0
+		for _, sender := range senders {
+			pendingTxns, pendingErr := client.GetParsedPendingTransactionsByAddress(sender, 0)
+			if pendingErr != nil {
+				fmt.Printf("failed to check pending transaction pool status : %v\n", pendingErr)
+				return 0, pendingErr
+			}
+			for _, stxn := range pendingTxns.TopTransactions {
+				if _, ok := sent[stxn.ID()]; ok {
+					pending++
+				}
+			}
+		}
+		if pending == 0 {
+			return 0, nil
+		}
+		status, err = client.Status()
+		if err != nil {
+			return pending, err
+		}
+		if status.LastRound >= deadline {
+			return pending, nil
+		}
+		waitForNextRoundOrSleep(client, 500*time.Millisecond)
+	}
 }
 
 func (pps *WorkerState) sendPaymentFromSourceAccount(client *libgoal.Client, to string, fee, amount uint64, srcAcct *pingPongAccount) (transactions.Transaction, error) {
@@ -898,6 +960,10 @@ func (pps *WorkerState) sendFromTo(
 		}
 
 		if sendErr != nil {
+			if len(updates) == 0 && update != nil {
+				updates = []txnUpdate{update}
+			}
+			pps.refreshAssetSenders(client, updates)
 			err = sendErr
 			return
 		}
@@ -1175,6 +1241,28 @@ type assetUpdate struct {
 	aidx basics.AssetIndex
 	amt  uint64
 	fee  uint64
+}
+
+// refreshAssetSenders sets the recorded holding of the sender of each asset
+// transfer in updates, which the node refused, to its holding in the ledger.
+// apply records holdings from the transfers the node accepted, so a credit
+// that expires before it commits leaves its receiver's recorded holding too
+// high, and every send from it then fails. The background refresh doesn't
+// correct it when the account's opt-in hasn't committed either: the ledger
+// then has no holding, and the lookup here fails, so that counts as none.
+func (pps *WorkerState) refreshAssetSenders(client *libgoal.Client, updates []txnUpdate) {
+	for _, u := range updates {
+		au, ok := u.(*assetUpdate)
+		if !ok {
+			continue
+		}
+		var amount uint64
+		resp, err := client.AccountAssetInformation(au.from, au.aidx)
+		if err == nil && resp.AssetHolding != nil {
+			amount = resp.AssetHolding.Amount
+		}
+		pps.accounts[au.from].holdings[au.aidx] = amount
+	}
 }
 
 func (au *assetUpdate) apply(pps *WorkerState) {

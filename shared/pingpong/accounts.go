@@ -397,40 +397,63 @@ func (pps *WorkerState) makeNewAssets(client *libgoal.Client) (err error) {
 			break
 		}
 		assetsNeeded--
-		var meta [32]byte
-		crypto.RandBytes(meta[:])
-		assetName := fmt.Sprintf("pong%d_%d", len(pps.cinfo.AssetParams), rand.Intn(8999)+1000)
-		if !pps.cfg.Quiet {
-			fmt.Printf("Creating asset %s\n", assetName)
-		}
-		tx, createErr := client.MakeUnsignedAssetCreateTx(totalSupply, false, addr, addr, addr, addr, "ping", assetName, "", meta[:], 0)
-		if createErr != nil {
-			fmt.Printf("Cannot make asset create txn with meta %x\n", meta)
-			err = createErr
-			return
-		}
-		tx, err = client.FillUnsignedTxTemplate(addr, 0, 0, pps.cfg.MaxFee, tx)
-		if err != nil {
-			fmt.Printf("Cannot fill asset creation txn\n")
-			return
-		}
-		tx.Note = pps.makeNextUniqueNoteField()
-		pps.schedule(1)
-		_, err = signAndBroadcastTransaction(pps.accounts[addr], tx, client)
-		if err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "signing and broadcasting asset creation failed with error %v\n", err)
-			return
-		}
 		newAssetAddrs[addr] = acct
 	}
-	// wait for asset creation transactions to be confirmed
-	creatorAddrs := make([]string, 0, len(newAssetAddrs))
-	for addr := range newAssetAddrs {
-		creatorAddrs = append(creatorAddrs, addr)
+	// createdBefore counts the known assets of each creator, so that a new one
+	// shows that its creation was committed.
+	createdBefore := make(map[string]int, len(newAssetAddrs))
+	for _, params := range pps.cinfo.AssetParams {
+		createdBefore[params.Creator]++
 	}
-	err = waitPendingTransactions(creatorAddrs, client)
-	if err != nil {
-		return fmt.Errorf("waiting for asset creation txns: %w", err)
+	// The network can drop a creation after this node accepted it, so the
+	// creations that are not committed after a bounded wait are sent again.
+	unconfirmed := maps.Clone(newAssetAddrs)
+	for len(unconfirmed) > 0 {
+		sent := make(map[transactions.Txid]string, len(unconfirmed))
+		for addr := range unconfirmed {
+			var meta [32]byte
+			crypto.RandBytes(meta[:])
+			assetName := fmt.Sprintf("pong%d_%d", len(pps.cinfo.AssetParams), rand.Intn(8999)+1000)
+			if !pps.cfg.Quiet {
+				fmt.Printf("Creating asset %s\n", assetName)
+			}
+			tx, createErr := client.MakeUnsignedAssetCreateTx(totalSupply, false, addr, addr, addr, addr, "ping", assetName, "", meta[:], 0)
+			if createErr != nil {
+				fmt.Printf("Cannot make asset create txn with meta %x\n", meta)
+				err = createErr
+				return
+			}
+			tx, err = client.FillUnsignedTxTemplate(addr, 0, 0, pps.cfg.MaxFee, tx)
+			if err != nil {
+				fmt.Printf("Cannot fill asset creation txn\n")
+				return
+			}
+			tx.Note = pps.makeNextUniqueNoteField()
+			pps.schedule(1)
+			_, err = signAndBroadcastTransaction(pps.accounts[addr], tx, client)
+			if err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "signing and broadcasting asset creation failed with error %v\n", err)
+				return
+			}
+			sent[tx.ID()] = addr
+		}
+		creators := slices.Collect(maps.Keys(unconfirmed))
+		pending, waitErr := waitSentTransactions(client, creators, sent)
+		if waitErr != nil {
+			return fmt.Errorf("waiting for asset creation txns: %w", waitErr)
+		}
+		if pending > 0 {
+			fmt.Printf("%d of %d asset creations still pending after %d rounds; creating the missing assets again\n", pending, len(sent), sentTxnWaitRounds)
+		}
+		for _, addr := range creators {
+			ai, infoErr := client.AccountInformation(addr, true)
+			if infoErr != nil {
+				return fmt.Errorf("cannot lookup account %s after asset creation: %w", addr, infoErr)
+			}
+			if ai.CreatedAssets != nil && len(*ai.CreatedAssets) > createdBefore[addr] {
+				delete(unconfirmed, addr)
+			}
+		}
 	}
 
 	// fetch account data for newly created assets
