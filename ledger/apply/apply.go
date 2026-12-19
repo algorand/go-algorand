@@ -125,6 +125,20 @@ func Rekey(balances Balances, tx *transactions.Transaction) error {
 			acct.AuthAddr = tx.RekeyTo
 		}
 
+		if balances.ConsensusParams().RecordAuthMarks {
+			// AuthMark describes the new AuthAddr, which is known from its
+			// own Mark. Copying it now keeps it even if that account later
+			// closes, and saves a lookup when checking this account.
+			acct.AuthMark = basics.Mark{}
+			if !acct.AuthAddr.IsZero() {
+				authorizer, getErr := balances.Get(acct.AuthAddr, false)
+				if getErr != nil {
+					return getErr
+				}
+				acct.AuthMark = authorizer.Mark
+			}
+		}
+
 		err = balances.Put(tx.Sender, acct)
 		if err != nil {
 			return err

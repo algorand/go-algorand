@@ -369,6 +369,9 @@ func (p *paysetPrefetcher) prefetch(ctx context.Context) {
 				if stxn.Txn.ApplicationID != 0 {
 					// load the global - so that we'll have the program
 					queue = queue.addAppTask(stxn.Txn.ApplicationID, task, resourceTasks)
+					// load the app's account, which an app call marks if it exists
+					appAddr := stxn.Txn.ApplicationID.Address()
+					queue = queue.addAccountTask(&appAddr, task, accountTasks)
 					// load the local - so that we'll have the local state
 					// TODO: this is something we need to decide if we want to enable, since not
 					// every application call would use local storage.
@@ -464,6 +467,10 @@ func (p *paysetPrefetcher) prefetch(ctx context.Context) {
 			if !stxn.Txn.Sender.IsZero() {
 				queue = queue.addAccountTask(&stxn.Txn.Sender, task, accountTasks)
 			}
+			// Rekey copies the new authorizer's Mark, and checking a rekeyed
+			// sender may consult its authorizer's Mark.
+			queue = queue.addAccountTask(&stxn.Txn.RekeyTo, task, accountTasks)
+			queue = queue.addAccountTask(&stxn.AuthAddr, task, accountTasks)
 		}
 		totalBalances += task.balancesCount
 		totalResources += task.resourcesCount

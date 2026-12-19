@@ -1085,6 +1085,10 @@
             "type": "string",
             "x-algorand-format": "Address"
           },
+          "auth-mark": {
+            "description": "\\[amark\\] the kind of authorization the account's auth-addr has used for it, in the same form as mark. Set from the auth-addr account's own mark when the account is rekeyed, or recorded on the auth-addr's first use for this account. If it is omitted for a rekeyed account, the auth-addr account's own mark applies.",
+            "type": "string"
+          },
           "created-apps": {
             "description": "\\[appp\\] parameters of applications created by this account including app global data.\n\nNote: the raw account uses `map[int] -> AppParams` for this type.",
             "items": {
@@ -1112,6 +1116,10 @@
             "description": "The round in which this account last proposed the block.",
             "type": "integer",
             "x-go-type": "basics.Round"
+          },
+          "mark": {
+            "description": "\\[mark\\] the kind of authorization this account has used while it was its own authorizer: e (Ed25519), m (multisig), l (LogicSig contract account), a (app), or s followed by the salted-key signature scheme (for example sf1 or sm4). Omitted if none has been recorded. A missing mark only means none has been recorded since recording began, not that the account uses Ed25519. If the account is marked m, l, a or s, an Ed25519 signature is refused for it.",
+            "type": "string"
           },
           "min-balance": {
             "description": "MicroAlgo balance required by the account.\n\nThe requirement grows based on asset and application usage.",

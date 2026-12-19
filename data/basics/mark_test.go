@@ -1,0 +1,74 @@
+// Copyright (C) 2019-2026 Algorand Foundation Ltd.
+// This file is part of go-algorand
+//
+// go-algorand is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// go-algorand is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
+
+package basics
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/algorand/go-algorand/protocol"
+	"github.com/algorand/go-algorand/test/partitiontest"
+)
+
+func TestMark(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var none protocol.SigScheme
+	cases := []struct {
+		mark    Mark
+		str     string
+		forbids bool
+	}{
+		{Mark{}, "", false},
+		{MarkEd25519, "e", false},
+		{MarkMsig, "m", true},
+		{MarkLsig, "l", true},
+		{MarkApp, "a", true},
+		{SaltedMark(protocol.SigSchemeMLDSA44), "sm4", true},
+		{SaltedMark(protocol.SigSchemeLogicSig), "sls", true},
+	}
+	for _, c := range cases {
+		require.Equal(t, c.str, c.mark.String())
+		require.Equal(t, c.forbids, c.mark.ForbidsEd25519(), c.str)
+		require.Equal(t, c.str == "", c.mark.IsZero(), c.str)
+	}
+
+	// Only a salted-key Mark carries a scheme.
+	require.False(t, MarkLsig.IsSalted())
+	require.Equal(t, none, MarkLsig.Scheme())
+	m := SaltedMark(protocol.SigSchemeFalcon1024)
+	require.True(t, m.IsSalted())
+	require.Equal(t, protocol.SigSchemeFalcon1024, m.Scheme())
+}
+
+func TestMarkEncoding(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// An unmarked account encodes exactly as it did before marks existed.
+	ad := AccountData{MicroAlgos: MicroAlgos{Raw: 7}}
+	before := protocol.Encode(&ad)
+	require.NotContains(t, string(before), "mark")
+
+	ad.Mark = SaltedMark(protocol.SigSchemeFalcon512)
+	ad.AuthMark = MarkApp
+	var decoded AccountData
+	require.NoError(t, protocol.Decode(protocol.Encode(&ad), &decoded))
+	require.Equal(t, ad, decoded)
+}

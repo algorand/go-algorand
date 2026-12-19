@@ -105,6 +105,8 @@ func TestAccount(t *testing.T) {
 			},
 		},
 		AssetParams: map[basics.AssetIndex]basics.AssetParams{assetIdx1: assetParams1, assetIdx2: assetParams2},
+		Mark:        basics.MarkEd25519,
+		AuthMark:    basics.SaltedMark(protocol.SigSchemeMLDSA44),
 	}
 	b := a.WithUpdatedRewards(proto.RewardUnit, 100)
 
@@ -119,6 +121,8 @@ func TestAccount(t *testing.T) {
 	require.Equal(t, totalAppSchema.NumByteSlice, conv.AppsTotalSchema.NumByteSlice)
 	require.NotNil(t, conv.AppsTotalExtraPages)
 	require.Equal(t, uint64(totalAppExtraPages), *conv.AppsTotalExtraPages)
+	require.Equal(t, "e", *conv.Mark)
+	require.Equal(t, "sm4", *conv.AuthMark)
 
 	verifyCreatedApp := func(index int, appIdx basics.AppIndex, params basics.AppParams) {
 		require.Equal(t, appIdx, (*conv.CreatedApps)[index].Id)

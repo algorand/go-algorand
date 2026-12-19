@@ -678,6 +678,16 @@ type ConsensusParams struct {
 	// ApplyData keeps the state changes and logs the program noted before
 	// failing, though none of them took effect.
 	DiscardFailedInnerClearStateDelta bool
+
+	// RecordAuthMarks records, in AccountData.Mark and AccountData.AuthMark,
+	// the kind of authorization an account (or its AuthAddr) has used, and
+	// refuses Ed25519 authorization for an account marked as a LogicSig,
+	// multisig, app or salted-key account. Such addresses are hashes that can
+	// lie on the Edwards25519 curve, so a quantum adversary could compute an
+	// Ed25519 key for one; a Mark recorded before then keeps that key from
+	// being used. It also marks an app's account whenever the app runs, and
+	// fails an app create whose address already has a Mark.
+	RecordAuthMarks bool
 }
 
 // ProposerPayoutRules puts several related consensus parameters in one place. The same
@@ -1633,6 +1643,8 @@ func initConsensusProtocols() {
 
 	vFuture.EnableSigSchemeSecp256k1 = true
 	vFuture.EnableSigSchemeSecp256r1 = true
+
+	vFuture.RecordAuthMarks = true
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 
