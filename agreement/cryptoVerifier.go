@@ -35,6 +35,13 @@ const (
 	bundleParallelism   = 2
 )
 
+// minProposalRequests is the least capacity of proposals.in. A request is
+// issued only for a proposal whose credential improves on the lowest seen for
+// its round and period, and about 20 accounts propose per period, so this is
+// more than the proposals of the periods and rounds a node takes proposals
+// for can request at once.
+const minProposalRequests = 128
+
 type (
 	// A cryptoVerifier is used to parallelize the cryptographic verification of votes, proposals, and bundles.
 	//
@@ -73,12 +80,16 @@ type (
 		Verified(tag protocol.Tag) <-chan cryptoResult
 		VerifiedVotes() <-chan asyncVerifyVoteResponse
 
-		// ChannelFull determines if the input channel for a given tag is currently full.
+		// ChannelFull determines if requests for a given tag should be held
+		// back: its input channel is full or, for proposal payloads, a request
+		// is already waiting in it.
 		//
 		// The tag here corresponds to the tags in cryptoVerifier.Verified.
 		ChannelFull(tag protocol.Tag) bool
 
-		// Quit shuts down the verifier goroutines.
+		// Quit shuts down the verifier goroutines. It must be called on the
+		// goroutine that calls the Verify methods, after the last of them.
+		// Once Quit has begun, results may be discarded instead of delivered.
 		Quit()
 	}
 
@@ -178,41 +189,37 @@ func makeCryptoVerifier(l LedgerReader, v BlockValidator, voteVerifier *AsyncVot
 	baseBuffer := 3
 	maxVotes := cap(c.votes.in) + cap(c.votes.out) + voteVerifier.Parallelism()
 	c.proposals = proposalChanPair{
-		in:  make(chan cryptoProposalRequest, 1),
+		// VerifyProposal is called from the agreement main loop and blocks
+		// while in is full, so in has room for one request per pending vote,
+		// and for at least minProposalRequests.
+		in:  make(chan cryptoProposalRequest, max(maxVotes+baseBuffer, minProposalRequests)),
 		out: make(chan cryptoResult, maxVotes+baseBuffer),
 	}
 
-	c.wg.Add(3)
-
 	bundleFutures := make(chan bundleFuture)
-	go c.voteFillWorker(bundleFutures)
-	go c.bundleWaitWorker(bundleFutures)
-	go c.proposalVerifyWorker()
+	c.wg.Go(c.voteFillWorker)
+	c.wg.Go(func() { c.bundleFillWorker(bundleFutures) })
+	c.wg.Go(func() { c.bundleWaitWorker(bundleFutures) })
+	c.wg.Go(c.proposalVerifyWorker)
 
 	c.voteVerifier = voteVerifier
 	c.log = logger
 	return c
 }
 
-func (c *poolCryptoVerifier) voteFillWorker(toBundleWait chan<- bundleFuture) {
-	votesin := c.votes.in
-	bundlesin := c.bundles.in
-	defer close(toBundleWait)
-	defer c.wg.Done()
-
+// voteFillWorker enqueues individual votes for verification.
+func (c *poolCryptoVerifier) voteFillWorker() {
 	for {
 		select {
-		case votereq, ok := <-votesin:
+		case votereq, ok := <-c.votes.in:
 			if !ok {
-				votesin = nil
-				if bundlesin == nil {
-					return
-				}
-				continue
+				return
 			}
 
 			uv := votereq.message.UnauthenticatedVote
-			err := c.voteVerifier.verifyVote(votereq.ctx, c.ledger, uv, votereq.TaskIndex, votereq.message, c.votes.out)
+			// The demux stops reading votes.out before it calls Quit, so the
+			// responses still pending then are abandoned when c.quit closes.
+			err := c.voteVerifier.verifyVoteAbandonable(votereq.ctx, c.ledger, uv, votereq.TaskIndex, votereq.message, c.votes.out, c.quit)
 			if err != nil && c.votes.out != nil {
 				select {
 				case c.votes.out <- asyncVerifyVoteResponse{index: votereq.TaskIndex, err: err, cancelled: true}:
@@ -221,13 +228,27 @@ func (c *poolCryptoVerifier) voteFillWorker(toBundleWait chan<- bundleFuture) {
 					c.log.Infof("poolCryptoVerifier.voteFillWorker unable to write failed enqueue response to output channel")
 				}
 			}
-		case bundlereq, ok := <-bundlesin:
+		case <-c.quit:
+			return
+		}
+	}
+}
+
+// bundleFillWorker enqueues the votes of one bundle at a time for verification
+// and passes the bundle's future to bundleWaitWorker.
+//
+// It runs apart from voteFillWorker because verifyAsync blocks in
+// EnqueueBacklog until every vote of the bundle is queued. Individual votes must
+// not wait behind it: the demux stops reading votes and proposals from the
+// network while votes.in is full, and any peer can send large bundles.
+func (c *poolCryptoVerifier) bundleFillWorker(toBundleWait chan<- bundleFuture) {
+	defer close(toBundleWait)
+
+	for {
+		select {
+		case bundlereq, ok := <-c.bundles.in:
 			if !ok {
-				bundlesin = nil
-				if votesin == nil {
-					return
-				}
-				continue
+				return
 			}
 
 			// this sends messages down c.voteVerifier
@@ -249,9 +270,8 @@ func (c *poolCryptoVerifier) voteFillWorker(toBundleWait chan<- bundleFuture) {
 	}
 }
 
-func (c *poolCryptoVerifier) bundleWaitWorker(fromVoteFill <-chan bundleFuture) {
-	defer c.wg.Done()
-	for future := range fromVoteFill {
+func (c *poolCryptoVerifier) bundleWaitWorker(fromBundleFill <-chan bundleFuture) {
+	for future := range fromBundleFill {
 		b, err := future.wait()
 		res := cryptoResult{
 			message:   future.message,
@@ -342,7 +362,10 @@ func (c *poolCryptoVerifier) ChannelFull(tag protocol.Tag) (ret bool) {
 	// 2. is there capacity to absorb all pending requests?
 	// (for deadlock safety, upper-bound the number of pending requests)
 	case protocol.ProposalPayloadTag:
-		return len(c.proposals.in) == cap(c.proposals.in) || len(c.proposals.out) > 1 // TODO we want proper backpressue from the proposalTable eventually
+		// One request waiting behind the one being validated is enough to
+		// hold back payloads from the network. The rest of proposals.in is
+		// for the requests that demux.next does not hold back.
+		return len(c.proposals.in) > 0 || len(c.proposals.out) > 1 // TODO we want proper backpressue from the proposalTable eventually
 	case protocol.AgreementVoteTag:
 		return len(c.votes.in) == cap(c.votes.in) || cap(c.votes.out)-len(c.votes.out) < c.voteVerifier.Parallelism()+len(c.votes.in)
 	case protocol.VoteBundleTag:
@@ -354,6 +377,12 @@ func (c *poolCryptoVerifier) ChannelFull(tag protocol.Tag) (ret bool) {
 }
 
 func (c *poolCryptoVerifier) Quit() {
+	// Nothing reads results once Quit is called. Cancel every pending request,
+	// so that queued vote verifications return without verifying, a bundle
+	// stops enqueuing its votes, and payload validation can stop early.
+	for _, requests := range c.proposalContexts {
+		requests.cancel()
+	}
 	close(c.quit)
 	close(c.votes.in)
 	close(c.bundles.in)
@@ -362,8 +391,14 @@ func (c *poolCryptoVerifier) Quit() {
 }
 
 func (c *poolCryptoVerifier) proposalVerifyWorker() {
-	defer c.wg.Done()
 	for req := range c.proposals.in {
+		// Quit closes proposals.in, which may still hold requests. Do not
+		// validate them.
+		select {
+		case <-c.quit:
+			return
+		default:
+		}
 		select {
 		case c.proposals.out <- c.verifyProposalPayload(req):
 		case <-c.quit:

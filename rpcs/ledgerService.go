@@ -27,8 +27,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/mux"
-
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/ledger"
@@ -42,16 +40,60 @@ const (
 
 	ledgerServerMaxBodyLength = 512 // we don't really pass meaningful content here, so 512 bytes should be a safe limit
 
-	// LedgerServiceLedgerPath is the path to register LedgerService as a handler for when using gorilla/mux
+	// LedgerServiceLedgerPath is the http.ServeMux pattern to register LedgerService as a handler
 	// e.g. .Handle(LedgerServiceLedgerPath, &ls)
-	LedgerServiceLedgerPath = "/v{version:[0-9.]+}/{genesisID}/ledger/{round:[0-9a-z]+}"
+	LedgerServiceLedgerPath = "/v1/{genesisID}/ledger/{round}"
 
-	// maxCatchpointFileSize is the default catchpoint file size, if we can't get a concreate number from the ledger.
-	maxCatchpointFileSize = 512 * 1024 * 1024 // 512MB
+	// catchpointWriteGracePeriod is the time a catchpoint file upload is allowed on top of the time
+	// its bytes take at expectedWorstUploadSpeedBytesPerSecond. It also bounds how long a single
+	// write may block beyond its own bytes' time, which has to cover a catchup client that stops
+	// reading while it processes a chunk (catchup.ledgerFetcher.getPeerLedger).
+	catchpointWriteGracePeriod = 2 * time.Minute
 
 	// expectedWorstUploadSpeedBytesPerSecond defines the worst-case scenario upload speed we expect to get while uploading a catchpoint file
 	expectedWorstUploadSpeedBytesPerSecond = 20 * 1024
 )
+
+// catchpointWriter writes a catchpoint file to an HTTP response. Before each write it sets the write
+// deadline to catchpointWriteGracePeriod plus the time the bytes written so far take at
+// expectedWorstUploadSpeedBytesPerSecond, counted from start. The deadline is capped at
+// catchpointWriteGracePeriod plus the time this write's bytes take, counted from now. Without the
+// cap, a client that reads fast and then stops would hold the connection for as long as its earlier
+// bytes would have taken at the worst-case speed.
+type catchpointWriter struct {
+	response http.ResponseWriter
+	rc       *http.ResponseController
+	start    time.Time
+	now      func() time.Time
+	written  int64
+	// deadlineFailed is set once SetWriteDeadline fails, to log the failure only once.
+	deadlineFailed bool
+}
+
+func makeCatchpointWriter(response http.ResponseWriter, start time.Time) *catchpointWriter {
+	return &catchpointWriter{response: response, rc: http.NewResponseController(response), start: start, now: time.Now}
+}
+
+// uploadTime is the time size bytes take at expectedWorstUploadSpeedBytesPerSecond, rounded down to
+// a whole second.
+func uploadTime(size int64) time.Duration {
+	return time.Duration(size/expectedWorstUploadSpeedBytesPerSecond) * time.Second
+}
+
+// Write implements io.Writer.
+func (cw *catchpointWriter) Write(p []byte) (int, error) {
+	deadline := cw.start.Add(catchpointWriteGracePeriod + uploadTime(cw.written+int64(len(p))))
+	if writeDeadline := cw.now().Add(catchpointWriteGracePeriod + uploadTime(int64(len(p)))); writeDeadline.Before(deadline) {
+		deadline = writeDeadline
+	}
+	if err := cw.rc.SetWriteDeadline(deadline); err != nil && !cw.deadlineFailed {
+		cw.deadlineFailed = true
+		logging.Base().Warnf("LedgerService.ServeHTTP unable to set connection timeout")
+	}
+	n, err := cw.response.Write(p)
+	cw.written += int64(n)
+	return n, err
+}
 
 // LedgerForService defines the ledger interface required for the LedgerService
 type LedgerForService interface {
@@ -83,7 +125,7 @@ func MakeLedgerService(config config.Local, ledger LedgerForService, net httpGos
 		net:           net,
 		enableService: config.EnableLedgerService,
 	}
-	// the underlying gorilla/mux doesn't support "unregister", so we're forced to implement it ourselves.
+	// the underlying http.ServeMux doesn't support "unregister", so we're forced to implement it ourselves.
 	if service.enableService {
 		net.RegisterHTTPHandler(LedgerServiceLedgerPath, service)
 	}
@@ -109,8 +151,8 @@ func (ls *LedgerService) Stop() {
 }
 
 // ServeHTTP returns ledgers for a particular round
-// Either /v{version}/{genesisID}/ledger/{round} or ?r={round}&v={version}
-// Uses gorilla/mux for path argument parsing.
+// Either /v1/{genesisID}/ledger/{round} or ?r={round}&v={version}
+// Uses http.ServeMux path values, set by LedgerServiceLedgerPath.
 func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	ls.stopping.Add(1)
 	defer ls.stopping.Done()
@@ -118,19 +160,9 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		response.WriteHeader(http.StatusNotFound)
 		return
 	}
-	pathVars := mux.Vars(request)
-	versionStr, hasVersionStr := pathVars["version"]
-	roundStr, hasRoundStr := pathVars["round"]
-	genesisID, hasGenesisID := pathVars["genesisID"]
-	if hasVersionStr {
-		if versionStr != "1" {
-			logging.Base().Debugf("LedgerService.ServeHTTP: bad version '%s'", versionStr)
-			response.WriteHeader(http.StatusBadRequest)
-			response.Write([]byte(fmt.Sprintf("unsupported version '%s'", versionStr)))
-			return
-		}
-	}
-	if hasGenesisID {
+	roundStr := request.PathValue("round")
+	genesisID := request.PathValue("genesisID")
+	if genesisID != "" {
 		if ls.genesisID != genesisID {
 			logging.Base().Debugf("LedgerService.ServeHTTP: bad genesisID mine=%#v theirs=%#v", ls.genesisID, genesisID)
 			response.WriteHeader(http.StatusBadRequest)
@@ -143,7 +175,7 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		response.Write([]byte("missing genesisID"))
 		return
 	}
-	if (!hasVersionStr) || (!hasRoundStr) {
+	if roundStr == "" {
 		// try query arg ?r={round}
 		request.Body = http.MaxBytesReader(response, request.Body, ledgerServerMaxBodyLength)
 		err := request.ParseForm()
@@ -165,15 +197,19 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		if ok {
 			if len(versionStrs) == 1 {
 				if versionStrs[0] != "1" {
-					logging.Base().Debugf("LedgerService.ServeHTTP: bad version '%s'", versionStr)
+					logging.Base().Debugf("LedgerService.ServeHTTP: bad version '%s'", versionStrs[0])
+					response.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					response.Header().Set("X-Content-Type-Options", "nosniff")
 					response.WriteHeader(http.StatusBadRequest)
-					response.Write([]byte(fmt.Sprintf("unsupported version specified '%s'", versionStrs[0])))
+					_, _ = fmt.Fprintf(response, "unsupported version specified '%s'", versionStrs[0]) //nolint:gosec // explicit text/plain content type; not rendered as HTML
 					return
 				}
 			} else {
 				logging.Base().Debugf("LedgerService.ServeHTTP: wrong number of v=%d args", len(versionStrs))
+				response.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				response.Header().Set("X-Content-Type-Options", "nosniff")
 				response.WriteHeader(http.StatusBadRequest)
-				response.Write([]byte(fmt.Sprintf("invalid number of version specified %d", len(versionStrs))))
+				_, _ = fmt.Fprintf(response, "invalid number of version specified %d", len(versionStrs)) //nolint:gosec // only an integer count is interpolated into the fixed response text
 				return
 			}
 		}
@@ -209,23 +245,12 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		response.WriteHeader(http.StatusOK)
 		return
 	}
-	rc := http.NewResponseController(response)
-	maxCatchpointFileWritingDuration := 2 * time.Minute
-
-	catchpointFileSize, err := cs.Size()
-	if err != nil || catchpointFileSize <= 0 {
-		maxCatchpointFileWritingDuration += maxCatchpointFileSize * time.Second / expectedWorstUploadSpeedBytesPerSecond
-	} else {
-		maxCatchpointFileWritingDuration += time.Duration(catchpointFileSize) * time.Second / expectedWorstUploadSpeedBytesPerSecond
-	}
-	if wdErr := rc.SetWriteDeadline(time.Now().Add(maxCatchpointFileWritingDuration)); wdErr != nil {
-		logging.Base().Warnf("LedgerService.ServeHTTP unable to set connection timeout")
-	}
+	catchpointResponse := makeCatchpointWriter(response, time.Now())
 
 	requestedCompressedResponse := strings.Contains(request.Header.Get("Accept-Encoding"), "gzip")
 	if requestedCompressedResponse {
 		response.Header().Set("Content-Encoding", "gzip")
-		written, err1 := io.Copy(response, cs)
+		written, err1 := io.Copy(catchpointResponse, cs)
 		if err1 != nil {
 			logging.Base().Infof("LedgerService.ServeHTTP : unable to write compressed catchpoint file for round %d, written bytes %d : %v", round, written, err1)
 		}
@@ -241,7 +266,7 @@ func (ls *LedgerService) ServeHTTP(response http.ResponseWriter, request *http.R
 		return
 	}
 	defer decompressedGzip.Close()
-	written, err := io.Copy(response, decompressedGzip) //nolint:gosec // writing to the network from a local file, no "decompression bomb"
+	written, err := io.Copy(catchpointResponse, decompressedGzip) //nolint:gosec // writing to the network from a local file, no "decompression bomb"
 	if err != nil {
 		logging.Base().Infof("LedgerService.ServeHTTP : unable to write decompressed catchpoint file for round %d, written bytes %d : %v", round, written, err)
 	} else {

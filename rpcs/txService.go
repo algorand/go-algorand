@@ -17,13 +17,12 @@
 package rpcs
 
 import (
+	"bytes"
 	"encoding/base64"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/gorilla/mux"
 
 	"github.com/algorand/go-deadlock"
 
@@ -55,6 +54,9 @@ type TxService struct {
 const updateInterval = int64(30)
 const responseContentType = "application/x-algorand-ptx-v1"
 
+// txServiceWriteTimeout is the time a client has to read a response.
+const txServiceWriteTimeout = 15 * time.Second
+
 // calculate the number of bytes that would be consumed when packing a n-bytes buffer into a base64 buffer.
 func base64PaddedSize(n int64) int64 {
 	return ((n + 2) / 3) * 4
@@ -80,9 +82,8 @@ func makeTxService(pool PendingTxAggregate, genesisID string, txPoolSize int, re
 
 // ServeHTTP returns pending transactions that match a bloom filter
 func (txs *TxService) ServeHTTP(response http.ResponseWriter, request *http.Request) {
-	pathVars := mux.Vars(request)
-	genesisID, hasGenesisID := pathVars["genesisID"]
-	if hasGenesisID {
+	genesisID := request.PathValue("genesisID")
+	if genesisID != "" {
 		if txs.genesisID != genesisID {
 			txs.log.Infof("http block bad genesisID mine=%#v theirs=%#v", txs.genesisID, genesisID)
 			response.WriteHeader(http.StatusBadRequest)
@@ -136,8 +137,12 @@ func (txs *TxService) ServeHTTP(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	txns := txs.getFilteredTxns(filter)
-	txblob := protocol.Encode(txns)
+	// the buffer protocol.Encode returns has room for txns.Msgsize() bytes
+	txblob := bytes.Clone(protocol.Encode(txns))
 	txs.log.Debugf("sending %d txns in %d bytes", len(txns), len(txblob))
+	if err = http.NewResponseController(response).SetWriteDeadline(time.Now().Add(txServiceWriteTimeout)); err != nil {
+		txs.log.Debugf("http txsync unable to set write deadline: %v", err)
+	}
 	response.Header().Set("Content-Length", strconv.Itoa(len(txblob)))
 	response.Header().Set("Content-Type", responseContentType)
 	response.WriteHeader(http.StatusOK)

@@ -70,7 +70,7 @@ func NewHybridP2PNetwork(log logging.Logger, cfg config.Local, datadir string, p
 
 	identOpts := identityOpts{
 		tracker: identityTracker,
-		scheme:  NewIdentityChallengeScheme(NetIdentityDedupNames(cfg.PublicAddress, p2pnet.PeerID().String()), NetIdentitySigner(p2pnet.PeerIDSigner())),
+		scheme:  NewIdentityChallengeScheme(NetIdentityDedupNames(cfg.PublicAddress, p2pnet.PeerID().String()), NetIdentitySigner(p2pnet.peerIDSigner())),
 	}
 	wsnet, err := NewWebsocketNetwork(log, cfg, phonebookAddresses, genesisInfo, nodeInfo, &identOpts, childWsNetMeshCreator)
 	if err != nil {
@@ -154,6 +154,12 @@ func (n *HybridP2PNetwork) Relay(ctx context.Context, tag protocol.Tag, data []b
 // BridgeP2PToWS skips Relay/Broadcast to both networks and only sends to WS
 func (n *HybridP2PNetwork) BridgeP2PToWS(ctx context.Context, tag protocol.Tag, data []byte, wait bool, except Peer) error {
 	return n.wsNetwork.Relay(ctx, tag, data, wait, except)
+}
+
+// IsUnlistedP2PPeer reports whether p is a P2P peer whose peer ID is in neither the configured phonebook
+// nor the DNS bootstrap records. It returns false for a websocket peer.
+func (n *HybridP2PNetwork) IsUnlistedP2PPeer(p Peer) bool {
+	return n.p2pNetwork.IsUnlistedPeer(p)
 }
 
 // Disconnect implements GossipNode

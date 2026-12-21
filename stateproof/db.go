@@ -101,7 +101,7 @@ type pendingSig struct {
 }
 
 func addPendingSig(tx *sql.Tx, rnd basics.Round, psig pendingSig) error {
-	_, err := tx.Exec("INSERT INTO sigs (sprnd, signer, sig, from_this_node) VALUES (?, ?, ?, ?)",
+	_, err := tx.Exec("INSERT OR REPLACE INTO sigs (sprnd, signer, sig, from_this_node) VALUES (?, ?, ?, ?)",
 		rnd,
 		psig.signer[:],
 		protocol.Encode(&psig.sig),
@@ -257,11 +257,14 @@ func getSignatureRounds(tx *sql.Tx, threshold basics.Round, maxRound basics.Roun
 
 	var rnd basics.Round
 	for rows.Next() {
-		err := rows.Scan(&rnd)
+		err = rows.Scan(&rnd)
 		if err != nil {
 			return nil, err
 		}
 		rnds = append(rnds, rnd)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	return rnds, nil
 }

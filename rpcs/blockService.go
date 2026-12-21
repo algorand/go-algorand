@@ -21,14 +21,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/gorilla/mux"
 
 	"github.com/algorand/go-deadlock"
 	"github.com/algorand/msgp/msgp"
@@ -42,6 +41,7 @@ import (
 	"github.com/algorand/go-algorand/network"
 	"github.com/algorand/go-algorand/network/addr"
 	"github.com/algorand/go-algorand/protocol"
+	"github.com/algorand/go-algorand/util"
 	"github.com/algorand/go-algorand/util/metrics"
 )
 
@@ -56,9 +56,9 @@ const blockServerCatchupRequestBufferSize = 10
 // BlockResponseLatestRoundHeader is returned in the response header when the requested block is not available
 const BlockResponseLatestRoundHeader = "X-Latest-Round"
 
-// BlockServiceBlockPath is the path to register BlockService as a handler for when using gorilla/mux
+// BlockServiceBlockPath is the http.ServeMux pattern to register BlockService as a handler
 // e.g. .HandleFunc(BlockServiceBlockPath, ls.ServeBlockPath)
-const BlockServiceBlockPath = "/v{version:[0-9.]+}/{genesisID}/block/{round:[0-9a-z]+}"
+const BlockServiceBlockPath = "/v1/{genesisID}/block/{round}"
 
 // Constant strings used as keys for topics
 const (
@@ -80,11 +80,21 @@ func (err errMemoryAtCapacity) Error() string {
 	return fmt.Sprintf("block service memory over capacity: %d / %d", err.used, err.capacity)
 }
 
+// httpHostMemoryShare is how many hosts' HTTP block responses fit in memoryCap: the responses
+// being written to one host may hold at most memoryCap/httpHostMemoryShare.
+const httpHostMemoryShare = 5
+
 var wsBlockMessagesDroppedCounter = metrics.MakeCounter(
 	metrics.MetricName{Name: "algod_rpcs_ws_reqs_dropped", Description: "Number of websocket block requests dropped due to memory capacity"},
 )
 var httpBlockMessagesDroppedCounter = metrics.MakeCounter(
 	metrics.MetricName{Name: "algod_rpcs_http_reqs_dropped", Description: "Number of http block requests dropped due to memory capacity"},
+)
+var wsBlockRequestsQueueDroppedCounter = metrics.MakeCounter(
+	metrics.MetricName{Name: "algod_rpcs_ws_reqs_queue_dropped", Description: "Number of websocket block requests dropped because the request queue was full"},
+)
+var wsBlockResponsesDroppedCounter = metrics.MakeCounter(
+	metrics.MetricName{Name: "algod_rpcs_ws_resps_dropped", Description: "Number of websocket block responses dropped because the peer's send queue was full"},
 )
 
 // LedgerForBlockService describes the Ledger methods used by BlockService.
@@ -96,7 +106,7 @@ type LedgerForBlockService interface {
 type BlockService struct {
 	ledger                  LedgerForBlockService
 	genesisID               string
-	catchupReqs             chan network.IncomingMessage
+	catchupReqs             *util.FairQueue[network.IncomingMessage]
 	stop                    chan struct{}
 	net                     network.GossipNode
 	enableService           bool
@@ -106,8 +116,14 @@ type BlockService struct {
 	closeWaitGroup          sync.WaitGroup
 	mu                      deadlock.Mutex
 	memoryUsed              uint64
-	wsMemoryUsed            atomic.Uint64
-	memoryCap               uint64
+	// memoryUsedByHost splits memoryUsed by httpRequestHost. It is guarded by mu.
+	memoryUsedByHost map[string]uint64
+	// hostMemoryCap is how much of memoryUsed one host may hold before its requests are
+	// refused: memoryCap/httpHostMemoryShare, or memoryCap when requests arrive through a
+	// proxy (UseXForwardedForAddressField) and so all come from the proxy's address.
+	hostMemoryCap uint64
+	wsMemoryUsed  atomic.Uint64
+	memoryCap     uint64
 }
 
 // EncodedBlockCert defines how GetBlockBytes encodes a block and its certificate
@@ -135,15 +151,21 @@ type fallbackEndpoints struct {
 
 // MakeBlockService creates a BlockService around the provider Ledger and registers it for HTTP callback on the block serving path
 func MakeBlockService(log logging.Logger, config config.Local, ledger LedgerForBlockService, net network.GossipNode, genesisID string) *BlockService {
+	hostMemoryCap := config.BlockServiceMemCap / httpHostMemoryShare
+	if config.UseXForwardedForAddressField != "" {
+		hostMemoryCap = config.BlockServiceMemCap
+	}
 	service := &BlockService{
 		ledger:                  ledger,
 		genesisID:               genesisID,
-		catchupReqs:             make(chan network.IncomingMessage, config.CatchupParallelBlocks*blockServerCatchupRequestBufferSize),
+		catchupReqs:             util.NewFairQueue[network.IncomingMessage](int(config.CatchupParallelBlocks * blockServerCatchupRequestBufferSize)),
 		net:                     net,
 		enableService:           config.EnableBlockService,
 		enableServiceOverGossip: config.EnableGossipBlockService,
 		fallbackEndpoints:       makeFallbackEndpoints(log, config.BlockServiceCustomFallbackEndpoints),
 		log:                     log,
+		memoryUsedByHost:        make(map[string]uint64),
+		hostMemoryCap:           hostMemoryCap,
 		memoryCap:               config.BlockServiceMemCap,
 	}
 	if service.enableService {
@@ -170,7 +192,7 @@ func (bs *BlockService) Start() {
 	}
 	bs.stop = make(chan struct{})
 	bs.closeWaitGroup.Add(1)
-	go bs.listenForCatchupReq(bs.catchupReqs, bs.stop)
+	go bs.listenForCatchupReq(bs.stop)
 }
 
 // Stop servicing catchup requests over ws
@@ -185,21 +207,12 @@ func (bs *BlockService) Stop() {
 }
 
 // ServeBlockPath returns blocks
-// Either /v{version}/{genesisID}/block/{round} or ?b={round}&v={version}
-// Uses gorilla/mux for path argument parsing.
+// Either /v1/{genesisID}/block/{round} or ?b={round}&v={version}
+// Uses http.ServeMux path values, set by BlockServiceBlockPath.
 func (bs *BlockService) ServeBlockPath(response http.ResponseWriter, request *http.Request) {
-	pathVars := mux.Vars(request)
-	versionStr, hasVersionStr := pathVars["version"]
-	roundStr, hasRoundStr := pathVars["round"]
-	genesisID, hasGenesisID := pathVars["genesisID"]
-	if hasVersionStr {
-		if versionStr != "1" {
-			bs.log.Debug("http block bad version", versionStr)
-			response.WriteHeader(http.StatusBadRequest)
-			return
-		}
-	}
-	if hasGenesisID {
+	roundStr := request.PathValue("round")
+	genesisID := request.PathValue("genesisID")
+	if genesisID != "" {
 		if bs.genesisID != genesisID {
 			bs.log.Debugf("http block bad genesisID mine=%#v theirs=%#v", bs.genesisID, genesisID)
 			response.WriteHeader(http.StatusBadRequest)
@@ -210,7 +223,7 @@ func (bs *BlockService) ServeBlockPath(response http.ResponseWriter, request *ht
 		response.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if (!hasVersionStr) || (!hasRoundStr) {
+	if roundStr == "" {
 		// try query arg ?b={round}
 		request.Body = http.MaxBytesReader(response, request.Body, blockServerMaxBodyLength)
 		err := request.ParseForm()
@@ -230,7 +243,7 @@ func (bs *BlockService) ServeBlockPath(response http.ResponseWriter, request *ht
 		if ok {
 			if len(versionStrs) == 1 {
 				if versionStrs[0] != "1" {
-					bs.log.Debug("http block bad version", versionStr)
+					bs.log.Debug("http block bad version", versionStrs[0])
 					response.WriteHeader(http.StatusBadRequest)
 					return
 				}
@@ -247,7 +260,8 @@ func (bs *BlockService) ServeBlockPath(response http.ResponseWriter, request *ht
 		response.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	encodedBlockCert, err := bs.rawBlockBytes(basics.Round(round))
+	host := httpRequestHost(request)
+	encodedBlockCert, err := bs.rawBlockBytes(basics.Round(round), host)
 	if err != nil {
 		switch lerr := err.(type) {
 		case ledgercore.ErrNoEntry:
@@ -288,30 +302,59 @@ func (bs *BlockService) ServeBlockPath(response http.ResponseWriter, request *ht
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	bs.memoryUsed = bs.memoryUsed - uint64(len(encodedBlockCert))
+	bs.memoryUsedByHost[host] -= uint64(len(encodedBlockCert))
+	if bs.memoryUsedByHost[host] == 0 {
+		delete(bs.memoryUsedByHost, host)
+	}
+}
+
+// httpRequestHost returns the host that ServeBlockPath charges a response to: the client's IPv4
+// address or the /64 prefix of its IPv6 address, as for network.IPAddressable.RoutingAddr, or
+// request.RemoteAddr when that is not an IP address and port.
+func httpRequestHost(request *http.Request) string {
+	host, _, err := net.SplitHostPort(request.RemoteAddr)
+	if err != nil {
+		return request.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
 }
 
 func (bs *BlockService) processIncomingMessage(msg network.IncomingMessage) (n network.OutgoingMessage) {
-	// don't block - just stick in a slightly buffered channel if possible
-	select {
-	case bs.catchupReqs <- msg:
-	default:
+	// Requests are keyed by RoutingAddr, so all of a host's connections share one turn in
+	// catchupReqs, as for incoming proposals in agreement/gossip.
+	if bs.catchupReqs.Offer(string(msg.Sender.RoutingAddr()), msg) {
+		wsBlockRequestsQueueDroppedCounter.Inc(nil)
 	}
 	// don't return outgoing message, we just unicast instead
 	return
 }
 
 // listenForCatchupReq handles catchup getblock request
-func (bs *BlockService) listenForCatchupReq(reqs <-chan network.IncomingMessage, stop chan struct{}) {
+func (bs *BlockService) listenForCatchupReq(stop chan struct{}) {
 	defer bs.closeWaitGroup.Done()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	for {
+	go func() {
 		select {
-		case reqMsg := <-reqs:
-			bs.handleCatchupReq(ctx, reqMsg)
 		case <-stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	// Next returns a waiting request even after ctx is done, so check ctx before each one
+	for ctx.Err() == nil {
+		reqMsg, ok := bs.catchupReqs.Next(ctx)
+		if !ok {
 			return
 		}
+		bs.handleCatchupReq(ctx, reqMsg)
 	}
 }
 
@@ -337,7 +380,8 @@ func (bs *BlockService) handleCatchupReq(ctx context.Context, reqMsg network.Inc
 		}
 		err := target.Respond(ctx, reqMsg, outMsg)
 		if err != nil {
-			bs.log.Warnf("BlockService handleCatchupReq: failed to respond: %s", err)
+			wsBlockResponsesDroppedCounter.Inc(nil)
+			bs.log.Debugf("BlockService handleCatchupReq: failed to respond: %s", err)
 		}
 	}()
 
@@ -429,7 +473,9 @@ func (bs *BlockService) getNextCustomFallbackEndpoint() (endpointAddress string)
 
 // rawBlockBytes returns the block/cert for a given round, while taking the lock
 // to ensure the block service is currently active.
-func (bs *BlockService) rawBlockBytes(round basics.Round) ([]byte, error) {
+// It charges the bytes to memoryUsed and to host, and refuses the request while
+// memoryUsed is over memoryCap or host's charge is over hostMemoryCap.
+func (bs *BlockService) rawBlockBytes(round basics.Round, host string) ([]byte, error) {
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	select {
@@ -443,9 +489,13 @@ func (bs *BlockService) rawBlockBytes(round basics.Round) ([]byte, error) {
 	if bs.memoryUsed > bs.memoryCap {
 		return nil, errMemoryAtCapacity{used: bs.memoryUsed, capacity: bs.memoryCap}
 	}
+	if used := bs.memoryUsedByHost[host]; used > bs.hostMemoryCap {
+		return nil, errMemoryAtCapacity{used: used, capacity: bs.hostMemoryCap}
+	}
 	data, err := RawBlockBytes(bs.ledger, round)
 	if err == nil {
 		bs.memoryUsed = bs.memoryUsed + uint64(len(data))
+		bs.memoryUsedByHost[host] += uint64(len(data))
 	}
 	return data, err
 }

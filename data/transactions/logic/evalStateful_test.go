@@ -17,6 +17,8 @@
 package logic
 
 import (
+	"crypto/mldsa"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -1004,6 +1006,9 @@ itxn_field ClearStateProgram
 itxn_submit
 `
 	_, err = testApps(t, []string{goodsource, innerFailSource}, nil, nil, ledger, exp(1, "inner tx 0 failed"))
+	digest := crypto.Hash(bad.Program)
+	programHash := base64.StdEncoding.EncodeToString(digest[:])
+	require.NotContains(t, err.Error(), programHash)
 	attrs = basics.Attributes(err)
 	require.Equal(t, map[string]any{
 		"pc":          45,
@@ -1023,9 +1028,10 @@ itxn_submit
 		},
 		"inner-msg": "logic eval error: cannot compare (uint64 to []byte). Details: app=5000, pc=26, opcodes=pushint 100; pushbytes 0x0201 // 0x0201; ==",
 		"inner-attrs": map[string]any{
-			"pc":          26,
-			"group-index": 0,
-			"app-index":   basics.AppIndex(firstTestID),
+			"approval-program-hash": programHash,
+			"pc":                    26,
+			"group-index":           0,
+			"app-index":             basics.AppIndex(firstTestID),
 			"eval-states": []evalState{
 				{
 					Logs:    [][]byte{{0x04, 0x04, 0x00, 0x04}},
@@ -3386,6 +3392,9 @@ func TestReturnTypes(t *testing.T) {
 		// falcon_verify's required pubkey length comes from its configuration
 		// immediate, so it can't be inferred from the opcode's proto.
 		"falcon_verify": ": byte 0x3456; byte 0x3456; byte 0x" + strings.Repeat("33", 1793) + "; falcon_verify FalconDet1024",
+		// Likewise mldsa_verify's signature and pubkey lengths.
+		"mldsa_verify": ": byte 0x3456; byte 0x" + strings.Repeat("33", mldsa.MLDSA44SignatureSize) +
+			"; byte 0x" + strings.Repeat("33", mldsa.MLDSA44PublicKeySize) + "; byte 0x; mldsa_verify MLDSA44",
 	}
 
 	/* Make sure the specialCmd tests the opcode in question */
@@ -3542,7 +3551,7 @@ func TestReturnTypes(t *testing.T) {
 				if m == ModeApp {
 					_, cx, err = EvalContract(ops.Program, 1, 300, aep)
 				} else {
-					_, cx, err = EvalSignatureFull(1, sep)
+					_, cx, err = EvalSignatureProgram(ops.Program, tx1.Lsig.Args, 1, sep)
 				}
 				// These little programs need not pass. We are just trying to
 				// examine cx.Stack for proper types/size after executing the
@@ -3832,7 +3841,7 @@ func TestPooledAppCallsVerifyOp(t *testing.T) {
 	call := transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}
 	// Simulate test with 2 grouped txn
 	testApps(t, []string{source, ""}, []transactions.SignedTxn{call, call}, nil, ledger,
-		exp(0, "dynamic cost budget exceeded, executing ed25519verify: local program cost was 5"))
+		exp(0, "dynamic cost budget exceeded, executing ed25519verify (1724): local program cost was 5"))
 
 	// Simulate test with 3 grouped txn
 	testApps(t, []string{source, "", ""}, []transactions.SignedTxn{call, call, call}, nil, ledger)

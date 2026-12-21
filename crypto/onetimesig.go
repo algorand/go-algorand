@@ -18,6 +18,7 @@ package crypto
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/algorand/go-deadlock"
@@ -45,10 +46,12 @@ type OneTimeSignature struct {
 	PK  ed25519PublicKey `codec:"p"`
 
 	// Old-style signature that does not use proper domain separation.
-	// PKSigOld is unused; however, unfortunately we forgot to mark it
+	// PKSigOld is unused; however, unfortunately we originally forgot to mark it
 	// `codec:omitempty` and so it appears (with zero value) in certs.
 	// This means we can't delete the field without breaking catchup.
-	PKSigOld ed25519Signature `codec:"ps"`
+	// Marking it omitempty tells the msgp encoder to skip it, but is not
+	// enforced by the msgp decoder.
+	PKSigOld ed25519Signature `codec:"ps,omitempty,omitemptyarray"`
 
 	// Used to verify a new-style two-level ephemeral signature.
 	// PK1Sig is a signature of OneTimeSignatureSubkeyOffsetID(PK, Batch, Offset) under the key PK2.
@@ -171,6 +174,9 @@ func (id OneTimeSignatureIdentifier) BatchBytes() []byte {
 // OneTimeSignatureSecrets and prove the authenticity of OneTimeSignatures
 // against some OneTimeSignatureIdentifier.
 type OneTimeSignatureVerifier ed25519PublicKey
+
+// String returns the verifier in hex.
+func (v OneTimeSignatureVerifier) String() string { return hex.EncodeToString(v[:]) }
 
 // OneTimeSignatureSecrets are used to produced unforgeable signatures over a
 // message.

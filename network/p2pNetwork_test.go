@@ -58,6 +58,12 @@ func (n *P2PNetwork) hasPeers() bool {
 	return len(n.wsPeers) > 0
 }
 
+func (n *P2PNetwork) availableThrottleSlots() int {
+	n.wsPeersLock.RLock()
+	defer n.wsPeersLock.RUnlock()
+	return n.throttledOutgoingConnections
+}
+
 func (n *P2PNetwork) hasPeer(peerID peer.ID) bool {
 	n.wsPeersLock.RLock()
 	defer n.wsPeersLock.RUnlock()
@@ -384,6 +390,10 @@ func (s *mockService) Conns() []network.Conn {
 	return nil
 }
 
+func (s *mockService) ConnsToPeer(peer.ID) []network.Conn {
+	return nil
+}
+
 func (s *mockService) ListPeersForTopic(topic string) []peer.ID {
 	return nil
 }
@@ -482,6 +492,85 @@ func TestP2PRemovePeerHoldsLockAcrossUnprotect(t *testing.T) {
 	net.wsPeersLock.RUnlock()
 	require.True(t, ok, "replacement peer should be present")
 	require.Equal(t, newPeer, current, "replacement peer should remain mapped")
+}
+
+// TestP2PRemovePeerKeepsOpenPeer checks removePeer for a peer ID with two registered wsPeers.
+// A second gossip stream from one peer registers a second wsPeer, which takes the entry in
+// wsPeers and leaves the first one open. When the second one closes first, the first one must
+// be the peer's entry again: it still carries gossip, and the peer keeps its protection. The
+// entry goes, and the peer is unprotected, only when no open wsPeer of that ID is left.
+func TestP2PRemovePeerKeepsOpenPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	remotePeerID := peer.ID("12D3KooWRemotePeer")
+	otherPeerID := peer.ID("12D3KooWOtherPeer")
+	setup := func() (*P2PNetwork, *mockService, *wsPeer, *wsPeer) {
+		mockSvc := &mockService{id: peer.ID("12D3KooWSelfPeer")}
+		net := &P2PNetwork{
+			log:             logging.TestingLog(t),
+			service:         mockSvc,
+			wsPeers:         make(map[peer.ID]*wsPeer),
+			wsPeersToIDs:    make(map[*wsPeer]peer.ID),
+			identityTracker: noopIdentityTracker{},
+		}
+		first, second, other := &wsPeer{}, &wsPeer{}, &wsPeer{}
+		// as addPeer leaves them: the second wsPeer of the ID has the entry
+		net.wsPeers[remotePeerID] = second
+		net.wsPeersToIDs[first] = remotePeerID
+		net.wsPeersToIDs[second] = remotePeerID
+		net.wsPeers[otherPeerID] = other
+		net.wsPeersToIDs[other] = otherPeerID
+		return net, mockSvc, first, second
+	}
+	entry := func(net *P2PNetwork) *wsPeer {
+		net.wsPeersLock.RLock()
+		defer net.wsPeersLock.RUnlock()
+		return net.wsPeers[remotePeerID]
+	}
+
+	t.Run("newer closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		changes := net.wsPeersChangeCounter.Load()
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Same(t, first, entry(net), "the open wsPeer of the same peer did not take the entry back")
+		require.Zero(t, mockSvc.unprotectCalls.Load(), "a peer with an open wsPeer was unprotected")
+		require.Greater(t, net.wsPeersChangeCounter.Load(), changes)
+		require.NotContains(t, net.wsPeersToIDs, second)
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+		require.Len(t, net.wsPeers, 1, "another peer's entry changed")
+	})
+
+	t.Run("older closes first", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Same(t, second, entry(net))
+		require.Zero(t, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+	})
+
+	t.Run("older is closing", func(t *testing.T) {
+		net, mockSvc, first, second := setup()
+		// the first wsPeer has begun to close and has not reached removePeer yet
+		first.didSignalClose.Store(1)
+
+		net.removePeer(second, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net), "a closing wsPeer took the entry")
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load())
+
+		net.removePeer(first, remotePeerID, disconnectReasonNone)
+		require.Nil(t, entry(net))
+		require.EqualValues(t, 1, mockSvc.unprotectCalls.Load(), "a wsPeer without the entry unprotected the peer")
+		require.Empty(t, net.wsPeersToIDs[first])
+	})
 }
 
 func TestP2PNetworkAddress(t *testing.T) {
@@ -604,6 +693,45 @@ func TestP2PBootstrapFunc(t *testing.T) {
 	addr := addrs[0]
 	require.Equal(t, len(addr.Addrs), 1)
 	require.GreaterOrEqual(t, len(addr.Addrs), 1)
+}
+
+// TestP2PBootstrapPhonebook checks that the bootstrap phonebook holds only the
+// configured peers. The peerstore also holds the host's own ID, and a phonebook with
+// it would keep the bootstrapper from looking up bootstrap peers in DNS.
+func TestP2PBootstrapPhonebook(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	cfg := config.GetDefaultLocal()
+	cfg.NetAddress = "127.0.0.1:0"
+
+	// As in NewP2PNetwork, the phonebook is read after the host is created.
+	makePhonebook := func(configured []string) ([]*peer.AddrInfo, peer.ID) {
+		addrInfo, malformed := peerstore.PeerInfoFromAddrs(configured)
+		require.Empty(t, malformed)
+		pstore, err := peerstore.NewPeerStore(addrInfo, "test")
+		require.NoError(t, err)
+		h, _, err := p2p.MakeHost(cfg, t.TempDir(), pstore)
+		require.NoError(t, err)
+		t.Cleanup(func() { h.Close() })
+		return bootstrapPhonebook(pstore, h.ID()), h.ID()
+	}
+
+	phonebook, hostA := makePhonebook(nil)
+	require.Empty(t, phonebook)
+
+	// Two configured addresses of the same peer give one phonebook entry with both.
+	phonebook, _ = makePhonebook([]string{
+		"/ip4/127.0.0.1/tcp/1/p2p/" + hostA.String(),
+		"/ip4/127.0.0.1/tcp/2/p2p/" + hostA.String(),
+	})
+	require.Len(t, phonebook, 1)
+	require.Equal(t, hostA, phonebook[0].ID)
+	addrs := make([]string, 0, len(phonebook[0].Addrs))
+	for _, addr := range phonebook[0].Addrs {
+		addrs = append(addrs, addr.String())
+	}
+	require.ElementsMatch(t, []string{"/ip4/127.0.0.1/tcp/1", "/ip4/127.0.0.1/tcp/2"}, addrs)
 }
 
 func TestP2PdnsLookupBootstrapPeersErr(t *testing.T) {
@@ -1818,13 +1946,13 @@ func TestP2PVoteCompression(t *testing.T) {
 			require.NoError(t, err)
 			defer netB.Stop()
 
-			// ps is empty, so this is a valid vote
+			// ps is omitted (always-zero legacy field), so this is a valid vote
 			vote1 := map[string]any{
 				"cred": map[string]any{"pf": algocrypto.VrfProof{1}},
 				"r":    map[string]any{"rnd": uint64(2), "snd": [32]byte{3}},
 				"sig": map[string]any{
 					"p": [32]byte{4}, "p1s": [64]byte{5}, "p2": [32]byte{6},
-					"p2s": [64]byte{7}, "ps": [64]byte{}, "s": [64]byte{9},
+					"p2s": [64]byte{7}, "s": [64]byte{9},
 				},
 			}
 			// ps is not empty: vpack compression will fail, but it will still be sent through
@@ -1874,4 +2002,221 @@ func TestP2PVoteCompression(t *testing.T) {
 			require.Equal(t, test.netAEnableCompression, peer.vpackVoteCompressionSupported())
 		})
 	}
+}
+
+// TestP2PThrottleSlotNotLeakedOnIdentityDedup checks that an outgoing peer rejected before
+// registration does not keep an outgoing throttle slot. netA shares its identity tracker with
+// a stand-in for an existing ws connection to netB, as a hybrid node's P2P and ws networks do,
+// so netA's outgoing P2P connection to netB is rejected as a duplicate.
+func TestP2PThrottleSlotNotLeakedOnIdentityDedup(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	cfg := config.GetDefaultLocal()
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	genesisInfo := GenesisInfo{genesisID, config.Devtestnet}
+
+	cfgB := cfg
+	cfgB.NetAddress = "127.0.0.1:0"
+	netB, err := NewP2PNetwork(log, cfgB, "", nil, genesisInfo, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, netB.Start())
+	defer netB.Stop()
+
+	pubKeyB, err := netB.service.ID().ExtractPublicKey()
+	require.NoError(t, err)
+	rawB, err := pubKeyB.Raw()
+	require.NoError(t, err)
+	tracker := NewIdentityTracker()
+	existing := &wsPeer{identity: algocrypto.PublicKey(rawB)}
+	require.True(t, tracker.setIdentity(existing))
+
+	peerInfoB := netB.service.AddrInfo()
+	addrsB, err := peer.AddrInfoToP2pAddrs(&peerInfoB)
+	require.NoError(t, err)
+	netA, err := NewP2PNetwork(log, cfg, "", []string{addrsB[0].String()}, genesisInfo, &nopeNodeInfo{}, &identityOpts{tracker: tracker}, nil)
+	require.NoError(t, err)
+	// netA is not a relay, so Start gives it one throttle slot per GossipFanout
+	require.False(t, netA.relayMessages)
+	slots := cfg.GossipFanout
+
+	dedupsBefore := networkPeerIdentityDisconnect.GetUint64Value()
+	require.NoError(t, netA.Start())
+	defer netA.Stop()
+
+	require.Eventually(t, func() bool {
+		return networkPeerIdentityDisconnect.GetUint64Value() > dedupsBefore
+	}, 10*time.Second, 50*time.Millisecond, "netA never rejected the duplicate connection to netB")
+	require.False(t, netA.hasPeers())
+	require.Equal(t, slots, netA.availableThrottleSlots(), "the identity dedup rejection leaked an outgoing throttle slot")
+
+	// Allow registration, then check that disconnecting returns the claimed slot.
+	tracker.removeIdentity(existing)
+	require.Eventually(t, func() bool {
+		netA.RequestConnectOutgoing(false, nil)
+		return len(netA.GetPeers(PeersConnectedOut)) == 1
+	}, 10*time.Second, 50*time.Millisecond, "netA never registered an outgoing connection to netB")
+	outPeers := netA.GetPeers(PeersConnectedOut)
+	require.Len(t, outPeers, 1)
+	require.True(t, outPeers[0].(*wsPeer).throttledOutgoingConnection)
+	require.Equal(t, slots-1, netA.availableThrottleSlots())
+
+	netA.disconnect(outPeers[0], disconnectReasonNone)
+	require.Equal(t, slots, netA.availableThrottleSlots(), "disconnecting a registered peer did not give its throttle slot back")
+}
+
+// TestP2PPeerSweep checks that innerStop closes every wsPeer and gives back its
+// identity and throttle slot. That includes a wsPeer that a newer stream from the same peer
+// replaced in wsPeers, which only wsPeersToIDs still holds. After innerStop, addPeer must
+// reject a new wsPeer without claiming anything for it.
+// addPeer must also reject a duplicate of a registered wsPeer before it allocates anything.
+func TestP2PPeerSweep(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	cfg := config.GetDefaultLocal()
+	cfg.DNSBootstrapID = ""
+	n, err := NewP2PNetwork(logging.TestingLog(t), cfg, "", nil, GenesisInfo{genesisID, config.Devtestnet}, &nopeNodeInfo{}, &identityOpts{tracker: NewIdentityTracker()}, nil)
+	require.NoError(t, err)
+	require.NoError(t, n.Start())
+	defer n.Stop()
+	n.wsPeersLock.Lock()
+	n.throttledOutgoingConnections = 2
+	n.wsPeersLock.Unlock()
+
+	id := peer.ID("test")
+	old := makeTestPeer(t, n, true)
+	old.identity[0] = 1
+	require.Equal(t, peerAdmitted, n.addPeer(id, old))
+	dup := makeTestPeer(t, n, false)
+	dup.identity = old.identity
+	require.Equal(t, peerRejectedDuplicateIdentity, n.addPeer(id, dup))
+	require.Nil(t, dup.sendBufferBulk, "addPeer initialized a duplicate")
+	replacement := makeTestPeer(t, n, true)
+	require.Equal(t, peerAdmitted, n.addPeer(id, replacement))
+	require.Equal(t, 0, n.availableThrottleSlots())
+
+	n.innerStop()
+	require.False(t, n.hasPeers())
+	require.Empty(t, n.wsPeersToIDs)
+	require.Equal(t, 2, n.availableThrottleSlots(), "innerStop kept a throttle slot")
+	require.True(t, n.identityTracker.setIdentity(&wsPeer{identity: old.identity}), "innerStop kept a peer's identity")
+	for _, p := range []*wsPeer{old, replacement} {
+		require.EqualValues(t, 1, p.didInnerClose.Load(), "innerStop did not close a wsPeer")
+	}
+
+	late := makeTestPeer(t, n, true)
+	defer late.CloseAndWait(time.Now())
+	late.identity[0] = 2
+	require.Equal(t, peerRejectedStopped, n.addPeer(id, late))
+	require.False(t, n.hasPeers())
+	require.False(t, late.throttledOutgoingConnection)
+	require.True(t, n.identityTracker.setIdentity(&wsPeer{identity: late.identity}))
+}
+
+// TestP2PPeerRoutingAddr checks that a P2P peer gets the routing address of the IP it is connected from,
+// the same as a WebSocket peer from that IP, with or without a wsPeer.
+func TestP2PPeerRoutingAddr(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	cfg := config.GetDefaultLocal()
+	cfg.NetAddress = "127.0.0.1:0"
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	genesisInfo := GenesisInfo{genesisID, config.Devtestnet}
+	netA, err := NewP2PNetwork(log, cfg, "", nil, genesisInfo, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, netA.Start())
+	defer netA.Stop()
+
+	peerInfoA := netA.service.AddrInfo()
+	addrsA, err := peer.AddrInfoToP2pAddrs(&peerInfoA)
+	require.NoError(t, err)
+	netB, err := NewP2PNetwork(log, cfg, "", []string{addrsA[0].String()}, genesisInfo, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, netB.Start())
+	defer netB.Stop()
+
+	require.Eventually(t, func() bool {
+		return netA.hasPeers() && netB.hasPeers()
+	}, 10*time.Second, 50*time.Millisecond)
+
+	// a WebSocket peer connected from the same IP
+	wsp := wsPeer{wsPeerCore: wsPeerCore{originAddress: "127.0.0.1"}}
+	expected := wsp.RoutingAddr()
+	require.Equal(t, []byte{127, 0, 0, 1}, expected)
+
+	// B is an incoming peer on A, and A is an outgoing peer on B
+	for _, tc := range []struct {
+		net      *P2PNetwork
+		remote   peer.ID
+		outgoing bool
+	}{
+		{netA, netB.service.ID(), false},
+		{netB, netA.service.ID(), true},
+	} {
+		tc.net.wsPeersLock.RLock()
+		p2pPeer := tc.net.wsPeers[tc.remote]
+		tc.net.wsPeersLock.RUnlock()
+		require.NotNil(t, p2pPeer)
+		require.Equal(t, tc.outgoing, p2pPeer.outgoing)
+		require.Equal(t, expected, p2pPeer.RoutingAddr())
+
+		// the sender txTopicValidator uses for a peer that has no wsPeer
+		require.Equal(t, expected, (&gsPeer{peerID: tc.remote, net: tc.net}).RoutingAddr())
+	}
+
+	// a peer that is not connected
+	unknown := peer.ID("12345678")
+	require.Equal(t, []byte(unknown), (&gsPeer{peerID: unknown, net: netA}).RoutingAddr())
+}
+
+// TestP2PIsUnlistedPeer checks that IsUnlistedPeer treats a peer as listed when its peer ID is in the
+// configured phonebook or in the last DNS bootstrap result, and reports only P2P peers of the network.
+func TestP2PIsUnlistedPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	newPeerID := func() peer.ID {
+		_, pub, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+		require.NoError(t, err)
+		id, err := peer.IDFromPublicKey(pub)
+		require.NoError(t, err)
+		return id
+	}
+	phonebookID, dnsID, otherID := newPeerID(), newPeerID(), newPeerID()
+
+	cfg := config.GetDefaultLocal()
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	phonebookAddrs := []string{"/ip4/127.0.0.1/tcp/4190/p2p/" + phonebookID.String()}
+	net, err := NewP2PNetwork(log, cfg, "", phonebookAddrs, GenesisInfo{genesisID, config.Devtestnet}, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	defer net.Stop()
+
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: dnsID}})
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+
+	// a later DNS result replaces the earlier one; the phonebook stays
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: otherID}})
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+
+	// a P2P wsPeer is looked up by the peer ID it is registered with, and is unlisted if it is not registered
+	wsp := makeTestPeer(t, net, true)
+	wsp.peerType = peerTypeP2P
+	require.True(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	net.wsPeersToIDs[wsp] = phonebookID
+	net.wsPeersLock.Unlock()
+	require.False(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	delete(net.wsPeersToIDs, wsp)
+	net.wsPeersLock.Unlock()
+
+	// websocket peers and peers of another network are not P2P peers of this network
+	require.False(t, net.IsUnlistedPeer(makeTestPeer(t, net, false)))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID}))
 }

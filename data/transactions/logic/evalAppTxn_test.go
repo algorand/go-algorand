@@ -1377,6 +1377,12 @@ func TestBigApplCreation(t *testing.T) {
                   int 1000; bzero; `+pages+`
                   int 901; bzero; `+pages+`
                  `+s, ep, "may not exceed 4000")
+
+			// Appending pages must not write into the bytes after a program
+			// that was sliced from a longer value.
+			TestApp(t, p+`byte 0x0102030405; dup; extract 0 2; `+basic+`
+                  byte 0xffff; `+pages+`
+                  pushbytes 0x0102030405; ==`, ep)
 		})
 	}
 }
@@ -1739,7 +1745,8 @@ func TestInnerBudgetIncrement(t *testing.T) {
 		ApprovalProgram: gasup.Program,
 	})
 
-	waste := `global CurrentApplicationAddress; keccak256; pop;`
+	// waste costs 132: keccak256 of 1450 bytes costs 129.
+	waste := `pushint 1450; bzero; keccak256; pop;`
 	buy := `itxn_begin
 int appl;    itxn_field TypeEnum
 int 222;     itxn_field ApplicationID

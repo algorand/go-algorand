@@ -18,6 +18,7 @@ package node
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"math/rand"
 	"os"
@@ -32,8 +33,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/agreement"
+	"github.com/algorand/go-algorand/catchup"
 	"github.com/algorand/go-algorand/config"
-	"github.com/algorand/go-algorand/config/bounds"
 	"github.com/algorand/go-algorand/crypto"
 	csp "github.com/algorand/go-algorand/crypto/stateproof"
 	"github.com/algorand/go-algorand/data/account"
@@ -878,14 +879,13 @@ func TestMaxSizesCorrect(t *testing.T) {
 	// from the multiple signature types.
 	maxCombinedTxnSize := uint64(transactions.SignedTxnMaxSize())
 	// subtract out the two smaller signature sizes (logicsig is biggest, it can *contain* the others)
-	maxCombinedTxnSize -= uint64(crypto.SignatureMaxSize() + crypto.MultisigSigMaxSize())
-	// a transaction carries at most one effective PQSig (top-level OR nested in the
+	maxCombinedTxnSize -= uint64(crypto.SignatureMaxSize() + transactions.MultisigSigMaxSize())
+	// a transaction carries at most one effective SaltedKeySig (top-level OR nested in the
 	// logicsig), but SignedTxnMaxSize counts both, so subtract one.
-	maxCombinedTxnSize -= uint64(transactions.PQSigMaxSize())
-	// the logicsig size is *also* an overestimate, because it thinks that the logicsig and
-	// the logicsig args can both be up to MaxLogicSigMaxSize, but that's the max for
-	// them combined, so it double counts and we have to subtract one.
-	maxCombinedTxnSize -= uint64(bounds.MaxLogicSigMaxSize)
+	maxCombinedTxnSize -= uint64(transactions.SaltedKeySigMaxSize())
+	// Note that the logicsig program and its args are *not* double counted. Once
+	// transaction size pricing exists, they are bounded separately, each up to
+	// MaxLogicSigMaxSize, so a single logicsig really can carry both in full.
 
 	// maxCombinedTxnSize is still an overestimate because it assumes all txn
 	// type fields can be in the same txn.  That's not true, but it provides an
@@ -1076,14 +1076,14 @@ func TestNodeP2PRelays(t *testing.T) {
 	testParams0.AgreementFilterTimeoutPeriod0 = 500 * time.Millisecond
 	configurableConsensus[consensusTest0] = testParams0
 
-	minMoneyAtStart := 1_000_000
-	maxMoneyAtStart := 100_000_000_000
+	minMoneyAtStart := uint64(1_000_000)
+	maxMoneyAtStart := uint64(100_000_000_000)
 	gen := rand.New(rand.NewSource(2))
 
 	const numAccounts = 3
 	acctStake := make([]basics.MicroAlgos, numAccounts)
 	// only node N has stake
-	acctStake[2] = basics.MicroAlgos{Raw: uint64(minMoneyAtStart + (gen.Int() % (maxMoneyAtStart - minMoneyAtStart)))}
+	acctStake[2] = basics.MicroAlgos{Raw: minMoneyAtStart + uint64(gen.Int())%(maxMoneyAtStart-minMoneyAtStart)}
 
 	configHook := func(ni nodeInfo, cfg config.Local) (nodeInfo, config.Local) {
 		cfg = config.GetDefaultLocal()
@@ -1158,12 +1158,19 @@ func TestNodeP2PRelays(t *testing.T) {
 	}, 80*time.Second, 1*time.Second)
 }
 
-// TestNodeSetCatchpointCatchupMode checks node can handle services restart for fast catchup correctly
-func TestNodeSetCatchpointCatchupMode(t *testing.T) {
+func TestNodeCatchpointAbortBeforeModeChange(t *testing.T) {
 	partitiontest.PartitionTest(t)
+	t.Parallel()
 
-	testDirectory := t.TempDir()
+	// An early abort must clear the catchup service without restarting normal services.
+	n := &AlgorandFullNode{ctx: t.Context(), catchpointCatchupService: &catchup.CatchpointCatchupService{}}
+	ctx := <-n.SetCatchpointCatchupMode(false)
+	require.Same(t, t.Context(), ctx)
+	require.Nil(t, n.catchpointCatchupService)
+}
 
+func startCatchpointTestNode(t *testing.T, cfg config.Local) *AlgorandFullNode {
+	t.Helper()
 	genesis := bookkeeping.Genesis{
 		SchemaID:    "gen",
 		Proto:       protocol.ConsensusCurrentVersion,
@@ -1171,8 +1178,32 @@ func TestNodeSetCatchpointCatchupMode(t *testing.T) {
 		FeeSink:     sinkAddr.String(),
 		RewardsPool: poolAddr.String(),
 	}
-	log := logging.TestingLog(t)
-	cfg := config.GetDefaultLocal()
+	n, err := MakeFull(logging.TestingLog(t), t.TempDir(), cfg, nil, genesis)
+	require.NoError(t, err)
+	require.NoError(t, n.Start())
+	return n
+}
+
+func checkStatusWhileMonitoringStops(t *testing.T, n *AlgorandFullNode) {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() {
+		_, err := n.Status()
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Errorf("Status failed while monitoring routines were stopping: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Status blocked while monitoring routines were stopping")
+	}
+}
+
+// TestNodeSetCatchpointCatchupMode checks node can handle services restart for fast catchup correctly
+func TestNodeSetCatchpointCatchupMode(t *testing.T) {
+	partitiontest.PartitionTest(t)
 
 	tests := []struct {
 		name      string
@@ -1184,24 +1215,69 @@ func TestNodeSetCatchpointCatchupMode(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			cfg := config.GetDefaultLocal()
 			cfg.EnableP2P = test.enableP2P
-
-			n, err := MakeFull(log, testDirectory, cfg, []string{}, genesis)
-			require.NoError(t, err)
-			err = n.Start()
-			require.NoError(t, err)
+			n := startCatchpointTestNode(t, cfg)
 			defer n.Stop()
 
-			// "start" catchpoint catchup => close services
-			outCh := n.SetCatchpointCatchupMode(true)
-			<-outCh
-			// make sure SetCatchpointCatchupMode' goroutine has completely finished
-			// to prevent data race on stop/start services
-			n.waitMonitoringRoutines()
+			// Keep one monitoring routine outstanding after cancellation and request an immediate restart.
+			oldCtx := n.ctx
+			n.monitoringRoutinesWaitGroup.Add(1)
+			<-n.SetCatchpointCatchupMode(true)
+			restarted := n.SetCatchpointCatchupMode(false)
+			checkStatusWhileMonitoringStops(t, n)
+			select {
+			case <-restarted:
+				n.monitoringRoutinesWaitGroup.Done()
+				t.Fatal("services restarted before the last monitoring routine exited")
+			case <-time.After(100 * time.Millisecond):
+				n.monitoringRoutinesWaitGroup.Done()
+			}
+			ctx := <-restarted
+			require.Error(t, oldCtx.Err())
+			require.NoError(t, ctx.Err())
+		})
+	}
+}
 
-			// "stop" catchpoint catchup => resume services
-			outCh = n.SetCatchpointCatchupMode(false)
-			<-outCh
+func TestNodeStopWaitsForMonitoring(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	for _, catchingUp := range []bool{false, true} {
+		t.Run(fmt.Sprintf("catchup=%t", catchingUp), func(t *testing.T) {
+			cfg := config.GetDefaultLocal()
+			cfg.DisableNetworking = true
+			n := startCatchpointTestNode(t, cfg)
+			n.monitoringRoutinesWaitGroup.Add(1)
+			ctx := n.ctx
+			var restarted <-chan context.Context
+			if catchingUp {
+				ctx = <-n.SetCatchpointCatchupMode(true)
+				restarted = n.SetCatchpointCatchupMode(false)
+			}
+
+			stopped := make(chan struct{})
+			go func() {
+				n.Stop()
+				close(stopped)
+			}()
+			select {
+			case <-ctx.Done():
+				checkStatusWhileMonitoringStops(t, n)
+			case <-time.After(5 * time.Second):
+				t.Error("Stop blocked before canceling the node context")
+			}
+			select {
+			case <-stopped:
+				t.Error("Stop returned before the last monitoring routine exited")
+			default:
+			}
+			n.monitoringRoutinesWaitGroup.Done()
+			if catchingUp {
+				_, open := <-restarted
+				require.False(t, open, "a pending restart must not start services after Stop")
+			}
+			<-stopped
 		})
 	}
 }
@@ -1369,12 +1445,12 @@ func TestNodeP2P_NetProtoVersions(t *testing.T) {
 	testParams0.AgreementFilterTimeoutPeriod0 = 500 * time.Millisecond
 	configurableConsensus[consensusTest0] = testParams0
 
-	maxMoneyAtStart := 100_000_000_000
+	maxMoneyAtStart := uint64(100_000_000_000)
 
 	const numAccounts = 2
 	acctStake := make([]basics.MicroAlgos, numAccounts)
-	acctStake[0] = basics.MicroAlgos{Raw: uint64(maxMoneyAtStart / numAccounts)}
-	acctStake[1] = basics.MicroAlgos{Raw: uint64(maxMoneyAtStart / numAccounts)}
+	acctStake[0] = basics.MicroAlgos{Raw: maxMoneyAtStart / numAccounts}
+	acctStake[1] = basics.MicroAlgos{Raw: maxMoneyAtStart / numAccounts}
 
 	configHook := func(ni nodeInfo, cfg config.Local) (nodeInfo, config.Local) {
 		cfg = config.GetDefaultLocal()

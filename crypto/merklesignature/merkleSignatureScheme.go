@@ -18,6 +18,7 @@ package merklesignature
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -38,7 +39,7 @@ type (
 		Signature             crypto.Falcon1024Signature  `codec:"sig"`
 		VectorCommitmentIndex uint64                      `codec:"idx"`
 		Proof                 merklearray.SingleLeafProof `codec:"prf"`
-		VerifyingKey          crypto.Falcon1024Verifier   `codec:"vkey"`
+		VerifyingKey          crypto.Falcon1024Verifier   `codec:"vkey,required"`
 	}
 
 	// Secrets contains the private data needed by the merkle signature scheme.
@@ -92,6 +93,9 @@ type (
 		Key   *crypto.Falcon1024Signer `codec:"key"`
 	}
 )
+
+// String returns the commitment in hex.
+func (v Commitment) String() string { return hex.EncodeToString(v[:]) }
 
 // Errors for the merkle signature scheme
 var (

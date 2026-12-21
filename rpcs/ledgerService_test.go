@@ -24,10 +24,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -41,7 +42,7 @@ import (
 
 type fakeNetwork struct {
 	network.GossipNode
-	router *mux.Router
+	router *http.ServeMux
 	*mock.Mock
 }
 
@@ -78,7 +79,7 @@ func TestLedgerService(t *testing.T) {
 	genesisID := "testGenesisID"
 	cfg := config.GetDefaultLocal()
 	l := fakeLedger{Mock: &mock.Mock{}}
-	fnet := fakeNetwork{router: mux.NewRouter(), Mock: &mock.Mock{}}
+	fnet := fakeNetwork{router: http.NewServeMux(), Mock: &mock.Mock{}}
 
 	// Test LedgerService not enabled
 	cfg.EnableLedgerService = false
@@ -102,13 +103,12 @@ func TestLedgerService(t *testing.T) {
 	ledgerService.Start()
 	require.Equal(t, int32(1), ledgerService.running.Load())
 
-	// Test GET 400 Bad Version String
+	// Test GET 404 Unsupported Version: only /v1/ is registered
 	rr = httptest.NewRecorder()
 	req, err = http.NewRequest("GET", "/v2/foobar/ledger/23", nil)
 	require.NoError(t, err)
 	fnet.router.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusBadRequest, rr.Code)
-	require.Contains(t, rr.Body.String(), "unsupported version '2'")
+	require.Equal(t, http.StatusNotFound, rr.Code)
 
 	// Test Get 400 Bad Genesis ID
 	rr = httptest.NewRecorder()
@@ -125,8 +125,6 @@ func TestLedgerService(t *testing.T) {
 	ledgerService.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 	require.Contains(t, rr.Body.String(), "missing genesisID")
-
-	// Not Testing non path var handling because I'm not convinced it's reachable given `LedgerServiceLedgerPath`
 
 	// Test Get 400 round out of range
 	rr = httptest.NewRecorder()
@@ -176,6 +174,40 @@ func TestLedgerService(t *testing.T) {
 	require.Equal(t, int32(0), ledgerService.running.Load())
 }
 
+func TestLedgerServiceVersionErrors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		versions []string
+		body     string
+	}{
+		{"unsupported version", []string{"<script>alert(1)</script>"}, "unsupported version specified '<script>alert(1)</script>'"},
+		{"multiple versions", []string{"1", "2"}, "invalid number of version specified 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			service := &LedgerService{genesisID: "testGenesisID", enableService: true}
+			service.Start()
+			defer service.Stop()
+
+			query := url.Values{"r": {"1"}, "v": tc.versions}
+			request := httptest.NewRequest(http.MethodGet, "/?"+query.Encode(), nil)
+			request.SetPathValue("genesisID", service.genesisID)
+			recorder := httptest.NewRecorder()
+			service.ServeHTTP(recorder, request)
+
+			response := recorder.Result()
+			defer response.Body.Close()
+			require.Equal(t, http.StatusBadRequest, response.StatusCode)
+			require.Equal(t, "text/plain; charset=utf-8", response.Header.Get("Content-Type"))
+			require.Equal(t, "nosniff", response.Header.Get("X-Content-Type-Options"))
+			require.Equal(t, tc.body, recorder.Body.String())
+		})
+	}
+}
+
 type mockSizedStream struct {
 	*bytes.Buffer
 }
@@ -219,8 +251,6 @@ func TestLedgerServiceP2P(t *testing.T) {
 	ledgerService.Start()
 	defer ledgerService.Stop()
 
-	nodeA.RegisterHTTPHandler(LedgerServiceLedgerPath, ledgerService)
-
 	httpPeer := nodeA.GetHTTPPeer().(network.HTTPPeer)
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("/v1/%s/ledger/0", genesisID), nil)
@@ -230,4 +260,94 @@ func TestLedgerServiceP2P(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+// writeDeadlineRecorder is a ResponseRecorder that records the write deadlines set through http.ResponseController.
+type writeDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (r *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	return nil
+}
+
+// TestCatchpointWriter checks the write deadline catchpointWriter sets before each write.
+func TestCatchpointWriter(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	start := time.Unix(1_700_000_000, 0)
+	recorder := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	cw := makeCatchpointWriter(recorder, start)
+	now := start
+	cw.now = func() time.Time { return now }
+
+	// second is the number of bytes that take one second at expectedWorstUploadSpeedBytesPerSecond.
+	const second = expectedWorstUploadSpeedBytesPerSecond
+	writes := []struct {
+		at       time.Duration // when the write starts, after start
+		size     int
+		deadline time.Duration // the expected write deadline, after start
+	}{
+		// The first 4 seconds' worth of bytes are written at once, faster than the worst-case
+		// speed, so each deadline is capped at catchpointWriteGracePeriod plus that write's own
+		// time.
+		{at: 0, size: second / 2, deadline: catchpointWriteGracePeriod},
+		{at: 0, size: second / 2, deadline: catchpointWriteGracePeriod},
+		{at: 0, size: 3 * second, deadline: catchpointWriteGracePeriod + 3*time.Second},
+		// One second later the client is still ahead: the total budget would allow
+		// catchpointWriteGracePeriod+5s, but the cap from now is catchpointWriteGracePeriod+2s.
+		{at: time.Second, size: second, deadline: catchpointWriteGracePeriod + 2*time.Second},
+		// After a minute-long pause the client is behind the worst-case speed, so the total
+		// budget from start applies.
+		{at: time.Minute, size: second, deadline: catchpointWriteGracePeriod + 6*time.Second},
+	}
+	var expected []time.Time
+	for _, w := range writes {
+		now = start.Add(w.at)
+		n, err := cw.Write(make([]byte, w.size))
+		require.NoError(t, err)
+		require.Equal(t, w.size, n)
+		expected = append(expected, start.Add(w.deadline))
+	}
+	require.Equal(t, expected, recorder.deadlines)
+	require.Equal(t, int64(6*second), cw.written)
+	require.Equal(t, 6*second, recorder.Body.Len())
+}
+
+// TestLedgerServiceWriteDeadline checks that LedgerService.ServeHTTP writes the catchpoint file, compressed
+// or not, through a catchpointWriter.
+func TestLedgerServiceWriteDeadline(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	genesisID := "testGenesisID"
+	cfg := config.GetDefaultLocal()
+	cfg.EnableLedgerService = true
+	fnet := fakeNetwork{router: http.NewServeMux(), Mock: &mock.Mock{}}
+	fnet.On("RegisterHTTPHandler", LedgerServiceLedgerPath, mock.Anything).Return()
+	ledgerService := MakeLedgerService(cfg, &mockLedgerForService{}, &fnet, genesisID)
+	ledgerService.Start()
+	defer ledgerService.Stop()
+
+	for _, acceptEncoding := range []string{"gzip", ""} {
+		t.Run("Accept-Encoding="+acceptEncoding, func(t *testing.T) {
+			req, err := http.NewRequest("GET", fmt.Sprintf("/v1/%s/ledger/0", genesisID), nil)
+			require.NoError(t, err)
+			req.Header.Set("Accept-Encoding", acceptEncoding)
+			recorder := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+
+			before := time.Now()
+			fnet.router.ServeHTTP(recorder, req)
+			after := time.Now()
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Equal(t, acceptEncoding, recorder.Header().Get("Content-Encoding"))
+			require.NotEmpty(t, recorder.deadlines)
+			for _, deadline := range recorder.deadlines {
+				require.False(t, deadline.Before(before.Add(catchpointWriteGracePeriod)))
+				require.False(t, deadline.After(after.Add(catchpointWriteGracePeriod)))
+			}
+		})
+	}
 }

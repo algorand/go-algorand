@@ -36,7 +36,11 @@ var (
 	errMalformedStateProofType      = errors.New("state proof has an unsupported type")
 	errMalformedStateProofHash      = errors.New("state proof uses an unexpected hash algorithm")
 	errMalformedStateProofCommit    = errors.New("state proof has an unexpected signature commitment size")
+	errInnerTxnNesting              = errors.New("inner transactions are nested deeper than evaluation produces")
 )
+
+// maxInnerTxnNesting is logic.maxAppCallDepth plus one.
+const maxInnerTxnNesting = 9
 
 // TxGroupMalformedErrorReasonCode is a reason code for TxGroupMalformedError.
 //
@@ -126,7 +130,7 @@ func checkBasicStateProof(sp *stateproof.StateProof) error {
 			return err
 		}
 	}
-	return nil
+	return sp.CheckMerklePathLengths()
 }
 
 func checkStateProof(spType protocol.StateProofType, sp *stateproof.StateProof) error {
@@ -242,5 +246,26 @@ func CheckTxnGroup(group []SignedTxn, allowGroupedHeartbeats bool) error {
 // CheckPaysetGroup screens a decoded block payset group for invalid transactions and
 // verifies that its nonzero group ID commits to the provided transaction order.
 func CheckPaysetGroup(group []SignedTxnWithAD, allowGroupedHeartbeats bool) error {
+	for i := range group {
+		if innerTxnsNestDeeperThan(group[i].EvalDelta.InnerTxns, maxInnerTxnNesting) {
+			return errInnerTxnNesting
+		}
+	}
 	return checkTxnGroup(len(group), func(i int) *Transaction { return &group[i].SignedTxn.Txn }, allowGroupedHeartbeats)
+}
+
+// innerTxnsNestDeeperThan reports whether inners nest more than levels deep.
+func innerTxnsNestDeeperThan(inners []SignedTxnWithAD, levels int) bool {
+	if len(inners) == 0 {
+		return false
+	}
+	if levels == 0 {
+		return true
+	}
+	for i := range inners {
+		if innerTxnsNestDeeperThan(inners[i].EvalDelta.InnerTxns, levels-1) {
+			return true
+		}
+	}
+	return false
 }

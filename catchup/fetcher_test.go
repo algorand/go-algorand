@@ -23,7 +23,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/agreement"
@@ -135,21 +134,21 @@ func addBlocks(t *testing.T, ledger *data.Ledger, blk bookkeeping.Block, numBloc
 type basicRPCNode struct {
 	listener net.Listener
 	server   http.Server
-	rmux     *mux.Router
+	rmux     *http.ServeMux
 	peers    []network.Peer
 	mocks.MockNetwork
 }
 
 func (b *basicRPCNode) RegisterHTTPHandler(path string, handler http.Handler) {
 	if b.rmux == nil {
-		b.rmux = mux.NewRouter()
+		b.rmux = http.NewServeMux()
 	}
 	b.rmux.Handle(path, handler)
 }
 
 func (b *basicRPCNode) RegisterHTTPHandlerFunc(path string, handler func(http.ResponseWriter, *http.Request)) {
 	if b.rmux == nil {
-		b.rmux = mux.NewRouter()
+		b.rmux = http.NewServeMux()
 	}
 	b.rmux.HandleFunc(path, handler)
 }
@@ -165,7 +164,7 @@ func (b *basicRPCNode) start() bool {
 		return false
 	}
 	if b.rmux == nil {
-		b.rmux = mux.NewRouter()
+		b.rmux = http.NewServeMux()
 	}
 	b.server.Handler = b.rmux
 	go b.server.Serve(b.listener)
@@ -258,7 +257,7 @@ func (p *testUnicastPeer) GetAddress() string {
 func (p *testUnicastPeer) GetNetwork() network.GossipNode { return p.gn }
 
 func (p *testUnicastPeer) RoutingAddr() []byte {
-	panic("not implemented")
+	return nil
 }
 
 func (p *testUnicastPeer) Request(ctx context.Context, tag protocol.Tag, topics network.Topics) (resp *network.Response, e error) {

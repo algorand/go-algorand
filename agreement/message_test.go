@@ -57,6 +57,7 @@ func TestProposalCarriesMalformedStateProofPath(t *testing.T) {
 				SigProofs: merklearray.Proof{
 					HashFactory: crypto.HashFactory{HashType: stateproof.HashType},
 				},
+				Reveals: map[uint64]stateproof.Reveal{0: {}},
 				PartProofs: merklearray.Proof{
 					Path:        []crypto.GenericDigest{make(crypto.GenericDigest, 2*stateproof.HashSize)},
 					HashFactory: crypto.HashFactory{HashType: stateproof.HashType},
@@ -168,11 +169,12 @@ func TestProposalCarriesOversizedTxnGroup(t *testing.T) {
 		block.Payset = append(block.Payset, stib)
 	}
 
+	// decodeProposal leaves the payset undecoded; decodeDeferredPayload
+	// runs this check when it decodes it.
 	encoded := protocol.Encode(&transmittedPayload{unauthenticatedProposal: unauthenticatedProposal{Block: block}})
-	decoded, err := decodeProposal(encoded)
-	require.NoError(t, err)
-	proposal := decoded.(compoundMessage).Proposal
-	require.True(t, proposalCarriesInvalidTxn(proposal), "oversized group must be rejected before proposal validation")
+	var decoded transmittedPayload
+	require.NoError(t, protocol.Decode(encoded, &decoded))
+	require.True(t, proposalCarriesInvalidTxn(decoded.unauthenticatedProposal), "oversized group must be rejected before proposal validation")
 }
 
 func TestDecodeRejectsStepAboveDown(t *testing.T) {
@@ -219,6 +221,47 @@ func TestDecodeRejectsStepAboveDown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDecodeClearsPKSigOld checks that every gossip decoder zeroes the unused
+// PKSigOld field, wherever a vote can be carried, and otherwise leaves the
+// signature intact.
+func TestDecodeClearsPKSigOld(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var legacy, cleared crypto.OneTimeSignature
+	for _, b := range [][]byte{legacy.Sig[:], legacy.PK[:], legacy.PK2[:], legacy.PK1Sig[:], legacy.PK2Sig[:]} {
+		crypto.RandBytes(b)
+	}
+	cleared = legacy
+	legacy.PKSigOld[0] = 1
+	rv := rawVote{Sender: poolAddr, Round: basics.Round(1), Period: period(1), Step: soft}
+
+	t.Run("vote", func(t *testing.T) {
+		out, err := decodeVote(protocol.Encode(&unauthenticatedVote{R: rv, Sig: legacy}))
+		require.NoError(t, err)
+		require.Equal(t, unauthenticatedVote{R: rv, Sig: cleared}, out)
+	})
+	t.Run("bundle", func(t *testing.T) {
+		ub := unauthenticatedBundle{Round: basics.Round(1), Period: period(1), Step: soft,
+			Votes: []voteAuthenticator{{Sender: poolAddr}, {Sender: poolAddr, Sig: legacy}},
+			EquivocationVotes: []equivocationVoteAuthenticator{
+				{Sender: poolAddr, Sigs: [2]crypto.OneTimeSignature{legacy, {}}},
+				{Sender: poolAddr, Sigs: [2]crypto.OneTimeSignature{{}, legacy}},
+			}}
+		out, err := decodeBundle(protocol.Encode(&ub))
+		require.NoError(t, err)
+		ub.Votes[1].Sig = cleared
+		ub.EquivocationVotes[0].Sigs[0] = cleared
+		ub.EquivocationVotes[1].Sigs[1] = cleared
+		require.Equal(t, ub, out)
+	})
+	t.Run("proposal prior vote", func(t *testing.T) {
+		out, err := decodeProposal(protocol.Encode(&transmittedPayload{PriorVote: unauthenticatedVote{R: rv, Sig: legacy}}))
+		require.NoError(t, err)
+		require.Equal(t, unauthenticatedVote{R: rv, Sig: cleared}, out.(compoundMessage).Vote)
+	})
 }
 
 func BenchmarkVoteDecoding(b *testing.B) {
