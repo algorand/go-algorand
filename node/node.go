@@ -24,6 +24,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -952,14 +953,40 @@ func (node *AlgorandFullNode) AppendParticipationKeys(partKeyID account.Particip
 	return node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
 }
 
+// InstallParticipationKey writes the key it is given to a file named
+// tempPartKeyPrefix, a random number, tempPartKeySuffix in the genesis
+// directory, and removes it before returning.
+const (
+	tempPartKeyPrefix = "tempPartKeyBinary."
+	tempPartKeySuffix = ".bin"
+)
+
+// isTempPartKeyFilename reports whether name is a file written by
+// createTemporaryParticipationKey, or one of the files sqlite keeps beside it.
+func isTempPartKeyFilename(name string) bool {
+	for _, sidecar := range []string{"-journal", "-wal", "-shm"} {
+		name = strings.TrimSuffix(name, sidecar)
+	}
+	number, ok := strings.CutPrefix(name, tempPartKeyPrefix)
+	if !ok {
+		return false
+	}
+	number, ok = strings.CutSuffix(number, tempPartKeySuffix)
+	if !ok {
+		return false
+	}
+	_, err := strconv.ParseUint(number, 10, 64)
+	return err == nil
+}
+
 func createTemporaryParticipationKey(outDir string, partKeyBinary []byte) (string, error) {
 	var sb strings.Builder
 
 	// Create a temporary filename with a UUID so that we can call this function twice
 	// in a row without worrying about collisions
-	sb.WriteString("tempPartKeyBinary.")
+	sb.WriteString(tempPartKeyPrefix)
 	fmt.Fprintf(&sb, "%d", crypto.RandUint64())
-	sb.WriteString(".bin")
+	sb.WriteString(tempPartKeySuffix)
 
 	tempFile := filepath.Join(outDir, filepath.Base(sb.String()))
 
@@ -1052,6 +1079,18 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 	queued := make(map[account.ParticipationID]bool)
 	// For each of these files
 	for _, info := range files {
+		// InstallParticipationKey leaves its temporary copy of a key behind
+		// if the node stops during an install. No install is running here:
+		// MakeFull has not returned the node to the REST server yet.
+		if info.Type().IsRegular() && isTempPartKeyFilename(info.Name()) {
+			fullname := filepath.Join(genesisDir, info.Name())
+			if err := os.Remove(fullname); err != nil {
+				node.log.Warnf("loadParticipationKeys: failed to remove temporary participation key file '%s': %v", fullname, err)
+			} else {
+				node.log.Infof("loadParticipationKeys: removed temporary participation key file '%s' left by an interrupted install", fullname)
+			}
+			continue
+		}
 		// If it can't be a participation key database, skip it
 		if !config.IsPartKeyFilename(info.Name()) {
 			continue
@@ -1065,6 +1104,7 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 				// "database is locked" means another process has the file
 				// open. The file stays in place and the next start
 				// imports it.
+				node.log.Warnf("loadParticipationKeys: not loading participation key file %s, it is locked by another process; it will be imported at the next start", filename)
 				continue
 			}
 			return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load db %v: %v", filename, err)
@@ -1078,7 +1118,7 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		if err != nil {
 			handle.Close()
 			if err == account.ErrUnsupportedSchema {
-				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old", info.Name())
+				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old, which still holds the keys and is left for the operator to convert or remove", info.Name())
 				fullname := filepath.Join(genesisDir, info.Name())
 				renamedFileName := fullname + ".old"
 				err = os.Rename(fullname, renamedFileName)

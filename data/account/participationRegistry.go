@@ -1179,7 +1179,7 @@ func updateRollingFields(ctx context.Context, tx *sql.Tx, record ParticipationRe
 		// resurrect keys the registry already retired.
 		stored, herr := decodeVotingHeader(rawHeader)
 		if herr != nil {
-			return false, fmt.Errorf("stored voting header for key %s is undecodable; refusing to rewrite voting rows from memory (delete the key, then install a kept copy of its .partkey file or a new key): %v",
+			return false, fmt.Errorf("stored voting header for key %s is undecodable; refusing to rewrite voting rows from memory (delete the key, then install a new key; a saved copy of its .partkey file also works but still holds its already-used voting keys): %v",
 				record.ParticipationID, herr)
 		}
 		newHeader, err = syncVotingRows(tx, pk, stored, snap)

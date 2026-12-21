@@ -1621,7 +1621,24 @@ func TestLoadParticipationKeysRemovesFiles(t *testing.T) {
 	_, err = util.CopyFile(partFile, dupFile)
 	require.NoError(t, err)
 
+	// An install interrupted by a node stop leaves its temporary copy of the
+	// key, and possibly sqlite's journal for it, in the genesis directory.
+	// Other files with similar names are not touched.
+	tempFiles := []string{"tempPartKeyBinary.123.bin", "tempPartKeyBinary.123.bin-journal"}
+	otherFiles := []string{"tempPartKeyBinary.bin", "tempPartKeyBinary.12a.bin", "xtempPartKeyBinary.123.bin", "tempPartKeyBinary.123.bin.bak"}
+	for _, name := range append(tempFiles, otherFiles...) {
+		require.NoError(t, os.WriteFile(filepath.Join(genesisDir, name), []byte("x"), 0600))
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(genesisDir, "tempPartKeyBinary.456.bin"), 0700))
+
 	node := makeNode()
+	for _, name := range tempFiles {
+		require.NoFileExists(t, filepath.Join(genesisDir, name))
+	}
+	for _, name := range otherFiles {
+		require.FileExists(t, filepath.Join(genesisDir, name))
+	}
+	require.DirExists(t, filepath.Join(genesisDir, "tempPartKeyBinary.456.bin"))
 	require.NoFileExists(t, partFile)
 	require.NoFileExists(t, dupFile)
 	require.Equal(t, uint64(0), firstBatch(node))
