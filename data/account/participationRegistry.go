@@ -702,7 +702,7 @@ func (db *participationDB) Insert(record Participation) (id ParticipationID, err
 	}
 
 	// hand the write op the same frozen snapshot the cache gets: the caller
-	// may keep advancing the live secrets (e.g. the partkey file's copy),
+	// may keep advancing the live secrets,
 	// and persisting a newer state than the cache holds would trip the
 	// monotonicity guard on the next flush
 	record.Voting = voting
@@ -1179,8 +1179,8 @@ func updateRollingFields(ctx context.Context, tx *sql.Tx, record ParticipationRe
 		// resurrect keys the registry already retired.
 		stored, herr := decodeVotingHeader(rawHeader)
 		if herr != nil {
-			return false, fmt.Errorf("stored voting header for key %s is undecodable; refusing to rewrite voting rows from memory (copy its .partkey file aside, delete the key, and install the copy; or delete %s and restart to rebuild the registry from the key files): %v",
-				record.ParticipationID, config.ParticipationRegistryFilename, herr)
+			return false, fmt.Errorf("stored voting header for key %s is undecodable; refusing to rewrite voting rows from memory (delete the key, then install a kept copy of its .partkey file or a new key): %v",
+				record.ParticipationID, herr)
 		}
 		newHeader, err = syncVotingRows(tx, pk, stored, snap)
 		if err != nil {

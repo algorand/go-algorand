@@ -1062,10 +1062,9 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		handle, err := node.getExistingPartHandle(filename)
 		if err != nil {
 			if db.IsErrBusy(err) {
-				// this is a special case:
-				// we might get "database is locked" when we attempt to access a database that is concurrently updating its participation keys.
-				// that database is clearly already on the account manager, and doesn't need to be processed through this logic, and therefore
-				// we can safely ignore that fail case.
+				// "database is locked" means another process has the file
+				// open. The file stays in place and the next start
+				// imports it.
 				continue
 			}
 			return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load db %v: %v", filename, err)
@@ -1079,7 +1078,6 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		if err != nil {
 			handle.Close()
 			if err == account.ErrUnsupportedSchema {
-				node.log.Infof("Loaded participation keys from storage: %s %s", part.Address(), info.Name())
 				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old", info.Name())
 				fullname := filepath.Join(genesisDir, info.Name())
 				renamedFileName := fullname + ".old"
@@ -1097,7 +1095,7 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 				node.log.Infof("Loaded participation keys from storage: %s %s", part.Address(), info.Name())
 				queued[part.ID()] = true
 				err = insertStateProofToRegistry(part, node)
-			} else if !queued[part.ID()] && !node.registryHasStateProofKeys(part) {
+			} else if !queued[part.ID()] && node.stateProofKeysMissingFromRegistry(part) {
 				// The record and its state proof keys are written in separate
 				// transactions, so an earlier start can have stored the record
 				// without the keys. The file is their only copy; import them
@@ -1136,20 +1134,20 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 	return nil
 }
 
-// registryHasStateProofKeys reports whether the participation registry holds
-// the state proof keys stored in part, or part has none. Keys are appended in
-// one transaction and deleted from the earliest round up, so the registry has
-// all of them that it has not yet deleted if it has the last one.
-func (node *AlgorandFullNode) registryHasStateProofKeys(part account.PersistedParticipation) bool {
+// stateProofKeysMissingFromRegistry reports whether part holds state proof
+// keys that the participation registry does not. Keys are appended in one
+// transaction and deleted from the earliest round up, so the registry has all
+// of them that it has not yet deleted if it has the last one.
+func (node *AlgorandFullNode) stateProofKeysMissingFromRegistry(part account.PersistedParticipation) bool {
 	if part.StateProofSecrets == nil {
-		return true
+		return false
 	}
 	keys := part.StateProofSecrets.GetAllKeys()
 	if len(keys) == 0 {
-		return true
+		return false
 	}
 	_, err := node.accountManager.Registry().GetStateProofSecretsForRound(part.ID(), basics.Round(keys[len(keys)-1].Round))
-	return err == nil
+	return err != nil
 }
 
 func insertStateProofToRegistry(part account.PersistedParticipation, node *AlgorandFullNode) error {
