@@ -18,7 +18,6 @@ package transactions
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -32,83 +31,76 @@ import (
 
 const (
 	maxHybridMembers = 255
-
-	hybridPolicyHeaderSize = 8 // threshold
-	hybridMemberSize       = 8 + len(basics.Address{})
+	// At most 17 bytes for the policy map, array header and threshold,
+	// plus 48 per member with a 32-byte address and a full uint64 weight.
+	maxHybridPolicySize    = 17 + maxHybridMembers*48
 	maxHybridSignatureSize = 48 * 1024
 )
 
-// HybridPolicy encodes the hs public key as the threshold followed by each
-// member's extra weight and 32-byte address in order. Integers are big-endian
-// uint64 values. The scheme tag selects the policy and proof encodings.
-//
-//msgp:ignore HybridPolicy
+// HybridPolicy's canonical MessagePack encoding is the hs public key.
+// Members must have strictly increasing raw addresses. Proofs follow that order.
 type HybridPolicy struct {
-	Threshold uint64
-	Members   []HybridMember
+	_struct struct{} `codec:",omitempty,omitemptyarray"`
+
+	Threshold uint64         `codec:"t,required"`
+	Members   []HybridMember `codec:"m,allocbound=maxHybridMembers,required"`
 }
 
-// HybridMember has weight one plus ExtraWeight. The address commits to
+// HybridMember has weight one plus ExtraWeight. Its nonzero address commits to
 // the member's scheme, salt and public key without revealing them.
-//
-//msgp:ignore HybridMember
 type HybridMember struct {
-	ExtraWeight uint64
-	Address     basics.Address
+	_struct struct{} `codec:",omitempty,omitemptyarray"`
+
+	Address     basics.Address `codec:"a"`
+	ExtraWeight uint64         `codec:"w"`
 }
 
-func checkHybridHeader(threshold uint64, n int) error {
-	if threshold == 0 {
-		return errors.New("hs threshold must be positive")
-	}
-	if n < 1 || n > maxHybridMembers {
-		return fmt.Errorf("invalid hs member count %d", n)
+func (p HybridPolicy) checkMemberOrder() error {
+	// Starting at zero excludes the zero address even in the first slot.
+	var prev basics.Address
+	for i, m := range p.Members {
+		if bytes.Compare(prev[:], m.Address[:]) >= 0 {
+			return fmt.Errorf("hs slot %d: addresses must be nonzero and strictly increasing", i)
+		}
+		prev = m.Address
 	}
 	return nil
 }
 
 // Encode returns the policy bytes for SaltedKeySig.PublicKey.
 func (p HybridPolicy) Encode() ([]byte, error) {
-	if err := checkHybridHeader(p.Threshold, len(p.Members)); err != nil {
+	if p.Threshold == 0 {
+		return nil, errors.New("hs threshold must be positive")
+	}
+	if n := len(p.Members); n < 1 || n > maxHybridMembers {
+		return nil, fmt.Errorf("invalid hs member count %d", n)
+	}
+	if err := p.checkMemberOrder(); err != nil {
 		return nil, err
 	}
-	pk := make([]byte, 0, hybridPolicyHeaderSize+hybridMemberSize*len(p.Members))
-	pk = binary.BigEndian.AppendUint64(pk, p.Threshold)
-	for _, m := range p.Members {
-		pk = binary.BigEndian.AppendUint64(pk, m.ExtraWeight)
-		pk = append(pk, m.Address[:]...)
-	}
-	return pk, nil
+	return protocol.Encode(&p), nil
 }
 
-func readHybridHeader(pk []byte) (threshold uint64, n int, err error) {
-	if len(pk) < hybridPolicyHeaderSize || (len(pk)-hybridPolicyHeaderSize)%hybridMemberSize != 0 {
-		return 0, 0, fmt.Errorf("invalid hs policy length %d", len(pk))
-	}
-	threshold = binary.BigEndian.Uint64(pk)
-	n = (len(pk) - hybridPolicyHeaderSize) / hybridMemberSize
-	return threshold, n, checkHybridHeader(threshold, n)
-}
-
-// DecodeHybridPolicy decodes the fixed-width public key of an hs account.
+// DecodeHybridPolicy requires exactly one canonical policy. The outer
+// SaltedKeySig codec treats the public key as opaque bytes.
 func DecodeHybridPolicy(pk []byte) (HybridPolicy, error) {
-	threshold, n, err := readHybridHeader(pk)
-	if err != nil {
+	if len(pk) > maxHybridPolicySize {
+		return HybridPolicy{}, errSaltedKeySigTooLarge
+	}
+	var p HybridPolicy
+	if err := protocol.Decode(pk, &p); err != nil {
+		return HybridPolicy{}, fmt.Errorf("invalid hs policy: %w", err)
+	}
+	if err := p.checkMemberOrder(); err != nil {
 		return HybridPolicy{}, err
 	}
-	p := HybridPolicy{Threshold: threshold, Members: make([]HybridMember, n)}
-	for i := range p.Members {
-		p.Members[i] = readHybridMember(pk, i)
+	buf := protocol.GetEncodingBuf()
+	canonical := p.MarshalMsg(buf.Bytes())
+	defer protocol.PutEncodingBuf(buf.Update(canonical))
+	if !bytes.Equal(pk, canonical) {
+		return HybridPolicy{}, errors.New("noncanonical hs policy")
 	}
 	return p, nil
-}
-
-func readHybridMember(pk []byte, i int) HybridMember {
-	slot := pk[hybridPolicyHeaderSize+i*hybridMemberSize:]
-	return HybridMember{
-		ExtraWeight: binary.BigEndian.Uint64(slot),
-		Address:     basics.Address(slot[8:]),
-	}
 }
 
 // EncodeHybridProof encodes one SKsig per policy member in order.
@@ -195,40 +187,45 @@ func readHybridProof(sig []byte, members int) ([]SaltedKeySig, error) {
 }
 
 // Reject a disabled scheme or an oversized policy before decoding the proof.
-func checkHybridPolicy(proto config.ConsensusParams, pk []byte) (threshold uint64, n int, err error) {
+func checkHybridPolicy(proto config.ConsensusParams, pk []byte) (HybridPolicy, error) {
 	if !SigSchemeEnabled(proto, protocol.SigSchemeHybrid) {
-		return 0, 0, ErrSigSchemeNotEnabled
+		return HybridPolicy{}, ErrSigSchemeNotEnabled
 	}
 	if len(pk) > proto.MaxHybridBytes {
-		return 0, 0, fmt.Errorf("hs policy exceeds %d logical bytes", proto.MaxHybridBytes)
+		return HybridPolicy{}, fmt.Errorf("hs policy exceeds %d logical bytes", proto.MaxHybridBytes)
 	}
-	return readHybridHeader(pk)
+	return DecodeHybridPolicy(pk)
 }
 
 // HybridPlanCost quotes a signing set for an encoded policy.
 // Each position names the intended scheme or is zero for an unselected member.
 // Only a proof can establish the address bindings.
 func HybridPlanCost(proto config.ConsensusParams, pk []byte, schemes []protocol.SigScheme) (SigCost, error) {
-	threshold, n, err := checkHybridPolicy(proto, pk)
+	policy, err := checkHybridPolicy(proto, pk)
 	if err != nil {
 		return SigCost{}, err
 	}
-	if len(schemes) != n {
+	if n := len(policy.Members); len(schemes) != n {
 		return SigCost{}, fmt.Errorf("invalid hs plan count %d for %d members", len(schemes), n)
 	}
-	return hybridCost(proto, pk, threshold, schemes)
+	return policy.cost(proto, len(pk), schemes)
 }
 
-// checkHybrid checks the selection and returns the decoded slots.
-// Verification must still check canonical encoding, addresses and signatures.
-func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) ([]SaltedKeySig, SigCost, error) {
-	threshold, n, err := checkHybridPolicy(proto, p.PublicKey)
+type hybridSelection struct {
+	policy HybridPolicy
+	slots  []SaltedKeySig
+}
+
+// checkHybrid checks the selection and computes its cost. Verification
+// must still check proof canonicality, address bindings and signatures.
+func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) (hybridSelection, SigCost, error) {
+	policy, err := checkHybridPolicy(proto, p.PublicKey)
 	if err != nil {
-		return nil, SigCost{}, err
+		return hybridSelection{}, SigCost{}, err
 	}
-	slots, err := readHybridProof(p.Signature, n)
+	slots, err := readHybridProof(p.Signature, len(policy.Members))
 	if err != nil {
-		return nil, SigCost{}, err
+		return hybridSelection{}, SigCost{}, err
 	}
 	var schemes [maxHybridMembers]protocol.SigScheme
 	for i, slot := range slots {
@@ -237,30 +234,30 @@ func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) ([]SaltedKeySig,
 		}
 		s := sigSchemes[slot.Scheme]
 		if s.verifier == nil {
-			return nil, SigCost{}, fmt.Errorf("hs slot %d: %w", i, ErrSigSchemeNotSupported)
+			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: %w", i, ErrSigSchemeNotSupported)
 		}
 		if len(slot.PublicKey) != s.maxPublicKeySize() {
-			return nil, SigCost{}, fmt.Errorf("hs slot %d: invalid %s public key size %d", i, slot.Scheme, len(slot.PublicKey))
+			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: invalid %s public key size %d", i, slot.Scheme, len(slot.PublicKey))
 		}
 		if len(slot.Signature) == 0 {
-			return nil, SigCost{}, fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
+			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
 		}
 		maxSig := s.maxSignatureSize()
 		if size := len(slot.Signature); size > maxSig || (!s.variableSigSize && size != maxSig) {
-			return nil, SigCost{}, fmt.Errorf("hs slot %d: invalid %s signature size %d", i, slot.Scheme, size)
+			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: invalid %s signature size %d", i, slot.Scheme, size)
 		}
 		schemes[i] = slot.Scheme
 	}
-	cost, err := hybridCost(proto, p.PublicKey, threshold, schemes[:n])
+	cost, err := policy.cost(proto, len(p.PublicKey), schemes[:len(slots)])
 	if err != nil {
-		return nil, SigCost{}, err
+		return hybridSelection{}, SigCost{}, err
 	}
-	return slots, cost, nil
+	return hybridSelection{policy, slots}, cost, nil
 }
 
 // Both callers supply one scheme per member of a checked policy.
-func hybridCost(proto config.ConsensusParams, pk []byte, threshold uint64, schemes []protocol.SigScheme) (SigCost, error) {
-	cost := SigCost{Bytes: len(pk)}
+func (p HybridPolicy) cost(proto config.ConsensusParams, policyLen int, schemes []protocol.SigScheme) (SigCost, error) {
+	cost := SigCost{Bytes: policyLen}
 	var weight uint64
 	for i, tag := range schemes {
 		if tag == (protocol.SigScheme{}) {
@@ -277,20 +274,21 @@ func hybridCost(proto config.ConsensusParams, pk []byte, threshold uint64, schem
 			return SigCost{}, fmt.Errorf("hs slot %d exceeds %d logical bytes", i, proto.MaxHybridBytes)
 		}
 		cost = cost.Add(leaf)
-		extra := readHybridMember(pk, i).ExtraWeight
+		extra := p.Members[i].ExtraWeight
 		weight = basics.AddSaturate(weight, basics.AddSaturate(extra, 1))
 	}
-	if weight < threshold {
-		return SigCost{}, fmt.Errorf("hs weight %d below threshold %d", weight, threshold)
+	if weight < p.Threshold {
+		return SigCost{}, fmt.Errorf("hs weight %d below threshold %d", weight, p.Threshold)
 	}
 	return cost, nil
 }
 
 func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	slots, _, err := p.checkHybrid(proto)
+	selection, _, err := p.checkHybrid(proto)
 	if err != nil {
 		return err
 	}
+	slots := selection.slots
 	if err := checkHybridEncoding(p.Signature, slots); err != nil {
 		return err
 	}
@@ -303,7 +301,7 @@ func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.
 		if slot.Blank() {
 			continue
 		}
-		member := readHybridMember(p.PublicKey, i)
+		member := selection.policy.Members[i]
 		if err := slot.checkAuthorizer(member.Address); err != nil {
 			return fmt.Errorf("hs slot %d: %w", i, err)
 		}

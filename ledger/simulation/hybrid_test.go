@@ -41,8 +41,9 @@ func TestHybridFees(t *testing.T) {
 
 	var keys [3]basics_testing.SaltedKeySigTestAccount
 	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
-	for i := range keys {
-		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), protocol.SigSchemeEd25519)
+	// These seeds yield ascending raw addresses.
+	for i, seed := range [...]byte{2, 3, 1} {
+		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, seed, protocol.SigSchemeEd25519)
 		policy.Members[i].Address = keys[i].Address
 	}
 	pk, err := policy.Encode()
@@ -74,7 +75,7 @@ func TestHybridFees(t *testing.T) {
 		return result.TxnGroups[0]
 	}
 
-	payment := env.TxnInfo.NewTxn(txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: sponsor.Addr, Fee: 1112})
+	payment := env.TxnInfo.NewTxn(txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: sponsor.Addr, Fee: 1111})
 	ops, err := logic.AssembleStringWithVersion("int 1", 2)
 	require.NoError(t, err)
 	for _, delegated := range []bool{false, true} {
@@ -89,13 +90,13 @@ func TestHybridFees(t *testing.T) {
 		*proof = sign(msg, 2)
 		result := simulate(stxn)
 		require.Empty(t, result.FailureMessage)
-		require.Equal(t, basics.Micros(1_111_700), result.GroupUsage)
-		require.EqualValues(t, 1112, result.GroupFeesPaid.Raw)
+		require.Equal(t, basics.Micros(1_110_700), result.GroupUsage)
+		require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
 
 		*proof = sign(msg, 3)
 		result = simulate(stxn)
 		require.Contains(t, result.FailureMessage, "fees is less than")
-		require.Equal(t, basics.Micros(1_207_400), result.GroupUsage)
+		require.Equal(t, basics.Micros(1_206_400), result.GroupUsage)
 
 		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1)} {
 			*proof = invalid
@@ -103,15 +104,15 @@ func TestHybridFees(t *testing.T) {
 			require.NotEmpty(t, result.FailureMessage)
 			require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
 			require.Zero(t, result.GroupUsage)
-			require.EqualValues(t, 1112, result.GroupFeesPaid.Raw)
+			require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
 		}
 	}
 
-	// The sponsor pays 3,112 for both outer transactions and a zero-fee
+	// The sponsor pays 3,111 for both outer transactions and a zero-fee
 	// inner payment. A third approval leaves too little credit for it.
 	payment.Fee = 0
 	app := env.TxnInfo.NewTxn(txntest.Txn{
-		Type: protocol.ApplicationCallTx, Sender: sponsor.Addr, Fee: 3112,
+		Type: protocol.ApplicationCallTx, Sender: sponsor.Addr, Fee: 3111,
 		ApprovalProgram: `itxn_begin
 int pay
 itxn_field TypeEnum
@@ -127,8 +128,8 @@ int 1`,
 	group[0].SKsig = sign(group[0].Txn, 2)
 	result := simulate(group...)
 	require.Empty(t, result.FailureMessage)
-	require.Equal(t, basics.Micros(3_111_700), result.GroupUsage)
-	require.EqualValues(t, 3112, result.GroupFeesPaid.Raw)
+	require.Equal(t, basics.Micros(3_110_700), result.GroupUsage)
+	require.EqualValues(t, 3111, result.GroupFeesPaid.Raw)
 	require.Len(t, result.Txns[1].Txn.EvalDelta.InnerTxns, 1)
 
 	group[0].SKsig = sign(group[0].Txn, 3)

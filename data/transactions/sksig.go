@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/algorand/msgp/msgp"
+
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -140,7 +142,7 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 
 	// A malformed hs policy can never verify.
 	if p.Scheme == protocol.SigSchemeHybrid {
-		if _, _, err := readHybridHeader(p.PublicKey); err != nil {
+		if _, err := DecodeHybridPolicy(p.PublicKey); err != nil {
 			return nil, err
 		}
 	}
@@ -162,10 +164,8 @@ func (p SaltedKeySig) checkAuthorizer(authorizer basics.Address) error {
 // ValidateEnvelope validates the stateless consensus-relevant salted-key signature
 // envelope: the proof is not blank, the carried scheme is known and enabled
 // under proto, its public key and signature fit the scheme's size limits, and
-// the derived salted address matches authorizer. It does NOT
-// verify the public key or signature bytes (and applies no API admission
-// policy); callers that require a real authorization proof must also require
-// a non-empty Signature or call Verify.
+// the derived salted address matches authorizer. For hs it also checks the
+// canonical policy encoding and member order. Call Verify to check signatures.
 func (p SaltedKeySig) ValidateEnvelope(proto config.ConsensusParams, authorizer basics.Address) error {
 	_, err := p.validateEnvelope(proto, authorizer)
 	return err
@@ -213,8 +213,13 @@ func (p SaltedKeySig) Batched() bool {
 // Count all hs members so scheduling never needs to decode the proof.
 func (p SaltedKeySig) BatchSizeEstimate() uint64 {
 	if p.Scheme == protocol.SigSchemeHybrid {
-		_, n, err := readHybridHeader(p.PublicKey)
-		if err != nil {
+		// In a canonical policy the two-entry map starts with "m".
+		rest, ok := bytes.CutPrefix(p.PublicKey, []byte{0x82, 0xa1, 'm'})
+		if !ok {
+			return 0
+		}
+		n, _, _, err := msgp.ReadArrayHeaderBytes(rest)
+		if err != nil || n < 1 || n > maxHybridMembers {
 			return 0
 		}
 		return uint64(n)

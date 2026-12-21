@@ -611,6 +611,124 @@ func BenchmarkUnmarshalHoldingRef(b *testing.B) {
 	}
 }
 
+func TestMarshalUnmarshalHybridMember(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	v := HybridMember{}
+	bts := v.MarshalMsg(nil)
+	left, err := v.UnmarshalMsg(bts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) > 0 {
+		t.Errorf("%d bytes left over after UnmarshalMsg(): %q", len(left), left)
+	}
+
+	left, err = msgp.Skip(bts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) > 0 {
+		t.Errorf("%d bytes left over after Skip(): %q", len(left), left)
+	}
+}
+
+func TestRandomizedEncodingHybridMember(t *testing.T) {
+	protocol.RunEncodingTest(t, &HybridMember{})
+}
+
+func BenchmarkMarshalMsgHybridMember(b *testing.B) {
+	v := HybridMember{}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		v.MarshalMsg(nil)
+	}
+}
+
+func BenchmarkAppendMsgHybridMember(b *testing.B) {
+	v := HybridMember{}
+	bts := make([]byte, 0, v.Msgsize())
+	bts = v.MarshalMsg(bts[0:0])
+	b.SetBytes(int64(len(bts)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		bts = v.MarshalMsg(bts[0:0])
+	}
+}
+
+func BenchmarkUnmarshalHybridMember(b *testing.B) {
+	v := HybridMember{}
+	bts := v.MarshalMsg(nil)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(bts)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, err := v.UnmarshalMsg(bts)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestMarshalUnmarshalHybridPolicy(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	v := HybridPolicy{}
+	bts := v.MarshalMsg(nil)
+	left, err := v.UnmarshalMsg(bts)
+	// The zero value omits its required field(s), so UnmarshalMsg is expected to
+	// reject it; only MarshalMsg and Skip are exercised against a zero value.
+	if err == nil {
+		t.Errorf("expected a missing-required-field error decoding a zero HybridPolicy")
+	}
+
+	left, err = msgp.Skip(bts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) > 0 {
+		t.Errorf("%d bytes left over after Skip(): %q", len(left), left)
+	}
+}
+
+func TestRandomizedEncodingHybridPolicy(t *testing.T) {
+	protocol.RunEncodingTest(t, &HybridPolicy{})
+}
+
+func BenchmarkMarshalMsgHybridPolicy(b *testing.B) {
+	v := HybridPolicy{}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		v.MarshalMsg(nil)
+	}
+}
+
+func BenchmarkAppendMsgHybridPolicy(b *testing.B) {
+	v := HybridPolicy{}
+	bts := make([]byte, 0, v.Msgsize())
+	bts = v.MarshalMsg(bts[0:0])
+	b.SetBytes(int64(len(bts)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		bts = v.MarshalMsg(bts[0:0])
+	}
+}
+
+func BenchmarkUnmarshalHybridPolicy(b *testing.B) {
+	v := HybridPolicy{}
+	bts := v.MarshalMsg(nil)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(bts)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		// The zero value fails the required-field check; ignore the error so the
+		// benchmark still measures the decoding work.
+		_, _ = v.UnmarshalMsg(bts)
+	}
+}
+
 func TestMarshalUnmarshalKeyregTxnFields(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	v := KeyregTxnFields{}

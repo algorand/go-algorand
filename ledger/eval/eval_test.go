@@ -275,9 +275,9 @@ func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	require.NoError(t, err)
 	tracer := &mocktracer.Tracer{}
 	eval.Tracer = tracer
-	eval.proto.MaxHybridBytes = 143
+	eval.proto.MaxHybridBytes = 139
 
-	// The second transaction needs 48 policy bytes and 96 signer bytes.
+	// The second transaction needs 44 policy bytes and 96 signer bytes.
 	// The first transaction's overpayment cannot buy another byte.
 	app := txntest.Txn{Type: protocol.ApplicationCallTx, Sender: addrs[0], Fee: 1_000_000, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
 	pay := txntest.Txn{Type: protocol.PaymentTx, Sender: root, Receiver: addrs[0], Fee: 0, FirstValid: block.Round(), GenesisHash: l.GenesisHash()}
@@ -301,7 +301,7 @@ func TestHybridSizeBeforeAppCredit(t *testing.T) {
 	require.Empty(t, tracer.Events)
 	require.Empty(t, eval.block.Payset)
 
-	eval.proto.MaxHybridBytes = 144
+	eval.proto.MaxHybridBytes = 140
 	require.NoError(t, eval.TransactionGroup(transactions.WrapSignedTxnsWithAD(group)...))
 	require.Len(t, eval.block.Payset, 2)
 }

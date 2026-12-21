@@ -21,6 +21,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,10 +39,10 @@ func TestHybridWire(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	// One Ed25519 member, zero salts, delegating to the program 068101.
+	// One Ed25519 member with salt 0, delegating to the program 068101.
 	const pkHex = "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29"
-	const sigHex = "c4913ffe81103e7d5b63dc2cdf214284231de5909d4b60a98ef86bac402a97f0" +
-		"6c3b795bbef3574d66f62a4fd730d9c4f3d006c50b1dfb522bb520f9a4cfd704"
+	const sigHex = "3774cadc65fa7873c2fdea5f63e6f41329536f32ce26fcfcf60427a429d7b584" +
+		"8783de2e9bbe93f41acdd1eb17382a02c0f3980dce7d61aa1851088f0b34e205"
 	pk, err := hex.DecodeString(pkHex)
 	require.NoError(t, err)
 	sig, err := hex.DecodeString(sigHex)
@@ -53,20 +54,23 @@ func TestHybridWire(t *testing.T) {
 	}
 	key, err := policy.Encode()
 	require.NoError(t, err)
-	require.Equal(t, "00000000000000010000000000000000"+
-		"7f60189a6b1aed03c28a4f652b899ef60aa51d28a5291baf16201ee33055573e", hex.EncodeToString(key))
+	require.Equal(t, "82a16d9181a161c420"+
+		"7f60189a6b1aed03c28a4f652b899ef60aa51d28a5291baf16201ee33055573ea17401", hex.EncodeToString(key))
 	proof, err := EncodeHybridProof([]SaltedKeySig{child})
 	require.NoError(t, err)
 	require.Equal(t, "9183a2706bc420"+pkHex+"a3736368c4026564a3736967c440"+sigHex, hex.EncodeToString(proof))
 
-	hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: key, Signature: proof}
-	root := hs.Address()
-	require.Equal(t, "e50b0955d93a771cfe78809bcc05e62aa87d4a2a2f0f695a57415b174bb41be7", hex.EncodeToString(root[:]))
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, key)
+	require.NoError(t, err)
+	require.Equal(t, basics.AddressSalt(1), salt)
+	hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: key, Signature: proof}
+	require.Equal(t, root, hs.Address())
+	require.Equal(t, "7786e9bb9a5295c09e40183c43ba2cd4a6b3170ccf200e8cd5e763ad89e2a614", hex.EncodeToString(root[:]))
 	message := append([]byte(protocol.PostQuantumDelegatedProgram), root[:]...)
 	message = append(message, 0x06, 0x81, 0x01)
 	require.True(t, ed25519.Verify(pk, message, sig))
 	encoded := protocol.Encode(&hs)
-	require.Len(t, encoded, 185)
+	require.Len(t, encoded, 186)
 	var decoded SaltedKeySig
 	require.NoError(t, protocol.Decode(encoded, &decoded))
 	require.Equal(t, hs, decoded)
@@ -74,35 +78,115 @@ func TestHybridWire(t *testing.T) {
 	require.ErrorIs(t, decoded.ValidateScheme(config.Consensus[protocol.ConsensusFuture]), ErrSigSchemeNotSupported)
 }
 
+func makeTestHybridPolicy(threshold uint64, n int) HybridPolicy {
+	p := HybridPolicy{Threshold: threshold, Members: make([]HybridMember, n)}
+	for i := range p.Members {
+		p.Members[i].Address = basics.Address{1, byte(i)}
+	}
+	return p
+}
+
 func TestHybridPolicy(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	p := HybridPolicy{Threshold: math.MaxUint64, Members: make([]HybridMember, 255)}
-	p.Members[0] = HybridMember{ExtraWeight: math.MaxUint64, Address: basics.Address{1}}
-	p.Members[254] = HybridMember{ExtraWeight: 0x0102, Address: basics.Address{31: 2}}
+	p := makeTestHybridPolicy(2, 3)
+	// Only nonzero extra weights carry "w".
+	for _, tc := range []struct {
+		extra [3]uint64
+		size  int
+	}{
+		{[3]uint64{}, 118},
+		{[3]uint64{0, 1, 0}, 121},
+		{[3]uint64{1, 2, 3}, 127},
+		{[3]uint64{127, 128, 256}, 130},
+	} {
+		for i, w := range tc.extra {
+			p.Members[i].ExtraWeight = w
+		}
+		key, err := p.Encode()
+		require.NoError(t, err)
+		require.Len(t, key, tc.size)
+		require.Equal(t, protocol.EncodeReflect(&p), key)
+		decoded, err := DecodeHybridPolicy(key)
+		require.NoError(t, err)
+		require.Equal(t, p, decoded)
+	}
+
+	for _, bad := range []HybridPolicy{
+		{Members: p.Members},
+		{Threshold: 1},
+		makeTestHybridPolicy(1, 256),
+	} {
+		_, err := bad.Encode()
+		require.Error(t, err)
+		_, err = DecodeHybridPolicy(protocol.Encode(&bad))
+		require.Error(t, err)
+	}
+}
+
+func TestHybridMemberOrder(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// Compare all 32 bytes, irrespective of weight.
+	a := HybridMember{Address: basics.Address{31: 1}, ExtraWeight: 2}
+	b := HybridMember{Address: basics.Address{31: 2}}
+	// 0xd0 starts with '2' in base32 and sorts before 'A' as text.
+	p := HybridPolicy{Threshold: 1, Members: []HybridMember{a, b, {Address: basics.Address{0xd0}}}}
 	key, err := p.Encode()
 	require.NoError(t, err)
-	require.Len(t, key, 10208)
-	require.Equal(t, []byte{0, 0, 0, 0, 0, 0, 1, 2}, key[len(key)-40:len(key)-32])
 	decoded, err := DecodeHybridPolicy(key)
 	require.NoError(t, err)
 	require.Equal(t, p, decoded)
 
-	for _, bad := range [][]byte{nil, key[:7], key[:8], append([]byte{1}, key[:48]...), key[:len(key)-1], append(key, make([]byte, 40)...)} {
-		_, err = DecodeHybridPolicy(bad)
-		require.Error(t, err)
-	}
-	clear(key[:8])
-	_, err = DecodeHybridPolicy(key)
-	require.Error(t, err)
-	for _, bad := range []HybridPolicy{
-		{Members: p.Members},
-		{Threshold: 1},
-		{Threshold: 1, Members: make([]HybridMember, 256)},
+	proto := config.Consensus[protocol.ConsensusFuture]
+	for _, members := range [][]HybridMember{
+		{{}}, {{}, a}, {a, {}}, {b, a}, {a, a}, {b, {Address: b.Address, ExtraWeight: 1}},
 	} {
-		_, err = bad.Encode()
-		require.Error(t, err)
+		p.Members = members
+		_, err := p.Encode()
+		require.ErrorContains(t, err, "strictly increasing")
+		// Bypass Encode to supply canonical MessagePack with invalid members.
+		key := protocol.Encode(&p)
+		_, err = DecodeHybridPolicy(key)
+		require.ErrorContains(t, err, "strictly increasing")
+		plan := make([]protocol.SigScheme, len(members))
+		plan[0] = protocol.SigSchemeEd25519
+		_, err = HybridPlanCost(proto, key, plan)
+		require.ErrorContains(t, err, "strictly increasing")
+	}
+}
+
+func TestHybridPolicyEncoding(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	p := makeTestHybridPolicy(1, 1)
+	key, err := p.Encode()
+	require.NoError(t, err)
+	legacy := make([]byte, 48)
+	legacy[7], legacy[16] = 1, 1 // threshold 1, extra weight 0, address {1}
+	// Split the encoding at the member map and threshold field.
+	header, member, threshold := key[:4], key[4:len(key)-3], key[len(key)-3:]
+	p.Members[0].ExtraWeight = 1
+	weighted, err := p.Encode()
+	require.NoError(t, err)
+	require.Equal(t, slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'w', 1}, threshold), weighted)
+
+	zero := bytes.Clone(key)
+	clear(zero[9 : len(zero)-3])
+	for _, bad := range [][]byte{
+		nil, header, key[:len(key)-1], append(bytes.Clone(key), 0), legacy, zero,
+		{0x82, 0xa1, 'm', 0xdc, 1, 0},                                                    // 256 members
+		{0x82, 0xa1, 'm', 0x91, 0x80, 0xa1, 't', 1},                                      // missing address
+		append(bytes.Clone(key[:len(key)-1]), 0xcc, 1),                                   // nonminimal threshold
+		slices.Concat(header[:1], threshold, header[1:], member),                         // reversed keys
+		slices.Concat([]byte{0x83}, key[1:], threshold),                                  // duplicate threshold
+		slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'w', 0}, threshold), // explicit zero extra weight
+	} {
+		_, err = DecodeHybridPolicy(bad)
+		require.Error(t, err, "%x", bad)
 	}
 }
 
@@ -111,6 +195,11 @@ func TestHybridProof(t *testing.T) {
 	t.Parallel()
 
 	for _, n := range []int{1, 3, 15, 16, 255} {
+		pk, err := makeTestHybridPolicy(1, n).Encode()
+		require.NoError(t, err)
+		hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
+		require.EqualValues(t, n, hs.BatchSizeEstimate())
+
 		slots := make([]SaltedKeySig, n)
 		slots[n/2] = SaltedKeySig{
 			Scheme:    protocol.SigSchemeEd25519,
@@ -167,10 +256,19 @@ func TestHybridProofBounds(t *testing.T) {
 	require.NoError(t, err)
 
 	// The outer decoder sees opaque bytes before it knows the scheme.
-	hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: make([]byte, 10_208), Signature: sig}
+	policy := makeTestHybridPolicy(math.MaxUint64, 255)
+	for i := range policy.Members {
+		policy.Members[i].ExtraWeight = math.MaxUint64
+	}
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	require.Len(t, pk, 12_257)
+	require.Len(t, pk, maxHybridPolicySize)
+	decodedPolicy, err := DecodeHybridPolicy(pk)
+	require.NoError(t, err)
+	require.Equal(t, policy, decodedPolicy)
+	hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk, Signature: sig}
 	proto := config.Consensus[protocol.ConsensusFuture]
-	require.ErrorContains(t, hs.ValidateEnvelope(proto, hs.Address()), "threshold")
-	hs.PublicKey[7] = 1 // threshold one
 	require.NoError(t, hs.ValidateEnvelope(proto, hs.Address()))
 	var decoded SaltedKeySig
 	require.NoError(t, protocol.Decode(protocol.Encode(&hs), &decoded))
@@ -179,6 +277,8 @@ func TestHybridProofBounds(t *testing.T) {
 	require.Error(t, protocol.Decode(protocol.Encode(&hs), &decoded))
 	hs.Signature = sig
 	hs.PublicKey = append(hs.PublicKey, 1)
+	_, err = DecodeHybridPolicy(hs.PublicKey)
+	require.ErrorIs(t, err, errSaltedKeySigTooLarge)
 	require.NoError(t, protocol.Decode(protocol.Encode(&hs), &decoded))
 	require.ErrorIs(t, hs.ValidateEnvelope(proto, hs.Address()), errSaltedKeySigTooLarge)
 
@@ -211,26 +311,28 @@ func TestHybridCost(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024).sksig
-	policy := HybridPolicy{Threshold: 2, Members: []HybridMember{{}, {ExtraWeight: 1}, {}}}
+	policy := makeTestHybridPolicy(2, 3)
+	policy.Members[1].ExtraWeight = 1
 
 	for _, tc := range []struct {
 		slots []SaltedKeySig
 		want  SigCost
 	}{
-		{[]SaltedKeySig{ed, {}, ed}, SigCost{Bytes: 320, OpBudget: 3444}},
-		{[]SaltedKeySig{ed, ed, ed}, SigCost{Bytes: 416, OpBudget: 5166}},
-		{[]SaltedKeySig{{}, f1, {}}, SigCost{Bytes: 3344, OpBudget: 1430}},
-		{[]SaltedKeySig{f1, {}, f1}, SigCost{Bytes: 6560, OpBudget: 2860}},
-		{[]SaltedKeySig{ed, f1, {}}, SigCost{Bytes: 3440, OpBudget: 3152}},
+		{[]SaltedKeySig{ed, {}, ed}, SigCost{Bytes: 313, OpBudget: 3444}},
+		{[]SaltedKeySig{ed, ed, ed}, SigCost{Bytes: 409, OpBudget: 5166}},
+		{[]SaltedKeySig{{}, f1, {}}, SigCost{Bytes: 3337, OpBudget: 1430}},
+		{[]SaltedKeySig{f1, {}, f1}, SigCost{Bytes: 6553, OpBudget: 2860}},
+		{[]SaltedKeySig{ed, f1, {}}, SigCost{Bytes: 3433, OpBudget: 3152}},
 	} {
 		hs := makeTestHybrid(t, policy, tc.slots)
 		plan := []protocol.SigScheme{tc.slots[0].Scheme, tc.slots[1].Scheme, tc.slots[2].Scheme}
 		quote, err := HybridPlanCost(proto, hs.PublicKey, plan)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, quote)
-		slots, actual, err := hs.checkHybrid(proto)
+		selection, actual, err := hs.checkHybrid(proto)
 		require.NoError(t, err)
-		require.Equal(t, tc.slots, slots)
+		require.Equal(t, tc.slots, selection.slots)
+		require.Equal(t, policy, selection.policy)
 		require.Equal(t, quote, actual)
 	}
 
@@ -241,7 +343,7 @@ func TestHybridCost(t *testing.T) {
 		hs := makeTestHybrid(t, policy, []SaltedKeySig{{}, ed, ed})
 		_, cost, err := hs.checkHybrid(proto)
 		require.NoError(t, err)
-		require.Equal(t, SigCost{Bytes: 320, OpBudget: 3444}, cost)
+		require.Equal(t, SigCost{Bytes: 329, OpBudget: 3444}, cost)
 	}
 }
 
@@ -249,7 +351,7 @@ func TestHybridMemberSchemes(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	policy := HybridPolicy{Threshold: 1, Members: make([]HybridMember, 1)}
+	policy := makeTestHybridPolicy(1, 1)
 	for _, f := range makeSaltedKeySigTestFixtures(t, 1) {
 		t.Run(f.name, func(t *testing.T) {
 			slot := f.sksig
@@ -263,7 +365,7 @@ func TestHybridMemberSchemes(t *testing.T) {
 
 			leaf, ok := SigSchemeCost(f.proto, slot.Scheme)
 			require.True(t, ok)
-			want := leaf.Add(SigCost{Bytes: 48})
+			want := leaf.Add(SigCost{Bytes: 44})
 			proto := f.proto
 			proto.MaxHybridBytes = want.Bytes
 			quote, err := HybridPlanCost(proto, hs.PublicKey, plan)
@@ -297,18 +399,18 @@ func TestHybridLogicalSize(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	require.Equal(t, 27_050, proto.MaxHybridBytes)
 	f1 := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeFalcon1024).sksig
-	slots := make([]SaltedKeySig, 33)
+	slots := make([]SaltedKeySig, 36)
 	for i := range slots[:8] {
 		slots[i] = f1
 	}
-	policy := HybridPolicy{Threshold: 8, Members: make([]HybridMember, 32)}
-	hs := makeTestHybrid(t, policy, slots[:32])
+	policy := makeTestHybridPolicy(8, 35)
+	hs := makeTestHybrid(t, policy, slots[:35])
 	_, cost, err := hs.checkHybrid(proto)
 	require.NoError(t, err)
-	require.Equal(t, 27016, cost.Bytes)
+	require.Equal(t, 27032, cost.Bytes)
 
-	// An unsigned slot still adds 40 policy bytes, taking the total to 27056.
-	policy.Members = append(policy.Members, HybridMember{})
+	// An unsigned unit-weight member adds 37 policy bytes, taking the total to 27069.
+	policy.Members = append(policy.Members, HybridMember{Address: basics.Address{36}})
 	hs = makeTestHybrid(t, policy, slots)
 	_, _, err = hs.checkHybrid(proto)
 	require.ErrorContains(t, err, "27050")
@@ -320,7 +422,7 @@ func TestHybridInvalidSelection(t *testing.T) {
 
 	proto := config.Consensus[protocol.ConsensusFuture]
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
-	policy := HybridPolicy{Threshold: 1, Members: make([]HybridMember, 2)}
+	policy := makeTestHybridPolicy(1, 2)
 	// The first member meets the threshold. Every additional slot must still be valid.
 	for _, bad := range []SaltedKeySig{
 		{Salt: 1},
@@ -359,7 +461,7 @@ func TestHybridCostBounds(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	policy := HybridPolicy{Threshold: 1, Members: make([]HybridMember, 32)}
+	policy := makeTestHybridPolicy(1, 32)
 	pk, err := policy.Encode()
 	require.NoError(t, err)
 	plan := make([]protocol.SigScheme, len(policy.Members))
@@ -381,6 +483,12 @@ func TestHybridCostBounds(t *testing.T) {
 	proto.SigCostVersion = 0
 	_, err = HybridPlanCost(proto, pk, plan)
 	require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
+
+	proto = config.Consensus[protocol.ConsensusFuture]
+	proto.PerSigOpBudgetSurcharge = 0
+	cost, err := HybridPlanCost(proto, pk, plan)
+	require.NoError(t, err)
+	require.Equal(t, basics.Micros((len(pk)+32*96-64)*100), SigCostFeeContribution(proto, cost))
 }
 
 func TestHybridFeeFactor(t *testing.T) {
@@ -390,15 +498,17 @@ func TestHybridFeeFactor(t *testing.T) {
 	proto := config.Consensus[protocol.ConsensusFuture]
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024).sksig
-	policy := HybridPolicy{Threshold: 2, Members: make([]HybridMember, 3)}
+	policy := makeTestHybridPolicy(2, 3)
 	txn := Transaction{Type: protocol.PaymentTx}
+	// Two ed approvals exceed the allowance by 118 + 2*96 - 64 bytes
+	// and 1722 budget units, adding 24,600 + 86,100 micros.
 	for _, tc := range []struct {
 		slots []SaltedKeySig
 		want  basics.Micros
 	}{
-		{[]SaltedKeySig{ed, {}, ed}, 1_111_700},
-		{[]SaltedKeySig{ed, ed, ed}, 1_207_400},
-		{[]SaltedKeySig{f1, {}, f1}, 1_706_500},
+		{[]SaltedKeySig{ed, {}, ed}, 1_110_700},
+		{[]SaltedKeySig{ed, ed, ed}, 1_206_400},
+		{[]SaltedKeySig{f1, {}, f1}, 1_705_500},
 	} {
 		hs := makeTestHybrid(t, policy, tc.slots)
 		for _, stxn := range []SignedTxn{
@@ -417,7 +527,7 @@ func TestHybridFeeErrors(t *testing.T) {
 	t.Parallel()
 
 	proto := config.Consensus[protocol.ConsensusFuture]
-	proto.MaxHybridBytes = 143 // A one-member ed proof needs 48 + 96.
+	proto.MaxHybridBytes = 139 // A one-member ed proof needs 44 + 96.
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	policy := HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: ed.Address()}}}
 	hs := makeTestHybrid(t, policy, []SaltedKeySig{ed})
@@ -432,7 +542,7 @@ func TestHybridFeeErrors(t *testing.T) {
 		require.Zero(t, usage)
 		require.Zero(t, paid)
 	}
-	proto.MaxHybridBytes = 144
+	proto.MaxHybridBytes = 140
 	group[1].SignedTxn = delegated
 	group[1].Lsig.SKsig.Signature = []byte{0x91, 0x80}
 	_, _, err := SummarizeFees(group, proto)
@@ -465,16 +575,20 @@ func TestHybridVerify(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
+	// These seeds give ed < f1 < ed2 in raw address order.
+	ed := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeEd25519)
 	f1 := makeSaltedKeySigTestFixture(t, 2, protocol.SigSchemeFalcon1024)
+	ed2 := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
 	sig, err := f1.signer.Sign(ed.txn)
 	require.NoError(t, err)
 	f1.sksig.Signature = sig
+	ed2.sksig.Signature, err = ed2.signer.Sign(ed.txn)
+	require.NoError(t, err)
 	proto := ed.proto
 	policy := HybridPolicy{Threshold: 2, Members: []HybridMember{
-		{Address: ed.authorizer}, {}, {Address: f1.authorizer}, {Address: ed.authorizer},
+		{Address: basics.Address{1}}, {Address: ed.authorizer}, {Address: f1.authorizer}, {Address: ed2.authorizer},
 	}}
-	slots := []SaltedKeySig{ed.sksig, {}, f1.sksig, ed.sksig}
+	slots := []SaltedKeySig{{}, ed.sksig, f1.sksig, ed2.sksig}
 	hs := makeTestHybrid(t, policy, slots)
 	root := hs.Address()
 	msg := &countedSKMessage{Transaction: ed.txn}
@@ -487,7 +601,7 @@ func TestHybridVerify(t *testing.T) {
 	require.NoError(t, batch.Verify())
 
 	// Even a surplus approval must sign the original message.
-	slots[3].Signature = make([]byte, len(ed.sksig.Signature))
+	slots[3].Signature = make([]byte, len(ed2.sksig.Signature))
 	bad := makeTestHybrid(t, policy, slots)
 	require.ErrorIs(t, bad.Verify(proto, msg, root), crypto.ErrSigInvalid)
 	batch = crypto.MakeBatchVerifier()
@@ -511,12 +625,12 @@ func TestHybridVerify(t *testing.T) {
 	noncanonical := hs
 	noncanonical.Signature = append([]byte{0xdc, 0, 4}, hs.Signature[1:]...)
 	reject(noncanonical, "noncanonical")
-	slots[3] = ed.sksig
+	slots[3] = ed2.sksig
 	slots[3].Salt++
 	reject(makeTestHybrid(t, policy, slots), "slot 3")
 	slots[3].Signature = nil
 	reject(makeTestHybrid(t, policy, slots), errSaltedKeySigEmpty.Error())
-	reject(makeTestHybrid(t, policy, []SaltedKeySig{ed.sksig, {}, {}, {}}), "threshold")
+	reject(makeTestHybrid(t, policy, []SaltedKeySig{{}, ed.sksig, {}, {}}), "threshold")
 	proto.MaxHybridBytes = 3500
 	reject(hs, "logical bytes")
 	proto = ed.proto
@@ -525,6 +639,25 @@ func TestHybridVerify(t *testing.T) {
 	proto.EnablePQSchemeFalcon1024 = true
 	proto.MaxHybridBytes = 0
 	reject(hs, ErrSigSchemeNotEnabled.Error())
+}
+
+func FuzzHybridPolicy(f *testing.F) {
+	for _, n := range []int{1, 15, 16, 255} {
+		p := makeTestHybridPolicy(1, n)
+		p.Members[n-1].ExtraWeight = uint64(n)
+		f.Add(protocol.Encode(&p))
+	}
+	f.Fuzz(func(t *testing.T, pk []byte) {
+		p, err := DecodeHybridPolicy(pk)
+		if err != nil {
+			return
+		}
+		encoded, err := p.Encode()
+		require.NoError(t, err)
+		require.Equal(t, pk, encoded)
+		hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
+		require.EqualValues(t, len(p.Members), hs.BatchSizeEstimate())
+	})
 }
 
 func FuzzHybridProof(f *testing.F) {

@@ -18,6 +18,7 @@ package verify
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,12 +41,16 @@ func TestHybridTransactions(t *testing.T) {
 	hdr := createDummyBlockHeader(version)
 	ledger := &DummyLedgerForSignature{}
 
-	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 1, protocol.SigSchemeEd25519)
+	// These seeds give ed < ed2 < f1 in raw address order.
+	edSigner, edAddr, ed := makeSaltedKeySigFieldsForScheme(t, 5, protocol.SigSchemeEd25519)
 	f1Signer, f1Addr, f1 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeFalcon1024)
-	_, ed2Addr, ed2 := makeSaltedKeySigFieldsForScheme(t, 3, protocol.SigSchemeEd25519)
+	_, ed2Addr, ed2 := makeSaltedKeySigFieldsForScheme(t, 2, protocol.SigSchemeEd25519)
 	policy := transactions.HybridPolicy{Threshold: 1, Members: make([]transactions.HybridMember, 255)}
-	policy.Members[0].Address = edAddr
-	policy.Members[1].Address = ed2Addr
+	for i := range policy.Members[:252] {
+		policy.Members[i].Address = basics.Address{31: byte(i + 1)}
+	}
+	policy.Members[252].Address = edAddr
+	policy.Members[253].Address = ed2Addr
 	policy.Members[254].Address = f1Addr
 	pk, err := policy.Encode()
 	require.NoError(t, err)
@@ -56,7 +61,7 @@ func TestHybridTransactions(t *testing.T) {
 	proof := func(t *testing.T, first, second, last transactions.SaltedKeySig) transactions.SaltedKeySig {
 		t.Helper()
 		slots := make([]transactions.SaltedKeySig, len(policy.Members))
-		slots[0], slots[1], slots[254] = first, second, last
+		slots[252], slots[253], slots[254] = first, second, last
 		p := hs
 		sig, err := transactions.EncodeHybridProof(slots)
 		require.NoError(t, err)
@@ -94,6 +99,39 @@ func TestHybridTransactions(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.enqueued, batch.GetNumberOfEnqueuedSignatures())
 			require.NoError(t, batch.Verify())
+		}
+	})
+
+	t.Run("invalid policy in a canonical transaction", func(t *testing.T) {
+		// The signer meets the threshold on its own. Only unsigned slots change.
+		withFirst := func(addr basics.Address) []byte {
+			bad := policy
+			bad.Members = slices.Clone(policy.Members)
+			bad.Members[0] = transactions.HybridMember{Address: addr, ExtraWeight: 1}
+			return protocol.Encode(&bad)
+		}
+		for _, tc := range []struct {
+			key  []byte
+			want string
+		}{
+			{withFirst(basics.Address{}), "strictly increasing"},
+			{withFirst(policy.Members[1].Address), "strictly increasing"},
+			{withFirst(policy.Members[2].Address), "strictly increasing"},
+			{append(bytes.Clone(pk[:len(pk)-1]), 0xcc, 1), "noncanonical hs policy"},
+		} {
+			p, tx, signer := hs, txn, ed
+			p.PublicKey = tc.key
+			tx.Sender = p.Address()
+			sig, err := edSigner.Sign(tx)
+			require.NoError(t, err)
+			signer.Signature = sig
+			p.Signature = proof(t, signer, blank, blank).Signature
+			stx := transactions.SignedTxn{Txn: tx, SKsig: p}
+			var decoded transactions.SignedTxn
+			require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
+			require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), tc.want)
+			_, err = decoded.FeeFactor(proto)
+			require.ErrorContains(t, err, tc.want)
 		}
 	})
 

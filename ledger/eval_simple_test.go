@@ -17,6 +17,7 @@
 package ledger
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -1626,13 +1627,18 @@ func TestHybridBlock(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	// Repeating a member fills the largest all-Ed25519 policy with every
-	// position signed. The proof alone exceeds the old decoder limit.
-	const n = 198
-	ed := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
-	policy := transactions.HybridPolicy{
-		Threshold: n,
-		Members:   slices.Repeat([]transactions.HybridMember{{Address: ed.Address}}, n),
+	// The largest unit-weight Ed25519 n-of-n proof exceeds the old decoder limit.
+	const n = 203
+	keys := make([]basics_testing.SaltedKeySigTestAccount, n)
+	for i := range keys {
+		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, byte(i+1), protocol.SigSchemeEd25519)
+	}
+	slices.SortFunc(keys, func(a, b basics_testing.SaltedKeySigTestAccount) int {
+		return bytes.Compare(a.Address[:], b.Address[:])
+	})
+	policy := transactions.HybridPolicy{Threshold: n, Members: make([]transactions.HybridMember, n)}
+	for i, k := range keys {
+		policy.Members[i].Address = k.Address
 	}
 	pk, err := policy.Encode()
 	require.NoError(t, err)
@@ -1640,10 +1646,13 @@ func TestHybridBlock(t *testing.T) {
 	require.NoError(t, err)
 	sign := func(msg crypto.Hashable) transactions.SaltedKeySig {
 		t.Helper()
-		sig, err := ed.Signer.Sign(msg)
-		require.NoError(t, err)
-		slot := transactions.SaltedKeySig{Scheme: ed.Scheme, Salt: ed.Salt, PublicKey: ed.PublicKey, Signature: sig}
-		proof, err := transactions.EncodeHybridProof(slices.Repeat([]transactions.SaltedKeySig{slot}, n))
+		slots := make([]transactions.SaltedKeySig, n)
+		for i, k := range keys {
+			sig, err := k.Signer.Sign(msg)
+			require.NoError(t, err)
+			slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey, Signature: sig}
+		}
+		proof, err := transactions.EncodeHybridProof(slots)
 		require.NoError(t, err)
 		require.Greater(t, len(proof), 17_280)
 		return transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: pk, Signature: proof}

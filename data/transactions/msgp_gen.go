@@ -119,6 +119,26 @@ import (
 //      |-----> (*) MsgIsZero
 //      |-----> HoldingRefMaxSize()
 //
+// HybridMember
+//       |-----> (*) MarshalMsg
+//       |-----> (*) CanMarshalMsg
+//       |-----> (*) UnmarshalMsg
+//       |-----> (*) UnmarshalMsgWithState
+//       |-----> (*) CanUnmarshalMsg
+//       |-----> (*) Msgsize
+//       |-----> (*) MsgIsZero
+//       |-----> HybridMemberMaxSize()
+//
+// HybridPolicy
+//       |-----> (*) MarshalMsg
+//       |-----> (*) CanMarshalMsg
+//       |-----> (*) UnmarshalMsg
+//       |-----> (*) UnmarshalMsgWithState
+//       |-----> (*) CanUnmarshalMsg
+//       |-----> (*) Msgsize
+//       |-----> (*) MsgIsZero
+//       |-----> HybridPolicyMaxSize()
+//
 // KeyregTxnFields
 //        |-----> (*) MarshalMsg
 //        |-----> (*) CanMarshalMsg
@@ -2469,6 +2489,332 @@ func (z *HoldingRef) MsgIsZero() bool {
 // HoldingRefMaxSize returns a maximum valid message size for this message type
 func HoldingRefMaxSize() (s int) {
 	s = 1 + 2 + msgp.Uint64Size + 2 + msgp.Uint64Size
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z *HybridMember) MarshalMsg(b []byte) (o []byte) {
+	o = msgp.Require(b, z.Msgsize())
+	// omitempty: check for empty values
+	zb0001Len := uint32(2)
+	var zb0001Mask uint8 /* 3 bits */
+	if (*z).Address.MsgIsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x2
+	}
+	if (*z).ExtraWeight == 0 {
+		zb0001Len--
+		zb0001Mask |= 0x4
+	}
+	// variable map header, size zb0001Len
+	o = append(o, 0x80|uint8(zb0001Len))
+	if zb0001Len != 0 {
+		if (zb0001Mask & 0x2) == 0 { // if not empty
+			// string "a"
+			o = append(o, 0xa1, 0x61)
+			o = (*z).Address.MarshalMsg(o)
+		}
+		if (zb0001Mask & 0x4) == 0 { // if not empty
+			// string "w"
+			o = append(o, 0xa1, 0x77)
+			o = msgp.AppendUint64(o, (*z).ExtraWeight)
+		}
+	}
+	return
+}
+
+func (_ *HybridMember) CanMarshalMsg(z interface{}) bool {
+	_, ok := (z).(*HybridMember)
+	return ok
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *HybridMember) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []byte, err error) {
+	if st.AllowableDepth == 0 {
+		err = msgp.ErrMaxDepthExceeded{}
+		return
+	}
+	st.AllowableDepth--
+	var field []byte
+	_ = field
+	var zb0001 int
+	var zb0002 bool
+	zb0001, zb0002, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if zb0002 {
+		(*z) = HybridMember{}
+	}
+	for zb0001 > 0 {
+		zb0001--
+		field, bts, err = msgp.ReadMapKeyZC(bts)
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+		switch string(field) {
+		case "a":
+			bts, err = (*z).Address.UnmarshalMsgWithState(bts, st)
+			if err != nil {
+				err = msgp.WrapError(err, "Address")
+				return
+			}
+		case "w":
+			(*z).ExtraWeight, bts, err = msgp.ReadUint64Bytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "ExtraWeight")
+				return
+			}
+		default:
+			err = msgp.ErrNoField(string(field))
+			if err != nil {
+				err = msgp.WrapError(err)
+				return
+			}
+		}
+	}
+	o = bts
+	return
+}
+
+func (z *HybridMember) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	return z.UnmarshalMsgWithState(bts, msgp.DefaultUnmarshalState)
+}
+func (_ *HybridMember) CanUnmarshalMsg(z interface{}) bool {
+	_, ok := (z).(*HybridMember)
+	return ok
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z *HybridMember) Msgsize() (s int) {
+	s = 1 + 2 + (*z).Address.Msgsize() + 2 + msgp.Uint64Size
+	return
+}
+
+// MsgIsZero returns whether this is a zero value
+func (z *HybridMember) MsgIsZero() bool {
+	return ((*z).Address.MsgIsZero()) && ((*z).ExtraWeight == 0)
+}
+
+// HybridMemberMaxSize returns a maximum valid message size for this message type
+func HybridMemberMaxSize() (s int) {
+	s = 1 + 2 + basics.AddressMaxSize() + 2 + msgp.Uint64Size
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z *HybridPolicy) MarshalMsg(b []byte) (o []byte) {
+	o = msgp.Require(b, z.Msgsize())
+	// omitempty: check for empty values
+	zb0002Len := uint32(2)
+	var zb0002Mask uint8 /* 3 bits */
+	if len((*z).Members) == 0 {
+		zb0002Len--
+		zb0002Mask |= 0x2
+	}
+	if (*z).Threshold == 0 {
+		zb0002Len--
+		zb0002Mask |= 0x4
+	}
+	// variable map header, size zb0002Len
+	o = append(o, 0x80|uint8(zb0002Len))
+	if zb0002Len != 0 {
+		if (zb0002Mask & 0x2) == 0 { // if not empty
+			// string "m"
+			o = append(o, 0xa1, 0x6d)
+			if (*z).Members == nil {
+				o = msgp.AppendNil(o)
+			} else {
+				o = msgp.AppendArrayHeader(o, uint32(len((*z).Members)))
+			}
+			for zb0001 := range (*z).Members {
+				// omitempty: check for empty values
+				zb0003Len := uint32(2)
+				var zb0003Mask uint8 /* 3 bits */
+				if (*z).Members[zb0001].Address.MsgIsZero() {
+					zb0003Len--
+					zb0003Mask |= 0x2
+				}
+				if (*z).Members[zb0001].ExtraWeight == 0 {
+					zb0003Len--
+					zb0003Mask |= 0x4
+				}
+				// variable map header, size zb0003Len
+				o = append(o, 0x80|uint8(zb0003Len))
+				if (zb0003Mask & 0x2) == 0 { // if not empty
+					// string "a"
+					o = append(o, 0xa1, 0x61)
+					o = (*z).Members[zb0001].Address.MarshalMsg(o)
+				}
+				if (zb0003Mask & 0x4) == 0 { // if not empty
+					// string "w"
+					o = append(o, 0xa1, 0x77)
+					o = msgp.AppendUint64(o, (*z).Members[zb0001].ExtraWeight)
+				}
+			}
+		}
+		if (zb0002Mask & 0x4) == 0 { // if not empty
+			// string "t"
+			o = append(o, 0xa1, 0x74)
+			o = msgp.AppendUint64(o, (*z).Threshold)
+		}
+	}
+	return
+}
+
+func (_ *HybridPolicy) CanMarshalMsg(z interface{}) bool {
+	_, ok := (z).(*HybridPolicy)
+	return ok
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *HybridPolicy) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []byte, err error) {
+	if st.AllowableDepth == 0 {
+		err = msgp.ErrMaxDepthExceeded{}
+		return
+	}
+	st.AllowableDepth--
+	var field []byte
+	_ = field
+	var zb0002 int
+	var zb0003 bool
+	zb0002, zb0003, bts, err = msgp.ReadMapHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if zb0003 {
+		(*z) = HybridPolicy{}
+	}
+	for zb0002 > 0 {
+		zb0002--
+		field, bts, err = msgp.ReadMapKeyZC(bts)
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+		switch string(field) {
+		case "t":
+			(*z).Threshold, bts, err = msgp.ReadUint64Bytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Threshold")
+				return
+			}
+		case "m":
+			var zb0004 int
+			var zb0005 bool
+			zb0004, zb0005, bts, err = msgp.ReadArrayHeaderBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Members")
+				return
+			}
+			if zb0004 > maxHybridMembers {
+				err = msgp.ErrOverflow(uint64(zb0004), uint64(maxHybridMembers))
+				err = msgp.WrapError(err, "Members")
+				return
+			}
+			if zb0005 {
+				(*z).Members = nil
+			} else if (*z).Members != nil && cap((*z).Members) >= zb0004 {
+				(*z).Members = ((*z).Members)[:zb0004]
+			} else {
+				(*z).Members = make([]HybridMember, zb0004)
+			}
+			for zb0001 := range (*z).Members {
+				var zb0006 int
+				var zb0007 bool
+				zb0006, zb0007, bts, err = msgp.ReadMapHeaderBytes(bts)
+				if err != nil {
+					err = msgp.WrapError(err, "Members", zb0001)
+					return
+				}
+				if zb0007 {
+					(*z).Members[zb0001] = HybridMember{}
+				}
+				for zb0006 > 0 {
+					zb0006--
+					field, bts, err = msgp.ReadMapKeyZC(bts)
+					if err != nil {
+						err = msgp.WrapError(err, "Members", zb0001)
+						return
+					}
+					switch string(field) {
+					case "a":
+						bts, err = (*z).Members[zb0001].Address.UnmarshalMsgWithState(bts, st)
+						if err != nil {
+							err = msgp.WrapError(err, "Members", zb0001, "Address")
+							return
+						}
+					case "w":
+						(*z).Members[zb0001].ExtraWeight, bts, err = msgp.ReadUint64Bytes(bts)
+						if err != nil {
+							err = msgp.WrapError(err, "Members", zb0001, "ExtraWeight")
+							return
+						}
+					default:
+						err = msgp.ErrNoField(string(field))
+						if err != nil {
+							err = msgp.WrapError(err, "Members", zb0001)
+							return
+						}
+					}
+				}
+			}
+		default:
+			err = msgp.ErrNoField(string(field))
+			if err != nil {
+				err = msgp.WrapError(err)
+				return
+			}
+		}
+	}
+	if (*z).Threshold == 0 {
+		err = errors.New("missing required field: t")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+	}
+	if len((*z).Members) == 0 {
+		err = errors.New("missing required field: m")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+	}
+	o = bts
+	return
+}
+
+func (z *HybridPolicy) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	return z.UnmarshalMsgWithState(bts, msgp.DefaultUnmarshalState)
+}
+func (_ *HybridPolicy) CanUnmarshalMsg(z interface{}) bool {
+	_, ok := (z).(*HybridPolicy)
+	return ok
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z *HybridPolicy) Msgsize() (s int) {
+	s = 1 + 2 + msgp.Uint64Size + 2 + msgp.ArrayHeaderSize
+	for zb0001 := range (*z).Members {
+		s += 1 + 2 + (*z).Members[zb0001].Address.Msgsize() + 2 + msgp.Uint64Size
+	}
+	return
+}
+
+// MsgIsZero returns whether this is a zero value
+func (z *HybridPolicy) MsgIsZero() bool {
+	return ((*z).Threshold == 0) && (len((*z).Members) == 0)
+}
+
+// HybridPolicyMaxSize returns a maximum valid message size for this message type
+func HybridPolicyMaxSize() (s int) {
+	s = 1 + 2 + msgp.Uint64Size + 2
+	// Calculating size of slice: z.Members
+	s += msgp.ArrayHeaderSize + ((maxHybridMembers) * (HybridMemberMaxSize()))
 	return
 }
 

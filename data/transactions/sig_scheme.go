@@ -124,7 +124,7 @@ var sigSchemes = map[protocol.SigScheme]sigScheme{
 		enabled: func(proto config.ConsensusParams) bool {
 			return proto.MaxHybridBytes > 0 && proto.SigCostPricingEnabled()
 		},
-		maxPublicKeySize: constSize(hybridPolicyHeaderSize + maxHybridMembers*hybridMemberSize),
+		maxPublicKeySize: constSize(maxHybridPolicySize),
 		maxSignatureSize: constSize(maxHybridSignatureSize),
 	},
 	protocol.SigSchemeLogicSig: {
