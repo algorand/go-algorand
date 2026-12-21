@@ -130,17 +130,20 @@ func (cg *couge) setLabels(x uint64, labels map[string]string) {
 	}
 }
 
-// getUint64ValueForLabels returns the value of the counter for the given labels or 0 if it's not found.
+// getUint64ValueForLabels returns the metric value for the given labels or 0 if it's not found.
 func (cg *couge) getUint64ValueForLabels(labels map[string]string) uint64 {
 	cg.Lock()
 	defer cg.Unlock()
 
 	labelIndex := cg.findLabelIndex(labels)
-	counterIdx, has := cg.valuesIndices[labelIndex]
-	if !has {
-		return 0
+	var value uint64
+	if counterIdx, has := cg.valuesIndices[labelIndex]; has {
+		value = cg.values[counterIdx].value
 	}
-	return cg.values[counterIdx].value
+	if len(labels) == 0 {
+		value += cg.intValue.Load()
+	}
+	return value
 }
 
 // writeMetric writes the metric into the output stream
