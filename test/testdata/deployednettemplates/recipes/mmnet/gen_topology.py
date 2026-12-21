@@ -22,6 +22,8 @@ REGION_DEFAULTS = {
 }
 
 # mapping of regions and associated number of relays, nodes, and non-participating nodes
+# ap-south-1 (Mumbai) and me-south-1 (Bahrain) are left out because algonet's base AMI is not
+# published there; their hosts are placed in the nearest working regions (Singapore, Milan).
 REGIONS = {
     "AWS-US-EAST-1": {      # Virginia, USA
         "R": 20,
@@ -58,25 +60,20 @@ REGIONS = {
         "NPN": 1,
         "N": 6
     },
-    "AWS-EU-SOUTH-1": {     # Milan, Italy
-        "R": 4,
-        "NPN": 1,
-        "N": 4
+    "AWS-EU-SOUTH-1": {     # Milan, Italy (also takes the me-south-1 hosts)
+        "R": 6,
+        "NPN": 2,
+        "N": 6
     },
     "AWS-AP-EAST-1": {      # Hong Kong, China
         "R": 5,
         "NPN": 2,
         "N": 10
     },
-    "AWS-AP-SOUTH-1": {     # Mumbai, India
-        "R": 3,
-        "NPN": 1,
-        "N": 2
-    },
-    "AWS-AP-SOUTHEAST-1": { # Singapore
-        "R": 12,
-        "NPN": 1,
-        "N": 2
+    "AWS-AP-SOUTHEAST-1": { # Singapore (also takes the ap-south-1 hosts)
+        "R": 15,
+        "NPN": 2,
+        "N": 4
     },
     "AWS-AP-SOUTHEAST-2": { # Sydney, Australia
         "R": 4,
@@ -92,11 +89,6 @@ REGIONS = {
         "R": 15,
         "NPN": 1,
         "N": 12
-    },
-    "AWS-ME-SOUTH-1": {     # Middle East
-        "R": 2,
-        "NPN": 1,
-        "N": 2
     },
     "AWS-AF-SOUTH-1": {     # Cape Town, South Africa
         "R": 4,
