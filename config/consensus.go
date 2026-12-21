@@ -260,6 +260,9 @@ type ConsensusParams struct {
 	// EnforceAuthAddrSenderDiff requires that AuthAddr must be empty or different from Sender
 	EnforceAuthAddrSenderDiff bool
 
+	// DisallowFeeSinkSender prohibits FeeSink as Sender for all transaction types.
+	DisallowFeeSinkSender bool
+
 	// application support
 	Application bool
 
@@ -1622,6 +1625,7 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeEd25519 = true
 	vFuture.RequireLogicSigArgAccess = true
 	vFuture.AllowGroupedHeartbeats = true
+	vFuture.DisallowFeeSinkSender = true
 	vFuture.Payouts.SuspendIneligible = true
 
 	vFuture.EnableSigSchemeLogicSig = true
