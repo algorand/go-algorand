@@ -1087,8 +1087,8 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		// MakeFull has not returned the node to the REST server yet.
 		if info.Type().IsRegular() && isTempPartKeyFilename(info.Name()) {
 			fullname := filepath.Join(genesisDir, info.Name())
-			if err := os.Remove(fullname); err != nil {
-				node.log.Warnf("loadParticipationKeys: failed to remove temporary participation key file '%s': %v", fullname, err)
+			if rmErr := os.Remove(fullname); rmErr != nil {
+				node.log.Warnf("loadParticipationKeys: failed to remove temporary participation key file '%s': %v", fullname, rmErr)
 			} else {
 				node.log.Infof("loadParticipationKeys: removed temporary participation key file '%s' left by an interrupted install", fullname)
 			}
