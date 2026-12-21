@@ -24,6 +24,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -162,7 +163,6 @@ type AlgorandFullNode struct {
 	tracer messagetracer.MessageTracer
 
 	stateProofWorker *stateproof.Worker
-	partHandles      []db.Accessor
 
 	heartbeatService *heartbeat.Service
 }
@@ -501,9 +501,6 @@ func (node *AlgorandFullNode) Stop() {
 
 		// oldKeyDeletionThread uses accountManager registry so must be stopped before accountManager is closed
 		node.accountManager.Registry().Close()
-		for h := range node.partHandles {
-			node.partHandles[h].Close()
-		}
 	}()
 
 	node.net.ClearHandlers()
@@ -932,35 +929,18 @@ func (node *AlgorandFullNode) GetParticipationKey(partKeyID account.Participatio
 
 // RemoveParticipationKey given a participation id, remove the records from the node
 func (node *AlgorandFullNode) RemoveParticipationKey(partKeyID account.ParticipationID) error {
-
-	// Need to remove the file and then remove the entry in the registry
-	// Let's first get the recorded information from the registry so we can lookup the file
-
 	partRecord := node.accountManager.Registry().Get(partKeyID)
 
 	if partRecord.IsZero() {
 		return account.ErrParticipationIDNotFound
 	}
 
-	outDir := node.genesisDirs.RootGenesisDir
-
-	filename := config.PartKeyFilename(partRecord.ParticipationID.String(), uint64(partRecord.FirstValid), uint64(partRecord.LastValid))
-	fullyQualifiedFilename := filepath.Join(outDir, filepath.Base(filename))
-
 	err := node.accountManager.Registry().Delete(partKeyID)
 	if err != nil {
 		return err
 	}
 
-	err = node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
-	if err != nil {
-		return err
-	}
-
-	// Only after deleting and flushing do we want to remove the file
-	_ = os.Remove(fullyQualifiedFilename)
-
-	return nil
+	return node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
 }
 
 // AppendParticipationKeys given a participation id, remove the records from the node
@@ -973,14 +953,43 @@ func (node *AlgorandFullNode) AppendParticipationKeys(partKeyID account.Particip
 	return node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
 }
 
+// InstallParticipationKey writes the key it is given to a file named
+// tempPartKeyPrefix, a random number, tempPartKeySuffix in the genesis
+// directory, and removes it before returning.
+const (
+	tempPartKeyPrefix = "tempPartKeyBinary."
+	tempPartKeySuffix = ".bin"
+)
+
+// isTempPartKeyFilename reports whether name is a file written by
+// createTemporaryParticipationKey, or one of the files sqlite keeps beside it.
+func isTempPartKeyFilename(name string) bool {
+	for _, sidecar := range []string{"-journal", "-wal", "-shm"} {
+		if base, ok := strings.CutSuffix(name, sidecar); ok {
+			name = base
+			break
+		}
+	}
+	number, ok := strings.CutPrefix(name, tempPartKeyPrefix)
+	if !ok {
+		return false
+	}
+	number, ok = strings.CutSuffix(number, tempPartKeySuffix)
+	if !ok {
+		return false
+	}
+	_, err := strconv.ParseUint(number, 10, 64)
+	return err == nil
+}
+
 func createTemporaryParticipationKey(outDir string, partKeyBinary []byte) (string, error) {
 	var sb strings.Builder
 
 	// Create a temporary filename with a UUID so that we can call this function twice
 	// in a row without worrying about collisions
-	sb.WriteString("tempPartKeyBinary.")
+	sb.WriteString(tempPartKeyPrefix)
 	fmt.Fprintf(&sb, "%d", crypto.RandUint64())
-	sb.WriteString(".bin")
+	sb.WriteString(tempPartKeySuffix)
 
 	tempFile := filepath.Join(outDir, filepath.Base(sb.String()))
 
@@ -1037,9 +1046,7 @@ func (node *AlgorandFullNode) InstallParticipationKey(partKeyBinary []byte) (acc
 		return account.ParticipationID{}, fmt.Errorf("cannot install partkey with missing (zero) parent address")
 	}
 
-	// Tell the AccountManager about the Participation (dupes don't matter) so we ignore the return value
-	// This is ephemeral since we are deleting the file after this function is done
-	added := node.accountManager.AddParticipation(partkey, true)
+	added := node.accountManager.AddParticipation(partkey.Participation)
 	if !added {
 		return account.ParticipationID{}, fmt.Errorf("ParticipationRegistry: cannot register duplicate participation key")
 	}
@@ -1057,6 +1064,11 @@ func (node *AlgorandFullNode) InstallParticipationKey(partKeyBinary []byte) (acc
 	return partkey.ID(), nil
 }
 
+// loadParticipationKeys imports the participation key files found in the
+// genesis directory into the participation registry and then deletes them. The
+// registry is the only copy of the keys the node maintains: a file left behind
+// would keep voting keys for rounds the registry has already erased, and would
+// bring a key back on the next start after it was deleted through the REST API.
 func (node *AlgorandFullNode) loadParticipationKeys() error {
 	// Generate a list of all potential participation key files
 	genesisDir := node.genesisDirs.RootGenesisDir
@@ -1065,8 +1077,23 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		return fmt.Errorf("AlgorandFullNode.loadPartitipationKeys: could not read directory %v: %v", genesisDir, err)
 	}
 
+	var imported []string
+	// Keys whose state proof keys this start has queued for writing.
+	queued := make(map[account.ParticipationID]bool)
 	// For each of these files
 	for _, info := range files {
+		// InstallParticipationKey leaves its temporary copy of a key behind
+		// if the node stops during an install. No install is running here:
+		// MakeFull has not returned the node to the REST server yet.
+		if info.Type().IsRegular() && isTempPartKeyFilename(info.Name()) {
+			fullname := filepath.Join(genesisDir, info.Name())
+			if rmErr := os.Remove(fullname); rmErr != nil {
+				node.log.Warnf("loadParticipationKeys: failed to remove temporary participation key file '%s': %v", fullname, rmErr)
+			} else {
+				node.log.Infof("loadParticipationKeys: removed temporary participation key file '%s' left by an interrupted install", fullname)
+			}
+			continue
+		}
 		// If it can't be a participation key database, skip it
 		if !config.IsPartKeyFilename(info.Name()) {
 			continue
@@ -1077,10 +1104,10 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		handle, err := node.getExistingPartHandle(filename)
 		if err != nil {
 			if db.IsErrBusy(err) {
-				// this is a special case:
-				// we might get "database is locked" when we attempt to access a database that is concurrently updating its participation keys.
-				// that database is clearly already on the account manager, and doesn't need to be processed through this logic, and therefore
-				// we can safely ignore that fail case.
+				// "database is locked" means another process has the file
+				// open. The file stays in place and the next start
+				// imports it.
+				node.log.Warnf("loadParticipationKeys: not loading participation key file %s, it is locked by another process; it will be imported at the next start", filename)
 				continue
 			}
 			return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load db %v: %v", filename, err)
@@ -1093,39 +1120,83 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		part, err := account.RestoreParticipationWithSecrets(handle)
 		if err != nil {
 			handle.Close()
-			if err == account.ErrUnsupportedSchema {
-				node.log.Infof("Loaded participation keys from storage: %s %s", part.Address(), info.Name())
-				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old", info.Name())
-				fullname := filepath.Join(genesisDir, info.Name())
-				renamedFileName := filepath.Join(fullname, ".old")
+			fullname := filepath.Join(genesisDir, info.Name())
+			renamedFileName := fullname + ".old"
+			if errors.Is(err, account.ErrNoSchemaTable) {
+				// A key file being generated has no schema table until its
+				// keys are stored, so the file is left for its writer.
+				node.log.Warnf("loadParticipationKeys: not loading participation key file %s, it has no schema table; leaving it in place", info.Name())
+			} else if !errors.Is(err, account.ErrUnsupportedSchema) {
+				return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load account at %v: %v", info.Name(), err)
+			} else if _, statErr := os.Lstat(renamedFileName); statErr == nil {
+				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; not renaming it, '%s' already exists", info.Name(), renamedFileName)
+			} else {
+				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old, which still holds the keys and is left for the operator to convert or remove", info.Name())
 				err = os.Rename(fullname, renamedFileName)
 				if err != nil {
 					node.log.Warnf("loadParticipationKeys: failed to rename unsupported participation key file '%s' to '%s': %v", fullname, renamedFileName, err)
 				}
-			} else {
-				return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load account at %v: %v", info.Name(), err)
 			}
 		} else {
-			// Tell the AccountManager about the Participation (dupes don't matter)
-			// make sure that all stateproof data (with are not the keys per round)
-			// are being store to the registry in that point
-			// These files are not ephemeral and must be deleted eventually since
-			// this function is called to load files located in the node on startup
-			added := node.accountManager.AddParticipation(part, false)
-			if !added {
-				part.Close()
-				continue
+			// If the registry already has this key, its copy is the one the
+			// node has been updating, so the file is removed in that case too.
+			if node.accountManager.AddParticipation(part.Participation) {
+				node.log.Infof("Loaded participation keys from storage: %s %s", part.Address(), info.Name())
+				queued[part.ID()] = true
+				err = insertStateProofToRegistry(part, node)
+			} else if !queued[part.ID()] && node.stateProofKeysMissingFromRegistry(part) {
+				// The record and its state proof keys are written in separate
+				// transactions, so an earlier start can have stored the record
+				// without the keys. The file is their only copy; import them
+				// before it is removed. Keys queued on this start are still
+				// being written and must not be queued a second time.
+				node.log.Warnf("loadParticipationKeys: participation registry has %s %s without its state proof keys, importing them", part.Address(), info.Name())
+				queued[part.ID()] = true
+				err = insertStateProofToRegistry(part, node)
 			}
-			node.log.Infof("Loaded participation keys from storage: %s %s", part.Address(), info.Name())
-			node.partHandles = append(node.partHandles, handle)
-			err = insertStateProofToRegistry(part, node)
+			part.Close()
 			if err != nil {
 				return err
 			}
+			imported = append(imported, filepath.Join(genesisDir, filename))
+		}
+	}
+
+	if len(imported) == 0 {
+		return nil
+	}
+	// Leave the files in place if their keys may not have reached the
+	// registry database, so the next start imports them again.
+	err = node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
+	if err != nil {
+		node.log.Warnf("loadParticipationKeys: not removing imported participation key files, registry flush failed: %v", err)
+		return nil
+	}
+	for _, fullname := range imported {
+		if err := os.Remove(fullname); err != nil {
+			node.log.Warnf("loadParticipationKeys: failed to remove imported participation key file '%s': %v", fullname, err)
+		} else {
+			node.log.Infof("loadParticipationKeys: removed participation key file '%s', its key is in the participation registry", fullname)
 		}
 	}
 
 	return nil
+}
+
+// stateProofKeysMissingFromRegistry reports whether part holds state proof
+// keys that the participation registry does not. Keys are appended in one
+// transaction and deleted from the earliest round up, so the registry has all
+// of them that it has not yet deleted if it has the last one.
+func (node *AlgorandFullNode) stateProofKeysMissingFromRegistry(part account.PersistedParticipation) bool {
+	if part.StateProofSecrets == nil {
+		return false
+	}
+	keys := part.StateProofSecrets.GetAllKeys()
+	if len(keys) == 0 {
+		return false
+	}
+	_, err := node.accountManager.Registry().GetStateProofSecretsForRound(part.ID(), basics.Round(keys[len(keys)-1].Round))
+	return err != nil
 }
 
 func insertStateProofToRegistry(part account.PersistedParticipation, node *AlgorandFullNode) error {

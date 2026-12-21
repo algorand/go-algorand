@@ -19,6 +19,7 @@ package account
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // PartTableSchemaName is the name of the table in the Schema Versions table storing the table + version details
@@ -29,6 +30,11 @@ const PartTableSchemaVersion = 3
 
 // ErrUnsupportedSchema is the error returned when the PartTable schema version is wrong.
 var ErrUnsupportedSchema = fmt.Errorf("unsupported participation file schema version (expected %d)", PartTableSchemaVersion)
+
+// ErrNoSchemaTable is the ErrUnsupportedSchema returned for a participation
+// file that has no schema table, such as an empty file or one whose keys are
+// still being generated.
+var ErrNoSchemaTable = fmt.Errorf("%w: no schema table", ErrUnsupportedSchema)
 
 func partInstallDatabase(tx *sql.Tx) error {
 	var err error
@@ -70,7 +76,10 @@ func partInstallDatabase(tx *sql.Tx) error {
 func partMigrate(tx *sql.Tx) (err error) {
 	rows, err := tx.Query("SELECT tablename, version FROM schema")
 	if err != nil {
-		return ErrUnsupportedSchema
+		if strings.Contains(err.Error(), "no such table") {
+			return ErrNoSchemaTable
+		}
+		return err
 	}
 	defer rows.Close()
 
