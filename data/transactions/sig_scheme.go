@@ -159,7 +159,7 @@ func (c SigCost) Add(o SigCost) SigCost {
 	return SigCost{Bytes: add(c.Bytes, o.Bytes), OpBudget: add(c.OpBudget, o.OpBudget)}
 }
 
-// sigOpBudgets is indexed by SigCostVersion. Add a new table to reprice
+// sigOpBudgets is indexed by SigCostVersion. Add a new entry to reprice
 // signatures so older protocols keep their original budgets. Version zero
 // has no table because it uses a fixed surcharge.
 var sigOpBudgets = [config.MaxSigCostVersion + 1]map[protocol.SigScheme]int{
