@@ -658,6 +658,16 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// SigCostVersion selects the signature verification budget table.
+	// Zero keeps Falcon-1024's fixed surcharge of two minimum fees.
+	// Later versions charge for signature bytes and verification separately.
+	SigCostVersion uint64
+
+	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
+	// unit of verification budget above one plain Ed25519 signature.
+	// A zero rate leaves the signature byte charge intact.
+	PerSigOpBudgetSurcharge basics.Micros
+
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
 	// not read: nothing above the highest index it read, and nothing unread
 	// below that index unless it is empty. Args are covered by no signature, and
@@ -782,6 +792,15 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// MaxSigCostVersion is the highest signature cost table this node supports.
+const MaxSigCostVersion = 1
+
+// SigCostPricingEnabled reports whether the protocol uses resource-based
+// signature pricing.
+func (proto ConsensusParams) SigCostPricingEnabled() bool {
+	return proto.SigCostVersion != 0
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -1637,6 +1656,11 @@ func initConsensusProtocols() {
 
 	vFuture.EnableSigSchemeSecp256k1 = true
 	vFuture.EnableSigSchemeSecp256r1 = true
+
+	vFuture.SigCostVersion = 1
+	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
+	// LogicSigMaxCost, so 20000 units cost one min fee.
+	vFuture.PerSigOpBudgetSurcharge = 50
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

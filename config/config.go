@@ -355,7 +355,13 @@ func PreloadConfigurableConsensusProtocols(dataDirectory string) (ConsensusProto
 	if err != nil {
 		return nil, err
 	}
-	return Consensus.Merge(configurableConsensus), nil
+	merged := Consensus.Merge(configurableConsensus)
+	for version, params := range merged {
+		if params.SigCostVersion > MaxSigCostVersion {
+			return nil, fmt.Errorf("protocol %s: unsupported SigCostVersion %d", version, params.SigCostVersion)
+		}
+	}
+	return merged, nil
 }
 
 // SetConfigurableConsensusProtocols sets the configurable protocols.
