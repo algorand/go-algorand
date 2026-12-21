@@ -111,6 +111,8 @@ func (status StatusReport) TimeSinceLastRound() time.Duration {
 
 // AlgorandFullNode specifies and implements a full Algorand node.
 type AlgorandFullNode struct {
+	// stopMu serializes Stop while it releases node.mu for catchup cleanup.
+	stopMu    deadlock.Mutex
 	mu        deadlock.Mutex
 	ctx       context.Context
 	cancelCtx context.CancelFunc
@@ -494,6 +496,8 @@ func (node *AlgorandFullNode) Stop() {
 	node.log.Debug("algorand node is stopping")
 	defer node.log.Debug("algorand node has stopped")
 
+	node.stopMu.Lock()
+	defer node.stopMu.Unlock()
 	node.mu.Lock()
 	defer func() {
 		node.mu.Unlock()
@@ -511,8 +515,13 @@ func (node *AlgorandFullNode) Stop() {
 	if !node.config.DisableNetworking {
 		node.net.Stop()
 	}
-	if node.catchpointCatchupService != nil {
-		node.catchpointCatchupService.Stop()
+	if cs := node.catchpointCatchupService; cs != nil {
+		// Stop may wait for an accepted abort to clear its persisted stage.
+		// Keep Status available while the database completes that write.
+		node.cancelCtx()
+		node.mu.Unlock()
+		cs.Stop()
+		node.mu.Lock()
 	}
 	stopped := node.monitoringStopped
 	if stopped == nil {
@@ -1273,6 +1282,9 @@ func (node *AlgorandFullNode) StartCatchup(catchpoint string) error {
 func (node *AlgorandFullNode) AbortCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.catchpointCatchupService == nil {
 		return nil
 	}
