@@ -1621,11 +1621,29 @@ func TestLoadParticipationKeysRemovesFiles(t *testing.T) {
 	_, err = util.CopyFile(partFile, dupFile)
 	require.NoError(t, err)
 
+	// A key file without a schema table, as one still being generated, is
+	// left in place.
+	emptyFile := filepath.Join(genesisDir, config.PartKeyFilename("empty", 0, 200))
+	require.NoError(t, os.WriteFile(emptyFile, nil, 0600))
+
+	// A newer-schema key file is not renamed over an existing *.old file.
+	var blockedAddr basics.Address
+	crypto.RandBytes(blockedAddr[:])
+	blockedFile := filepath.Join(genesisDir, config.PartKeyFilename(blockedAddr.String(), 0, 200))
+	access, err = db.MakeAccessor(blockedFile, false, false)
+	require.NoError(t, err)
+	_, err = account.FillDBWithParticipationKeys(access, blockedAddr, 0, 200, 10)
+	require.NoError(t, err)
+	_, err = access.Handle.Exec("UPDATE schema SET version = ? WHERE tablename = ?", account.PartTableSchemaVersion+1, account.PartTableSchemaName)
+	require.NoError(t, err)
+	access.Close()
+	require.NoError(t, os.WriteFile(blockedFile+".old", []byte("earlier"), 0600))
+
 	// An install interrupted by a node stop leaves its temporary copy of the
 	// key, and possibly sqlite's journal for it, in the genesis directory.
 	// Other files with similar names are not touched.
 	tempFiles := []string{"tempPartKeyBinary.123.bin", "tempPartKeyBinary.123.bin-journal"}
-	otherFiles := []string{"tempPartKeyBinary.bin", "tempPartKeyBinary.12a.bin", "xtempPartKeyBinary.123.bin", "tempPartKeyBinary.123.bin.bak"}
+	otherFiles := []string{"tempPartKeyBinary.bin", "tempPartKeyBinary.12a.bin", "xtempPartKeyBinary.123.bin", "tempPartKeyBinary.123.bin.bak", "tempPartKeyBinary.123.bin-journal-wal"}
 	for _, name := range append(tempFiles, otherFiles...) {
 		require.NoError(t, os.WriteFile(filepath.Join(genesisDir, name), []byte("x"), 0600))
 	}
@@ -1639,6 +1657,12 @@ func TestLoadParticipationKeysRemovesFiles(t *testing.T) {
 		require.FileExists(t, filepath.Join(genesisDir, name))
 	}
 	require.DirExists(t, filepath.Join(genesisDir, "tempPartKeyBinary.456.bin"))
+	require.FileExists(t, emptyFile)
+	require.NoFileExists(t, emptyFile+".old")
+	require.FileExists(t, blockedFile)
+	earlier, err := os.ReadFile(blockedFile + ".old")
+	require.NoError(t, err)
+	require.Equal(t, "earlier", string(earlier))
 	require.NoFileExists(t, partFile)
 	require.NoFileExists(t, dupFile)
 	require.Equal(t, uint64(0), firstBatch(node))

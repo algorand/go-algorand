@@ -466,8 +466,8 @@ func dbSchemaUpgrade0(ctx context.Context, tx *sql.Tx, newDatabase bool) error {
 // is erased from the registry.
 //
 // A record whose blob cannot be decoded or converted fails the upgrade, and
-// with it the node's start; the registry then has to be rebuilt from the key
-// files.  db.Initialize reports only the schema versions, so the caller logs
+// with it the node's start; the registry then has to be deleted and its keys
+// installed again.  db.Initialize reports only the schema versions, so the caller logs
 // the cause, which names the record.
 func dbSchemaUpgrade1(ctx context.Context, tx *sql.Tx, newDatabase bool) error {
 	_, err := tx.Exec(createVotingBatches)

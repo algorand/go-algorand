@@ -17,6 +17,7 @@
 package gen
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -215,7 +216,7 @@ func generateGenesisFiles(protoVersion protocol.ConsensusVersion, protoParams co
 			}
 
 			part, partDB, partkeyErr := loadPartKeys(pfilename)
-			if partkeyErr != nil && !os.IsNotExist(partkeyErr) && partkeyErr != account.ErrUnsupportedSchema {
+			if partkeyErr != nil && !os.IsNotExist(partkeyErr) && !errors.Is(partkeyErr, account.ErrUnsupportedSchema) {
 				errorsChannel <- partkeyErr
 				return
 			}
@@ -440,7 +441,7 @@ func loadPartKeys(filename string) (part account.PersistedParticipation, partDB 
 	}
 
 	// Don't override 'unsupported schema' error
-	if err != account.ErrUnsupportedSchema {
+	if !errors.Is(err, account.ErrUnsupportedSchema) {
 		err = fmt.Errorf("couldn't restore existing participation file %s: %v", filename, err)
 	}
 	partDB.Close()

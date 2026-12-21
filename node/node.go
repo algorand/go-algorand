@@ -965,7 +965,10 @@ const (
 // createTemporaryParticipationKey, or one of the files sqlite keeps beside it.
 func isTempPartKeyFilename(name string) bool {
 	for _, sidecar := range []string{"-journal", "-wal", "-shm"} {
-		name = strings.TrimSuffix(name, sidecar)
+		if base, ok := strings.CutSuffix(name, sidecar); ok {
+			name = base
+			break
+		}
 	}
 	number, ok := strings.CutPrefix(name, tempPartKeyPrefix)
 	if !ok {
@@ -1117,16 +1120,22 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		part, err := account.RestoreParticipationWithSecrets(handle)
 		if err != nil {
 			handle.Close()
-			if err == account.ErrUnsupportedSchema {
+			fullname := filepath.Join(genesisDir, info.Name())
+			renamedFileName := fullname + ".old"
+			if errors.Is(err, account.ErrNoSchemaTable) {
+				// A key file being generated has no schema table until its
+				// keys are stored, so the file is left for its writer.
+				node.log.Warnf("loadParticipationKeys: not loading participation key file %s, it has no schema table; leaving it in place", info.Name())
+			} else if !errors.Is(err, account.ErrUnsupportedSchema) {
+				return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load account at %v: %v", info.Name(), err)
+			} else if _, statErr := os.Lstat(renamedFileName); statErr == nil {
+				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; not renaming it, '%s' already exists", info.Name(), renamedFileName)
+			} else {
 				node.log.Warnf("loadParticipationKeys: not loading unsupported participation key: %s; renaming to *.old, which still holds the keys and is left for the operator to convert or remove", info.Name())
-				fullname := filepath.Join(genesisDir, info.Name())
-				renamedFileName := fullname + ".old"
 				err = os.Rename(fullname, renamedFileName)
 				if err != nil {
 					node.log.Warnf("loadParticipationKeys: failed to rename unsupported participation key file '%s' to '%s': %v", fullname, renamedFileName, err)
 				}
-			} else {
-				return fmt.Errorf("AlgorandFullNode.loadParticipationKeys: cannot load account at %v: %v", info.Name(), err)
 			}
 		} else {
 			// If the registry already has this key, its copy is the one the
@@ -1167,7 +1176,7 @@ func (node *AlgorandFullNode) loadParticipationKeys() error {
 		if err := os.Remove(fullname); err != nil {
 			node.log.Warnf("loadParticipationKeys: failed to remove imported participation key file '%s': %v", fullname, err)
 		} else {
-			node.log.Infof("loadParticipationKeys: removed participation key file '%s' after importing it into the participation registry", fullname)
+			node.log.Infof("loadParticipationKeys: removed participation key file '%s', its key is in the participation registry", fullname)
 		}
 	}
 
