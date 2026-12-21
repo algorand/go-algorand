@@ -34,6 +34,11 @@ type asyncVerifyVoteRequest struct {
 
 	// a channel that holds the response
 	out chan<- asyncVerifyVoteResponse
+
+	// abandon, if not nil, releases the worker from waiting to deliver the
+	// response to out once abandon is closed: the response may then be
+	// discarded.
+	abandon <-chan struct{}
 }
 
 type asyncVerifyVoteResponse struct {
@@ -88,7 +93,10 @@ func (avv *AsyncVoteVerifier) worker() {
 	for res := range avv.execpoolOut {
 		asyncResponse := res.(*asyncVerifyVoteResponse)
 		if asyncResponse != nil {
-			asyncResponse.req.out <- *asyncResponse
+			select {
+			case asyncResponse.req.out <- *asyncResponse:
+			case <-asyncResponse.req.abandon:
+			}
 		}
 		avv.wg.Done()
 	}
@@ -132,13 +140,23 @@ func (avv *AsyncVoteVerifier) executeEqVoteVerification(task any) any {
 }
 
 func (avv *AsyncVoteVerifier) verifyVote(verctx context.Context, l LedgerReader, uv unauthenticatedVote, index uint64, message message, out chan<- asyncVerifyVoteResponse) error {
+	return avv.verifyVoteAbandonable(verctx, l, uv, index, message, out, nil)
+}
+
+// verifyVoteAbandonable is verifyVote for a caller that may stop reading out
+// while its requests are pending. Once abandon is closed, the worker no longer
+// waits for room in out and may discard the caller's responses instead. The
+// worker delivers the responses of all callers in turn, so a blocked send to
+// out would also hold back every other caller, and Quit, which waits for all
+// responses.
+func (avv *AsyncVoteVerifier) verifyVoteAbandonable(verctx context.Context, l LedgerReader, uv unauthenticatedVote, index uint64, message message, out chan<- asyncVerifyVoteResponse, abandon <-chan struct{}) error {
 	select {
 	case <-avv.ctx.Done(): // if we're quitting, don't enqueue the request
 	// case <-verctx.Done(): DO NOT DO THIS! otherwise we will lose the vote (and forget to clean up)!
 	// instead, enqueue so the worker will set the error value and return the cancelled vote properly.
 	default:
 		// if we're done while waiting for room in the requests channel, don't queue the request
-		req := asyncVerifyVoteRequest{ctx: verctx, l: l, uv: &uv, index: index, message: message, out: out}
+		req := asyncVerifyVoteRequest{ctx: verctx, l: l, uv: &uv, index: index, message: message, out: out, abandon: abandon}
 		avv.wg.Add(1)
 		if err := avv.backlogExecPool.EnqueueBacklog(avv.ctx, avv.executeVoteVerification, req, avv.execpoolOut); err != nil {
 			// we want to call "wg.Done()" here to "fix" the accounting of the number of pending tasks.

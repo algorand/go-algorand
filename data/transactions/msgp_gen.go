@@ -165,7 +165,6 @@ import (
 //      |-----> (*) UnmarshalMsg
 //      |-----> (*) UnmarshalMsgWithState
 //      |-----> (*) CanUnmarshalMsg
-//      |-----> (*) Msgsize
 //      |-----> (*) MsgIsZero
 //      |-----> MultisigSigMaxSize()
 //
@@ -175,7 +174,6 @@ import (
 //        |-----> (*) UnmarshalMsg
 //        |-----> (*) UnmarshalMsgWithState
 //        |-----> (*) CanUnmarshalMsg
-//        |-----> (*) Msgsize
 //        |-----> (*) MsgIsZero
 //        |-----> MultisigSubsigMaxSize()
 //
@@ -3310,15 +3308,6 @@ func (_ *MultisigSig) CanUnmarshalMsg(z interface{}) bool {
 	return ok
 }
 
-// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
-func (z *MultisigSig) Msgsize() (s int) {
-	s = 1 + 2 + msgp.Uint8Size + 4 + msgp.Uint8Size + 7 + msgp.ArrayHeaderSize
-	for zb0001 := range (*z).Subsigs {
-		s += 1 + 3 + (*z).Subsigs[zb0001].Key.Msgsize() + 2 + (*z).Subsigs[zb0001].Sig.Msgsize()
-	}
-	return
-}
-
 // MsgIsZero returns whether this is a zero value
 func (z *MultisigSig) MsgIsZero() bool {
 	return ((*z).Version == 0) && ((*z).Threshold == 0) && (len((*z).Subsigs) == 0)
@@ -3425,12 +3414,6 @@ func (z *MultisigSubsig) UnmarshalMsg(bts []byte) (o []byte, err error) {
 func (_ *MultisigSubsig) CanUnmarshalMsg(z interface{}) bool {
 	_, ok := (z).(*MultisigSubsig)
 	return ok
-}
-
-// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
-func (z *MultisigSubsig) Msgsize() (s int) {
-	s = 1 + 3 + (*z).Key.Msgsize() + 2 + (*z).Sig.Msgsize()
-	return
 }
 
 // MsgIsZero returns whether this is a zero value

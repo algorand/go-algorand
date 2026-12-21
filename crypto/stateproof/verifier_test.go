@@ -130,6 +130,40 @@ func TestVerifyBadSignature(t *testing.T) {
 
 }
 
+// TestVerifyParticipantsBeforeSignatures checks that Verify compares the
+// reveals with the participant commitment before it verifies their signatures.
+func TestVerifyParticipantsBeforeSignatures(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	a := require.New(t)
+
+	p := generateProofForTesting(a, false)
+	sProof := p.sp
+
+	// Give one revealed position a signature on another message.
+	key := generateTestSigner(0, uint64(stateProofIntervalForTests)*20+1, stateProofIntervalForTests, a)
+	badSig, err := key.GetSigner(stateProofIntervalForTests).SignBytes([]byte{0x1, 0x2})
+	a.NoError(err)
+	pos := sProof.PositionsToReveal[0]
+	rev := sProof.Reveals[pos]
+	rev.SigSlot.Sig = badSig
+	sProof.Reveals[pos] = rev
+
+	// With the right participant commitment, the signature is what fails.
+	verifier, err := MkVerifier(p.partCommitment, p.provenWeight, stateProofStrengthTargetForTests)
+	a.NoError(err)
+	err = verifier.Verify(stateProofIntervalForTests, p.data, &sProof)
+	a.ErrorIs(err, merklesignature.ErrSignatureSchemeVerificationFailed)
+
+	// With another participant commitment, the participant check fails first.
+	otherCommitment := make(crypto.GenericDigest, len(p.partCommitment))
+	verifier, err = MkVerifier(otherCommitment, p.provenWeight, stateProofStrengthTargetForTests)
+	a.NoError(err)
+	err = verifier.Verify(stateProofIntervalForTests, p.data, &sProof)
+	a.ErrorIs(err, merklearray.ErrRootMismatch)
+	a.NotErrorIs(err, merklesignature.ErrSignatureSchemeVerificationFailed)
+}
+
 func TestVerifyZeroProvenWeight(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	a := require.New(t)

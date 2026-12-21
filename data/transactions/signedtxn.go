@@ -253,12 +253,12 @@ func WrapSignedTxnsWithAD(txgroup []SignedTxn) []SignedTxnWithAD {
 // logicSigProgramFeeContribution accounts for priced LogicSig program bytes.
 // This cannot live in Transaction.FeeFactor: the LogicSig is carried by
 // SignedTxn, outside the committed Transaction, and the priced byte count can
-// depend on the group-level LogicSig size allowance. LogicSig args are
-// intentionally ignored here because they can be supplied or padded
-// independently of the LogicSig program signer.
+// depend on the group-level LogicSig size allowance. LogicSig args have a
+// separate allowance, accounted for by logicSigArgsFeeContribution.
 func logicSigProgramFeeContribution(txgroup []SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
 	programBytes := 0
-	for _, txad := range txgroup {
+	for i := range txgroup {
+		txad := &txgroup[i]
 		programBytes += len(txad.SignedTxn.Lsig.Logic)
 		// An ls-scheme SaltedKeySig carries its program in place of a public key. Those
 		// bytes are priced like any other program's.
@@ -271,6 +271,24 @@ func logicSigProgramFeeContribution(txgroup []SignedTxnWithAD, proto config.Cons
 	return surcharge
 }
 
+// logicSigArgsFeeContribution accounts for all LogicSig args bytes beyond the
+// group allowance. Before args pricing, protocols either have no per-byte
+// surcharge or require args to fit within the allowance during verification.
+func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
+	argsBytes := 0
+	for i := range txgroup {
+		txad := &txgroup[i]
+		argsBytes += txad.SignedTxn.Lsig.ArgsLen()
+		if sksig := txad.SignedTxn.SKsig; sksig.IsLogicSig() {
+			argsBytes += encodedLogicSigArgsLen(sksig.Signature)
+		}
+	}
+
+	freeArgsBytes := len(txgroup) * int(proto.LogicSigMaxSize)
+	surcharge, _ := proto.PerByteTxnSurcharge.MulInt(argsBytes - freeArgsBytes)
+	return surcharge
+}
+
 // SummarizeFees takes a group and returns the required fee usage and the total
 // amount paid. The returned `usage` expresses how many basic transaction fees
 // must be paid by the group.
@@ -280,10 +298,12 @@ func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usa
 	// best way to do it might be to not count it in `paid`.  The "obvious" way
 	// to do it (by adjusting the KeyReg's FeeFactor() is more difficult because
 	// the 2A fee is not defined in units of MinFee().
-	for _, txad := range txgroup {
+	for i := range txgroup {
+		txad := &txgroup[i]
 		usage = basics.AddSaturate(usage, txad.SignedTxn.FeeFactor(proto))
 		paid = paid.AddSaturate(txad.SignedTxn.Txn.Fee)
 	}
 	usage = basics.AddSaturate(usage, logicSigProgramFeeContribution(txgroup, proto))
+	usage = basics.AddSaturate(usage, logicSigArgsFeeContribution(txgroup, proto))
 	return usage, paid
 }
