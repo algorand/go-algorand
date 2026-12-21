@@ -750,11 +750,11 @@ func (l *Ledger) CheckDup(currentProto config.ConsensusParams, current basics.Ro
 	return l.txTail.checkDup(currentProto, current, firstValid, lastValid, txid, txl)
 }
 
-// CheckConfirmedTail checks if a transaction txid happens to have LastValid greater than the current round at the time of calling and has been already committed to the ledger.
-// If both conditions are met it returns true.
+// CheckConfirmedTail checks if a transaction txid has been committed to the ledger in the latest round
+// or in one of the MaxTxnLife rounds before it, and returns the round it was committed in.
 // This function could be used as filter to check if a transaction is committed to the ledger, and no extra checks needed if it says true.
 //
-// Note, this cannot be used to check if transaction happened or not in past MaxTxnLife rounds.
+// Note, this cannot be used to check if transaction happened or not before these rounds.
 func (l *Ledger) CheckConfirmedTail(txid transactions.Txid) (basics.Round, bool) {
 	return l.txTail.checkConfirmed(txid)
 }
