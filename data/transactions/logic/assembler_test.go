@@ -467,6 +467,15 @@ pushbytes 0x11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff
 poseidon2 BN254t2
 `
 
+const verifyTxnSigNonsense = `
+pushbytes "f1"
+pushint 1
+pushbytes 0xabcd
+dup
+txn Sender
+verify_txn_sig 1 1
+`
+
 const bmodexpNonsense = `
 pushbytes 0x0123456789abcd
 pushbytes 0x0123456789abcd
@@ -500,7 +509,7 @@ const v13Nonsense = v12Nonsense + v13Extras
 
 // sumhash512 is experimental, held back to v14 while v13 is released. v14 also
 // substitutes falcon_verify's configurable form for the bare one.
-const v14Nonsense = v11Nonsense + fvConfigNonsense + v13Extras + sumhashNonsense + bmodexpNonsense + mldsaNonsense
+const v14Nonsense = v11Nonsense + fvConfigNonsense + v13Extras + sumhashNonsense + bmodexpNonsense + mldsaNonsense + verifyTxnSigNonsense
 
 const foreignBoxNonsense = `
 pushint 1
@@ -544,6 +553,7 @@ const v12Compiled = v11Compiled + fvCompiled
 
 const sumhashCompiled = "8002012386"
 const mldsaCompiled = "8002abcd494949e801"
+const verifyTxnSigCompiled = "8002663181018002abcd493100e90101"
 const sha512Compiled = "8002012387"
 const poseidon2Compiled = "802011223344556677889900aabbccddeeff11223344556677889900aabbccddeeffe700"
 const foreignBoxCompiled = "8101760bd401d402d403d404d405d406d407d408d409"
@@ -567,7 +577,7 @@ var v13PreFvCompiled = strings.TrimSuffix(v13BaseCompiled, fvCompiled)
 // v14 adds no encoding changes over v13, so its base is v13's program with the
 // experimental sumhash512 opcode (held back from the v13 release) appended.
 var v14Compiled = v13PreFvCompiled + fvConfigCompiled +
-	sha512Compiled + poseidon2Compiled + foreignBoxCompiled + sumhashCompiled + bmodexpCompiled + mldsaCompiled
+	sha512Compiled + poseidon2Compiled + foreignBoxCompiled + sumhashCompiled + bmodexpCompiled + mldsaCompiled + verifyTxnSigCompiled
 
 var nonsense = map[uint64]string{
 	1:  v1Nonsense,

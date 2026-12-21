@@ -26,7 +26,10 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"math"
 	"math/big"
+	"slices"
+	"strings"
 
 	bls12_381mimc "github.com/consensys/gnark-crypto/ecc/bls12-381/fr/mimc"
 	bls12_381poseidon2 "github.com/consensys/gnark-crypto/ecc/bls12-381/fr/poseidon2"
@@ -38,6 +41,8 @@ import (
 
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/secp256k1"
+	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/protocol"
 )
 
@@ -262,6 +267,183 @@ func opMLDSAVerify(cx *EvalContext) error {
 
 	cx.Stack[ppprev] = boolToSV(valid)
 	cx.Stack = cx.Stack[:pprev]
+	return nil
+}
+
+type sigSchemeCost struct {
+	scheme protocol.SigScheme
+	cost   int
+}
+
+// verifyTxnSigCosts are the base costs of verify_txn_sig for each SaltedKeySig
+// scheme, matching the costs of the standalone opcodes that verify the same
+// schemes. mldsa_verify has no ML-DSA-87 configuration, so its cost is
+// extrapolated from benchmarks against ML-DSA-44 and ML-DSA-65. Every scheme
+// that transactions.SigSchemeSupported accepts, except ls, must appear here.
+var verifyTxnSigCosts = []sigSchemeCost{
+	{protocol.SigSchemeEd25519, 1900},    // ed25519verify
+	{protocol.SigSchemeFalcon1024, 1700}, // falcon_verify FalconDet1024
+	{protocol.SigSchemeFalcon512, 850},   // falcon_verify FalconDet512
+	{protocol.SigSchemeMLDSA44, 3700},    // mldsa_verify MLDSA44
+	{protocol.SigSchemeMLDSA65, 5850},    // mldsa_verify MLDSA65
+	{protocol.SigSchemeMLDSA87, 9700},    // about 1.65x the time of ML-DSA-65
+}
+
+// Every scheme hashes the whole signed message, and deriving the address hashes
+// the whole public key, so verify_txn_sig also charges verifyTxnSigChunkCost
+// per verifyTxnSigChunkSize bytes of the transaction's bytes to sign and of the
+// public key. Benchmarks put the marginal hashing cost of every scheme at about
+// 40ns per 32 bytes.
+const verifyTxnSigChunkCost = 4
+const verifyTxnSigChunkSize = 32
+
+// verifyTxnSigArgs are verify_txn_sig's validated arguments. The public key and
+// signature remain in pk and sig, the stack values that are concatenated to form
+// them, so that the cost can be computed without allocating.
+type verifyTxnSigArgs struct {
+	scheme protocol.SigScheme
+	salt   basics.AddressSalt
+	pk     []stackValue
+	sig    []stackValue
+	addr   basics.Address
+	pkLen  int
+	sigLen int
+}
+
+// parseVerifyTxnSigArgs validates verify_txn_sig's arguments: scheme, salt, the
+// number of public key parts given by the first immediate, the number of
+// signature parts given by the second, and the address, at the top of stack.
+// Since verify_txn_sig is trusted, the stack's depth and types are checked here
+// rather than by step. A scheme that is unknown, disabled, or ls, a salt that
+// does not fit in a byte, or a public key or signature longer than the scheme
+// allows, is a malformed argument, not merely a signature that fails to verify.
+// ls is rejected because it authorizes by evaluating a program, not by checking
+// signature bytes. Checking lengths before concatenating bounds what
+// opVerifyTxnSig allocates.
+func parseVerifyTxnSigArgs(cx *EvalContext, stack []stackValue) (verifyTxnSigArgs, error) {
+	var args verifyTxnSigArgs
+	pkParts := int(cx.program[cx.pc+1])
+	sigParts := int(cx.program[cx.pc+2])
+	n := 3 + pkParts + sigParts
+	if len(stack) < n {
+		return args, fmt.Errorf("verify_txn_sig expects %d stack args while stack only contains %d", n, len(stack))
+	}
+	base := len(stack) - n
+	last := len(stack) - 1
+	for i, sv := range stack[base:] {
+		want := avmBytes
+		if i == 1 { // salt
+			want = avmUint64
+		}
+		if sv.avmType() != want {
+			return args, fmt.Errorf("verify_txn_sig arg %d wanted %s but got %s", i, want, sv.typeName())
+		}
+	}
+
+	if len(stack[last].Bytes) != len(args.addr) {
+		return args, fmt.Errorf("invalid address size %d != %d", len(stack[last].Bytes), len(args.addr))
+	}
+	copy(args.addr[:], stack[last].Bytes)
+
+	if len(stack[base].Bytes) != len(args.scheme) {
+		return args, fmt.Errorf("invalid scheme size %d != %d", len(stack[base].Bytes), len(args.scheme))
+	}
+	copy(args.scheme[:], stack[base].Bytes)
+
+	salt := stack[base+1].Uint
+	if salt > math.MaxUint8 {
+		return args, fmt.Errorf("invalid salt %d > %d", salt, math.MaxUint8)
+	}
+	args.salt = basics.AddressSalt(salt)
+
+	maxPK, maxSig, ok := transactions.SigSchemeMaxSizes(args.scheme)
+	switch {
+	case !ok:
+		return args, fmt.Errorf("invalid scheme %s: %w", args.scheme, transactions.ErrSigSchemeNotSupported)
+	case !transactions.SigSchemeEnabled(*cx.Proto, args.scheme):
+		return args, fmt.Errorf("invalid scheme %s: %w", args.scheme, transactions.ErrSigSchemeNotEnabled)
+	case args.scheme == protocol.SigSchemeLogicSig:
+		return args, fmt.Errorf("invalid scheme %s: not a signature scheme", args.scheme)
+	}
+
+	args.pk = stack[base+2 : base+2+pkParts]
+	args.sig = stack[base+2+pkParts : last]
+	for _, sv := range args.pk {
+		args.pkLen += len(sv.Bytes)
+	}
+	for _, sv := range args.sig {
+		args.sigLen += len(sv.Bytes)
+	}
+	if args.pkLen > maxPK {
+		return args, fmt.Errorf("public key too large for %s: %d > %d", args.scheme, args.pkLen, maxPK)
+	}
+	if args.sigLen > maxSig {
+		return args, fmt.Errorf("signature too large for %s: %d > %d", args.scheme, args.sigLen, maxSig)
+	}
+	return args, nil
+}
+
+// concatStackBytes concatenates the bytes of parts into a slice of length n.
+func concatStackBytes(parts []stackValue, n int) []byte {
+	out := make([]byte, 0, n)
+	for _, sv := range parts {
+		out = append(out, sv.Bytes...)
+	}
+	return out
+}
+
+// unpricedVerifyTxnSigCost is charged for a valid scheme missing from
+// verifyTxnSigCosts, which the op would go on to verify. It exceeds any budget,
+// so such an omission fails rather than undercharging a heavier scheme.
+// TestVerifyTxnSigCostsCoverSchemes ensures it is never charged.
+const unpricedVerifyTxnSigCost = math.MaxInt
+
+// verifyTxnSigCost charges verify_txn_sig by its scheme argument, plus the
+// length of the transaction's bytes to sign and of the public key. Invalid
+// arguments cost 1, because opVerifyTxnSig rejects exactly the same arguments,
+// so the program fails immediately. checkStep relies on this, since blankStack
+// holds no address.
+func verifyTxnSigCost(cx *EvalContext, stack []stackValue) int {
+	args, err := parseVerifyTxnSigArgs(cx, stack)
+	if err != nil {
+		return 1
+	}
+	i := slices.IndexFunc(verifyTxnSigCosts, func(c sigSchemeCost) bool { return c.scheme == args.scheme })
+	if i < 0 {
+		return unpricedVerifyTxnSigCost
+	}
+	hashed := len(protocol.Transaction) + len(protocol.Encode(&cx.txn.Txn)) + args.pkLen
+	return verifyTxnSigCosts[i].cost + verifyTxnSigChunkCost*basics.DivCeil(hashed, verifyTxnSigChunkSize)
+}
+
+func verifyTxnSigCostDoc() string {
+	costs := make([]string, len(verifyTxnSigCosts))
+	for i, c := range verifyTxnSigCosts {
+		costs[i] = fmt.Sprintf("%s=%d", c.scheme, c.cost)
+	}
+	return fmt.Sprintf("%s; plus %d per %d bytes of the transaction's bytes to sign and the public key",
+		strings.Join(costs, "; "), verifyTxnSigChunkCost, verifyTxnSigChunkSize)
+}
+
+// opVerifyTxnSig verifies a signature over the current transaction, as it
+// would be signed for submission (crypto.HashRep, "TX" || msgpack(txn)), by the
+// address on top of the stack, exactly as a transaction's SaltedKeySig made of
+// the other arguments would be verified. The signed bytes are computed
+// internally and never placed on the stack.
+func opVerifyTxnSig(cx *EvalContext) error {
+	args, err := parseVerifyTxnSigArgs(cx, cx.Stack)
+	if err != nil {
+		return err
+	}
+	sksig := transactions.SaltedKeySig{
+		Scheme:    args.scheme,
+		Salt:      args.salt,
+		PublicKey: concatStackBytes(args.pk, args.pkLen),
+		Signature: concatStackBytes(args.sig, args.sigLen),
+	}
+	first := len(cx.Stack) - (3 + len(args.pk) + len(args.sig))
+	cx.Stack[first] = boolToSV(sksig.Verify(*cx.Proto, cx.txn.Txn, args.addr) == nil)
+	cx.Stack = cx.Stack[:first+1]
 	return nil
 }
 

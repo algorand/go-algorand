@@ -161,6 +161,15 @@ func opFrameBuryStackChange(cx *EvalContext) (deletions, additions int) {
 	return
 }
 
+func opVerifyTxnSigStackChange(cx *EvalContext) (deletions, additions int) {
+	pkParts := int(cx.program[cx.pc+1])
+	sigParts := int(cx.program[cx.pc+2])
+
+	deletions = 3 + pkParts + sigParts
+	additions = 1
+	return
+}
+
 func opMatchStackChange(cx *EvalContext) (deletions, additions int) {
 	labelNum := int(cx.program[cx.pc+1])
 
