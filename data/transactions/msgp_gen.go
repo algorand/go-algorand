@@ -2515,8 +2515,8 @@ func (z *HybridMember) MarshalMsg(b []byte) (o []byte) {
 			o = (*z).Address.MarshalMsg(o)
 		}
 		if (zb0001Mask & 0x4) == 0 { // if not empty
-			// string "w"
-			o = append(o, 0xa1, 0x77)
+			// string "e"
+			o = append(o, 0xa1, 0x65)
 			o = msgp.AppendUint64(o, (*z).ExtraWeight)
 		}
 	}
@@ -2561,7 +2561,7 @@ func (z *HybridMember) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState)
 				err = msgp.WrapError(err, "Address")
 				return
 			}
-		case "w":
+		case "e":
 			(*z).ExtraWeight, bts, err = msgp.ReadUint64Bytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "ExtraWeight")
@@ -2649,8 +2649,8 @@ func (z *HybridPolicy) MarshalMsg(b []byte) (o []byte) {
 					o = (*z).Members[zb0001].Address.MarshalMsg(o)
 				}
 				if (zb0003Mask & 0x4) == 0 { // if not empty
-					// string "w"
-					o = append(o, 0xa1, 0x77)
+					// string "e"
+					o = append(o, 0xa1, 0x65)
 					o = msgp.AppendUint64(o, (*z).Members[zb0001].ExtraWeight)
 				}
 			}
@@ -2747,7 +2747,7 @@ func (z *HybridPolicy) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState)
 							err = msgp.WrapError(err, "Members", zb0001, "Address")
 							return
 						}
-					case "w":
+					case "e":
 						(*z).Members[zb0001].ExtraWeight, bts, err = msgp.ReadUint64Bytes(bts)
 						if err != nil {
 							err = msgp.WrapError(err, "Members", zb0001, "ExtraWeight")

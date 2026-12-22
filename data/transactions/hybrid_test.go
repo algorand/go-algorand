@@ -91,7 +91,7 @@ func TestHybridPolicy(t *testing.T) {
 	t.Parallel()
 
 	p := makeTestHybridPolicy(2, 3)
-	// Only nonzero extra weights carry "w".
+	// Only nonzero extra weights carry "e".
 	for _, tc := range []struct {
 		extra [3]uint64
 		size  int
@@ -101,8 +101,8 @@ func TestHybridPolicy(t *testing.T) {
 		{[3]uint64{1, 2, 3}, 127},
 		{[3]uint64{127, 128, 256}, 130},
 	} {
-		for i, w := range tc.extra {
-			p.Members[i].ExtraWeight = w
+		for i, extra := range tc.extra {
+			p.Members[i].ExtraWeight = extra
 		}
 		key, err := p.Encode()
 		require.NoError(t, err)
@@ -172,7 +172,7 @@ func TestHybridPolicyEncoding(t *testing.T) {
 	p.Members[0].ExtraWeight = 1
 	weighted, err := p.Encode()
 	require.NoError(t, err)
-	require.Equal(t, slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'w', 1}, threshold), weighted)
+	require.Equal(t, slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'e', 1}, threshold), weighted)
 
 	zero := bytes.Clone(key)
 	clear(zero[9 : len(zero)-3])
@@ -183,7 +183,8 @@ func TestHybridPolicyEncoding(t *testing.T) {
 		append(bytes.Clone(key[:len(key)-1]), 0xcc, 1),                                   // nonminimal threshold
 		slices.Concat(header[:1], threshold, header[1:], member),                         // reversed keys
 		slices.Concat([]byte{0x83}, key[1:], threshold),                                  // duplicate threshold
-		slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'w', 0}, threshold), // explicit zero extra weight
+		slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'e', 0}, threshold), // explicit zero extra weight
+		slices.Concat(header, []byte{0x82}, member[1:], []byte{0xa1, 'w', 1}, threshold), // unknown weight field
 	} {
 		_, err = DecodeHybridPolicy(bad)
 		require.Error(t, err, "%x", bad)

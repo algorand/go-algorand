@@ -52,7 +52,7 @@ type HybridMember struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	Address     basics.Address `codec:"a"`
-	ExtraWeight uint64         `codec:"w"`
+	ExtraWeight uint64         `codec:"e"`
 }
 
 func (p HybridPolicy) checkMemberOrder() error {
