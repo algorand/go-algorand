@@ -33,6 +33,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 	"golang.org/x/sync/semaphore"
@@ -1668,6 +1671,47 @@ func checkJSONStateOverrides(data []byte) error {
 	}
 }
 
+// replaceSurrogateEscapes returns data, which must be valid JSON, with each \u escaped surrogate pair
+// replaced by the character it encodes, since go-codec decodes such pairs to U+FFFD. It returns an
+// error for an unpaired surrogate, which has no UTF-8 encoding.
+func replaceSurrogateEscapes(data []byte) ([]byte, error) {
+	result := make([]byte, 0, len(data))
+	for {
+		i := bytes.IndexByte(data, '\\')
+		if i < 0 {
+			return append(result, data...), nil
+		}
+		result = append(result, data[:i]...)
+		data = data[i:]
+		first := unicodeEscape(data)
+		if !utf16.IsSurrogate(first) {
+			// Copy the escaped character too, since it may be a backslash
+			n := min(2, len(data))
+			result = append(result, data[:n]...)
+			data = data[n:]
+			continue
+		}
+		char := utf16.DecodeRune(first, unicodeEscape(data[6:]))
+		if char == unicode.ReplacementChar {
+			return nil, fmt.Errorf("invalid state override: unpaired surrogate %s in a string; use a -b64 field for text that is not valid UTF-8", data[:6])
+		}
+		result = utf8.AppendRune(result, char)
+		data = data[12:]
+	}
+}
+
+// unicodeEscape returns the value of the \u escape at the start of data, or -1 if there is none.
+func unicodeEscape(data []byte) rune {
+	if len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
+		return -1
+	}
+	value, err := strconv.ParseUint(string(data[2:6]), 16, 16)
+	if err != nil {
+		return -1
+	}
+	return rune(value)
+}
+
 // decodeSimulateRequest decodes a msgpack or JSON simulate request. For a JSON
 // request it checks the number of groups with simulation.CheckTxnGroupCount, and
 // limits each group to bounds.MaxTxGroupSize transactions, before decoding the
@@ -1727,7 +1771,11 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 		if err := checkJSONStateOverrides(js.StateOverrides); err != nil {
 			return PreEncodedSimulateRequest{}, err
 		}
-		if err := decode(protocol.JSONStrictHandle, js.StateOverrides, &request.StateOverrides); err != nil {
+		overrides, err := replaceSurrogateEscapes(js.StateOverrides)
+		if err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+		if err := decode(protocol.JSONStrictHandle, overrides, &request.StateOverrides); err != nil {
 			return PreEncodedSimulateRequest{}, err
 		}
 	}

@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -497,5 +498,49 @@ func TestDecodeSimulateRequestOverrideLimit(t *testing.T) {
 		request, err := decodeSimulateRequest(data)
 		require.NoError(t, err)
 		require.Nil(t, request.StateOverrides)
+	}
+}
+
+// TestDecodeSimulateRequestSurrogates checks that strings in JSON state overrides may contain
+// surrogate pair escapes, which go-codec decodes incorrectly.
+func TestDecodeSimulateRequestSurrogates(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	decodeAsset := func(fields string) (model.SimulateAssetOverride, error) {
+		request, err := decodeSimulateRequest(fmt.Appendf(nil,
+			`{"state-overrides":{"assets":[{"id":1,%s}]},"txn-groups":[{}]}`, fields))
+		if err != nil {
+			return model.SimulateAssetOverride{}, err
+		}
+		return (*request.StateOverrides.Assets)[0], nil
+	}
+
+	for _, tc := range []struct{ escaped, expected string }{
+		{`\ud83d\ude00`, "\U0001f600"},
+		{`\uD83D\uDE00`, "\U0001f600"},
+		{`a\ud83d\ude00\ud83d\ude01b`, "a\U0001f600\U0001f601b"},
+		{`\ud800\udc00\udbff\udfff`, "\U00010000\U0010ffff"},
+		// An escaped backslash is not part of the escape that seems to follow it
+		{`\\ud83d\\ude00`, `\ud83d\ude00`},
+		{`\\\ud83d\ude00`, "\\\U0001f600"},
+		{`\u00e9\n\"\ufffd\u005c`, "\u00e9\n\"\ufffd\\"},
+		{"\U0001f600", "\U0001f600"},
+	} {
+		// Integers are not affected
+		asset, err := decodeAsset(fmt.Sprintf(`"name":"%s","unit-name":"%[1]s","total":18446744073709551615,"url":"%[1]s"`, tc.escaped))
+		require.NoError(t, err, tc.escaped)
+		require.Equal(t, tc.expected, *asset.Name, tc.escaped)
+		require.Equal(t, tc.expected, *asset.UnitName, tc.escaped)
+		require.Equal(t, tc.expected, *asset.Url, tc.escaped)
+		require.Equal(t, uint64(math.MaxUint64), *asset.Total)
+	}
+
+	for _, unpaired := range []string{
+		`\ud83d`, `\ude00`, `\ud83dx`, `\ud83d\u0041`, `\ud83d\ud83d`, `\ud83d\\ude00`, `\ude00\ud83d`,
+	} {
+		_, err := decodeAsset(fmt.Sprintf(`"name":"%s"`, unpaired))
+		require.ErrorContains(t, err, "unpaired surrogate "+unpaired[:6], unpaired)
+		require.ErrorContains(t, err, "use a -b64 field", unpaired)
 	}
 }
