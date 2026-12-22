@@ -556,6 +556,88 @@ func TestStatusOverrideSettlesRewards(t *testing.T) {
 	require.Equal(t, uint64(level), acct.RewardsBase)
 }
 
+func TestNotParticipatingOverrideVotingData(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	online, offline, notParticipating := basics.Online, basics.Offline, basics.NotParticipating
+	votingData := basics.VotingData{
+		VoteID: crypto.OneTimeSignatureVerifier{1}, SelectionID: crypto.VRFVerifier{2}, StateProofID: merklesignature.Commitment{3},
+		VoteFirstValid: 4, VoteLastValid: 5, VoteKeyDilution: 6,
+	}
+	account := func(status basics.Status) ledgercore.AccountData {
+		acct := ledgercore.AccountData{AccountBaseData: ledgercore.AccountBaseData{Status: status, IncentiveEligible: true}}
+		if status != basics.NotParticipating {
+			acct.VotingData = votingData
+		}
+		return acct
+	}
+	var addr basics.Address
+	apply := func(acct ledgercore.AccountData, override AccountOverride) (ledgercore.AccountData, error) {
+		err := overlayAccountFields(&acct, addr, override, 1, 0)
+		return acct, err
+	}
+
+	// As for a key registration, the voting data is cleared but IncentiveEligible is not
+	acct, err := apply(account(basics.Online), AccountOverride{Status: &notParticipating})
+	require.NoError(t, err)
+	require.Equal(t, basics.VotingData{}, acct.VotingData)
+	require.True(t, acct.IncentiveEligible)
+
+	// Going offline keeps it
+	acct, err = apply(account(basics.Online), AccountOverride{Status: &offline})
+	require.NoError(t, err)
+	require.Equal(t, votingData, acct.VotingData)
+
+	setters := map[string]func(*AccountOverride, basics.VotingData){
+		"VoteID":          func(o *AccountOverride, d basics.VotingData) { o.VoteID = &d.VoteID },
+		"SelectionID":     func(o *AccountOverride, d basics.VotingData) { o.SelectionID = &d.SelectionID },
+		"StateProofID":    func(o *AccountOverride, d basics.VotingData) { o.StateProofID = &d.StateProofID },
+		"VoteFirstValid":  func(o *AccountOverride, d basics.VotingData) { o.VoteFirstValid = &d.VoteFirstValid },
+		"VoteLastValid":   func(o *AccountOverride, d basics.VotingData) { o.VoteLastValid = &d.VoteLastValid },
+		"VoteKeyDilution": func(o *AccountOverride, d basics.VotingData) { o.VoteKeyDilution = &d.VoteKeyDilution },
+	}
+	require.Len(t, setters, reflect.TypeFor[basics.VotingData]().NumField())
+	for name, set := range setters {
+		// Values that are not zero are rejected, whether or not the override sets the status
+		var override AccountOverride
+		set(&override, votingData)
+		_, err = apply(account(basics.NotParticipating), override)
+		require.ErrorAs(t, err, &InvalidRequestError{}, name)
+		require.ErrorContains(t, err, "is NotParticipating", name)
+		override.Status = &notParticipating
+		_, err = apply(account(basics.Online), override)
+		require.ErrorContains(t, err, "is NotParticipating", name)
+
+		// They are accepted if the account starts to participate
+		override.Status = &online
+		_, err = apply(account(basics.NotParticipating), override)
+		require.NoError(t, err, name)
+
+		// Zero values are accepted
+		override = AccountOverride{Status: &notParticipating}
+		set(&override, basics.VotingData{})
+		acct, err = apply(account(basics.Online), override)
+		require.NoError(t, err, name)
+		require.Equal(t, basics.VotingData{}, acct.VotingData, name)
+	}
+}
+
+func TestLastSeenOverrideLimit(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	limit, over := maxLastSeen, maxLastSeen+1
+	var acct ledgercore.AccountData
+	require.NoError(t, overlayAccountFields(&acct, basics.Address{}, AccountOverride{LastProposed: &limit, LastHeartbeat: &limit}, 1, 0))
+	for _, override := range []AccountOverride{{LastProposed: &over}, {LastHeartbeat: &over}} {
+		acct = ledgercore.AccountData{}
+		err := overlayAccountFields(&acct, basics.Address{}, override, 1, 0)
+		require.ErrorAs(t, err, &InvalidRequestError{})
+		require.ErrorContains(t, err, "exceeds maximum")
+	}
+}
+
 func TestAuthAddrOverrideToSelf(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -1133,6 +1215,38 @@ func TestCheckPendingRewards(t *testing.T) {
 	acct.Status = basics.NotParticipating
 	require.NoError(t, checkPendingRewards(acct, addr, 1, 4))
 	require.NoError(t, checkPendingRewards(acct, addr, 1, 7))
+}
+
+// TestUnsettleableLedgerAccount checks that an account that the ledger itself holds in an impossible
+// state is not blamed on the overrides.
+func TestUnsettleableLedgerAccount(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTestAtGenesis(t)
+	defer env.Close()
+
+	// Add a block that gives an account a rewards base above the rewards level
+	addr := env.Accounts[0].Addr
+	acct, _, err := env.Ledger.LookupWithoutRewards(env.Ledger.Latest(), addr)
+	require.NoError(t, err)
+	acct.RewardsBase = math.MaxUint64
+	evaluator, err := env.Ledger.StartEvaluator(bookkeeping.MakeBlock(env.TxnInfo.LatestHeader).BlockHeader, 0, 0, nil)
+	require.NoError(t, err)
+	block, err := evaluator.GenerateBlock(nil)
+	require.NoError(t, err)
+	delta := block.UnfinishedDeltas()
+	delta.Accts.Upsert(addr, acct)
+	require.NoError(t, env.Ledger.AddValidatedBlock(ledgercore.MakeValidatedBlock(block.UnfinishedBlock(), delta), agreement.Certificate{}))
+
+	l := simulatorLedger{Ledger: env.Ledger, start: env.Ledger.Latest()}
+	hdr, err := l.BlockHdr(l.start)
+	require.NoError(t, err)
+	_, err = l.buildStateOverlay(StateOverrides{Accounts: map[basics.Address]AccountOverride{
+		addr: {AuthAddr: &env.Accounts[1].Addr},
+	}}, hdr)
+	require.ErrorContains(t, err, "cannot be settled at rewards level")
+	require.NotErrorAs(t, err, &InvalidRequestError{})
 }
 
 func TestRecoverPanic(t *testing.T) {

@@ -798,7 +798,7 @@ type ScratchChange struct {
 	Slot int `json:"slot"`
 }
 
-// SimulateAccountOverride Modifications to a single account's state. If the account does not exist, it is created. Omitted fields are left unchanged. Pending rewards cannot be overridden.
+// SimulateAccountOverride Modifications to a single account's state. If the account does not exist, it is created. Omitted fields are left unchanged. Pending rewards cannot be overridden. The participation keys, and their validity and dilution, cannot be set to non-zero values for an account that is, or is overridden to be, NotParticipating.
 type SimulateAccountOverride struct {
 	// Address The address of the account to override.
 	Address string `json:"address"`
@@ -830,7 +830,7 @@ type SimulateAccountOverride struct {
 	// StateProofKey If set, replaces the 64 byte root of the state proof key.
 	StateProofKey *[]byte `json:"state-proof-key,omitempty"`
 
-	// Status If set, replaces the account's participation status, which is one of Offline, Online, or NotParticipating. The account's balance moves between the corresponding totals, and agreement uses the overridden status.
+	// Status If set, replaces the account's participation status, which is one of Offline, Online, or NotParticipating. The account's balance moves between the corresponding totals, and agreement uses the overridden status. NotParticipating also clears the account's participation keys, and their validity and dilution. Offline keeps those that are not overridden too, so an account with a vote-participation-key is suspended rather than deregistered.
 	Status *string `json:"status,omitempty"`
 
 	// VoteFirstValid If set, replaces the first round for which the participation key is valid.

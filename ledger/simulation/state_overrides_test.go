@@ -27,6 +27,7 @@ import (
 
 	"github.com/algorand/go-algorand/agreement"
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/committee"
 	"github.com/algorand/go-algorand/data/transactions"
@@ -2146,6 +2147,107 @@ func TestStateOverrideAccountStatus(t *testing.T) {
 	})
 	require.ErrorAs(t, err, &simulation.InvalidRequestError{})
 	require.ErrorContains(t, err, "status 9 is not valid")
+}
+
+// TestStateOverrideNotParticipating checks that an account overridden to be NotParticipating is not
+// left with keys that the simulated block would expire, which would change the participating total.
+func TestStateOverrideNotParticipating(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	env.AdvanceRounds(5)
+
+	sender := env.Accounts[0]
+	voteID, expired := crypto.OneTimeSignatureVerifier{1}, basics.Round(1)
+	dilution := uint64(1)
+	pay := env.TxnInfo.NewTxn(txntest.Txn{
+		Type:     protocol.PaymentTx,
+		Sender:   sender.Addr,
+		Receiver: sender.Addr,
+	}).Txn().Sign(sender.Sk)
+
+	notParticipating, offline := basics.NotParticipating, basics.Offline
+	simulate := func(addr basics.Address, override simulation.AccountOverride) (simulation.Result, error) {
+		return simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+			TxnGroups:      [][]transactions.SignedTxn{{pay}},
+			StateOverrides: simulation.StateOverrides{Accounts: map[basics.Address]simulation.AccountOverride{addr: override}},
+		})
+	}
+
+	for _, override := range []simulation.AccountOverride{
+		{Status: &notParticipating, VoteID: &voteID, VoteLastValid: &expired},
+		{Status: &notParticipating, VoteKeyDilution: &dilution},
+	} {
+		_, err := simulate(sender.Addr, override)
+		require.ErrorAs(t, err, &simulation.InvalidRequestError{})
+		require.ErrorContains(t, err, "is NotParticipating, so it cannot have participation keys")
+	}
+	// The fee sink is already NotParticipating
+	_, err := simulate(env.FeeSinkAccount.Addr, simulation.AccountOverride{VoteID: &voteID, VoteLastValid: &expired})
+	require.ErrorAs(t, err, &simulation.InvalidRequestError{})
+	require.ErrorContains(t, err, "is NotParticipating, so it cannot have participation keys")
+
+	// Give the account expired keys on the ledger. They do not outlive the override.
+	env.Txn(env.TxnInfo.NewTxn(txntest.Txn{
+		Type:            protocol.KeyRegistrationTx,
+		Sender:          sender.Addr,
+		VotePK:          voteID,
+		SelectionPK:     crypto.VRFVerifier{2},
+		StateProofPK:    merklesignature.Commitment{3},
+		VoteFirst:       1,
+		VoteLast:        env.TxnInfo.LatestRound() + 2,
+		VoteKeyDilution: dilution,
+	}).Txn().Sign(sender.Sk))
+	env.AdvanceRounds(1)
+	result, err := simulate(sender.Addr, simulation.AccountOverride{Status: &offline})
+	require.NoError(t, err)
+	require.Contains(t, result.Block.Block().ExpiredParticipationAccounts, sender.Addr)
+	result, err = simulate(sender.Addr, simulation.AccountOverride{Status: &notParticipating})
+	require.NoError(t, err)
+	require.Empty(t, result.TxnGroups[0].FailureMessage)
+	require.NotContains(t, result.Block.Block().ExpiredParticipationAccounts, sender.Addr)
+	acct, ok := result.Block.Delta().Accts.GetData(sender.Addr)
+	require.True(t, ok)
+	require.Equal(t, basics.NotParticipating, acct.Status)
+	require.Equal(t, basics.VotingData{}, acct.VotingData)
+}
+
+func TestStateOverrideExtraProgramPagesLimit(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	program := "#pragma version 8\nint 1"
+	aidx := env.CreateApp(creator.Addr, simulationtesting.AppParams{ApprovalProgram: program, ClearStateProgram: program})
+	update := env.TxnInfo.NewTxn(txntest.Txn{
+		Type:              protocol.ApplicationCallTx,
+		Sender:            creator.Addr,
+		ApplicationID:     aidx,
+		OnCompletion:      transactions.UpdateApplicationOC,
+		ApprovalProgram:   program,
+		ClearStateProgram: program,
+	}).Txn().Sign(creator.Sk)
+	simulate := func(extraPages uint32) (simulation.Result, error) {
+		return simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+			TxnGroups: [][]transactions.SignedTxn{{update}},
+			StateOverrides: simulation.StateOverrides{
+				Accounts: balanceOverride(creator.Addr, 1_000_000_000_000_000).Accounts,
+				Apps:     map[basics.AppIndex]simulation.AppOverride{aidx: {ExtraProgramPages: &extraPages}},
+			},
+		})
+	}
+	result, err := simulate(math.MaxUint32 - 1)
+	require.NoError(t, err)
+	require.Empty(t, result.TxnGroups[0].FailureMessage)
+
+	_, err = simulate(math.MaxUint32)
+	require.ErrorAs(t, err, &simulation.InvalidRequestError{})
+	require.ErrorContains(t, err, "extra program pages 4294967295 exceeds maximum 4294967294")
 }
 
 func TestStateOverrideOnlineStakeVisibleToAVM(t *testing.T) {

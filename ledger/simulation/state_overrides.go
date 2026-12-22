@@ -95,6 +95,12 @@ type AccountOverride struct {
 	// account's consensus participation state. The account's balance moves between the online,
 	// offline and not participating totals if its status changes. Their effect on agreement is
 	// described on Balance.
+	//
+	// A NotParticipating account has no VotingData, as after a key registration, so overriding
+	// Status to NotParticipating clears it, and the VotingData overrides of an account whose
+	// resulting status is NotParticipating must be nil or zero. Overriding Status to Offline keeps
+	// the VotingData that is not overridden, which makes an account that has a VoteID suspended
+	// rather than deregistered.
 	Status            *basics.Status
 	VoteID            *crypto.OneTimeSignatureVerifier
 	SelectionID       *crypto.VRFVerifier
@@ -425,7 +431,8 @@ func (l simulatorLedger) buildStateOverlay(overrides StateOverrides, prevHdr boo
 		// Every account in o.accounts either passes this check unmodified, or has its
 		// RewardsBase set to prevHdr.RewardsLevel by overlayAccountFields
 		if lookupErr = checkPendingRewards(acct, addr, proto.RewardUnit, prevHdr.RewardsLevel); lookupErr != nil {
-			return ledgercore.AccountData{}, invalidOverride("%w", lookupErr)
+			// acct is not modified yet, so the overrides are not at fault
+			return ledgercore.AccountData{}, fmt.Errorf("round %d: %w", l.start, lookupErr)
 		}
 		original[addr] = acct
 		return acct, nil
@@ -686,6 +693,11 @@ func (override BlockOverride) apply(hdr *bookkeeping.BlockHeader) {
 	}
 }
 
+// maxLastSeen is the largest LastProposed or LastHeartbeat an override may set. The evaluator adds
+// a lag of at most math.MaxUint32 to AccountData.LastSeen, and would suspend the account as absent
+// if the sum wrapped around.
+const maxLastSeen = basics.Round(math.MaxUint64 - math.MaxUint32)
+
 // overlayAccountFields applies the overrides of an account's own fields, settling its rewards as of
 // rewardsLevel where the overrides affect them.
 func overlayAccountFields(acct *ledgercore.AccountData, addr basics.Address, override AccountOverride, rewardUnit uint64, rewardsLevel uint64) error {
@@ -714,6 +726,11 @@ func overlayAccountFields(acct *ledgercore.AccountData, addr basics.Address, ove
 			acct.AuthAddr = basics.Address{}
 		}
 	}
+	if acct.Status == basics.NotParticipating {
+		// Match apply.Keyreg. If the account kept a VoteID, the evaluator could expire it, which
+		// would turn the account Offline and change the participating total.
+		acct.VotingData = basics.VotingData{}
+	}
 	if override.VoteID != nil {
 		acct.VoteID = *override.VoteID
 	}
@@ -732,6 +749,9 @@ func overlayAccountFields(acct *ledgercore.AccountData, addr basics.Address, ove
 	if override.VoteKeyDilution != nil {
 		acct.VoteKeyDilution = *override.VoteKeyDilution
 	}
+	if acct.Status == basics.NotParticipating && acct.VotingData != (basics.VotingData{}) {
+		return invalidOverride("account %s is NotParticipating, so it cannot have participation keys, or their validity rounds or dilution", addr)
+	}
 	if override.IncentiveEligible != nil {
 		acct.IncentiveEligible = *override.IncentiveEligible
 	}
@@ -740,6 +760,10 @@ func overlayAccountFields(acct *ledgercore.AccountData, addr basics.Address, ove
 	}
 	if override.LastHeartbeat != nil {
 		acct.LastHeartbeat = *override.LastHeartbeat
+	}
+	if acct.LastSeen() > maxLastSeen {
+		return invalidOverride("account %s last proposed round %d or last heartbeat round %d exceeds maximum %d",
+			addr, acct.LastProposed, acct.LastHeartbeat, maxLastSeen)
 	}
 	return nil
 }
@@ -809,6 +833,10 @@ func (l simulatorLedger) overlayApp(o *stateOverlay, getAccount func(basics.Addr
 		params.LocalStateSchema = *override.LocalStateSchema
 	}
 	if override.ExtraProgramPages != nil {
+		// ApplicationCallTxnFields.WellSizedPrograms adds one to the extra pages as a uint32
+		if *override.ExtraProgramPages == math.MaxUint32 {
+			return invalidOverride("app %d extra program pages %d exceeds maximum %d", aidx, *override.ExtraProgramPages, uint32(math.MaxUint32-1))
+		}
 		params.ExtraProgramPages = *override.ExtraProgramPages
 	}
 	if override.Version != nil {
@@ -926,10 +954,10 @@ func checkCreatableID(cidx basics.CreatableIndex, kind string) error {
 // the rewards credited during the simulated round.
 //
 // The evaluator credits pending rewards with basics.WithUpdatedRewards, which panics on overflow,
-// so a balance that cannot absorb a round of rewards would abort the process. According to
-// RewardsState.NextRewardsState, a round credits an account at most RewardsRate+RewardsResidue
-// microalgos: the residue is carried in the previous header, and a recalculated rate is the reward
-// pool divided by RewardsRateRefreshInterval.
+// so a balance that cannot absorb a round of rewards would fail the simulation with an internal
+// error, by way of recoverPanic. According to RewardsState.NextRewardsState, a round credits an
+// account at most RewardsRate+RewardsResidue microalgos: the residue is carried in the previous
+// header, and a recalculated rate is the reward pool divided by RewardsRateRefreshInterval.
 func maxOverrideBalance(prevHdr bookkeeping.BlockHeader, proto config.ConsensusParams) uint64 {
 	var maxRewards uint64
 	if proto.RewardsRateRefreshInterval != 0 {
