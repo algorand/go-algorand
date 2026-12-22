@@ -1293,6 +1293,7 @@ func TestStateOverridesCount(t *testing.T) {
 		Blocks: map[basics.Round]BlockOverride{1: {}},
 	}
 	require.Equal(t, 12, overrides.count())
+	require.Equal(t, 3, overrides.keyCount())
 
 	balances := func(n int) StateOverrides {
 		accounts := make(map[basics.Address]AccountOverride, n)
@@ -1309,4 +1310,21 @@ func TestStateOverridesCount(t *testing.T) {
 	_, err = l.buildStateOverlay(balances(MaxStateOverrides+1), hdr)
 	require.ErrorAs(t, err, &InvalidRequestError{})
 	require.ErrorContains(t, err, "exceed maximum")
+
+	// Keys are only counted, as the app does not exist
+	keys := func(n int) StateOverrides {
+		delta := make(basics.StateDelta, n)
+		for i := range n - 1 {
+			delta[fmt.Sprint(i)] = basics.ValueDelta{Action: basics.SetUintAction}
+		}
+		return StateOverrides{Apps: map[basics.AppIndex]AppOverride{1: {
+			GlobalDelta: delta,
+			LocalDeltas: map[basics.Address]basics.StateDelta{addr: {"a": {}}},
+		}}}
+	}
+	_, err = l.buildStateOverlay(keys(MaxStateOverrideKeys), hdr)
+	require.ErrorContains(t, err, "creator is required")
+	_, err = l.buildStateOverlay(keys(MaxStateOverrideKeys+1), hdr)
+	require.ErrorAs(t, err, &InvalidRequestError{})
+	require.ErrorContains(t, err, "keys exceed maximum")
 }

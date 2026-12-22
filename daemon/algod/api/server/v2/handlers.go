@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,7 @@ import (
 
 	"github.com/algorand/avm-abi/apps"
 	"github.com/algorand/go-codec/codec"
+	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/agreement"
 	"github.com/algorand/go-algorand/catchup"
@@ -1550,13 +1552,128 @@ type simulateRequestJSONGroup struct {
 
 type simulateRequestJSON struct {
 	PreEncodedSimulateRequest
-	TxnGroups []simulateRequestJSONGroup `codec:"txn-groups"`
+	TxnGroups      []simulateRequestJSONGroup `codec:"txn-groups"`
+	StateOverrides codec.Raw                  `codec:"state-overrides"`
+}
+
+// stateOverridesHandle has the settings of protocol.CodecHandle, except that RecursiveEmptyCheck is
+// off. With it on, a pointer to a zero value is empty, so it would be omitted.
+var stateOverridesHandle = func() *codec.MsgpackHandle {
+	handle := new(codec.MsgpackHandle)
+	handle.ErrorIfNoField = true
+	handle.ErrorIfNoArrayExpand = true
+	handle.Canonical = true
+	handle.WriteExt = true
+	handle.PositiveIntUnsigned = true
+	return handle
+}()
+
+// EncodeSimulateRequest returns the msgpack encoding of request. Clients must use it instead of
+// protocol.EncodeReflect, which omits overrides that set a field to its zero value, and so leaves
+// the field unchanged. A pointer to a nil slice is still encoded as nil, which means unchanged; use
+// an empty slice instead.
+func EncodeSimulateRequest(request PreEncodedSimulateRequest) ([]byte, error) {
+	encoded := struct {
+		PreEncodedSimulateRequest
+		StateOverrides codec.Raw `codec:"state-overrides,omitempty"`
+	}{PreEncodedSimulateRequest: request}
+	if request.StateOverrides != nil {
+		var err error
+		encoded.StateOverrides, err = encode(stateOverridesHandle, request.StateOverrides)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return protocol.EncodeReflect(&encoded), nil
+}
+
+// maxStateOverrideEntries is the number of list elements in the largest valid state-overrides
+// object, in which every element is either an item that counts towards
+// simulation.MaxStateOverrides, or a global or local state key.
+const maxStateOverrideEntries = simulation.MaxStateOverrides + simulation.MaxStateOverrideKeys
+
+// maxStateOverridesDepth exceeds the nesting of a valid state-overrides object, whose deepest value
+// is at apps[].local-state-delta[].delta[].value.uint.
+const maxStateOverridesDepth = 16
+
+var errTooManyStateOverrides = fmt.Errorf("invalid state override: more than %d list entries", maxStateOverrideEntries)
+
+// checkMsgpackStateOverrides returns an error if the lists in the msgpack object at the start of
+// data have more elements than *remaining, which it decreases by their number. It returns the bytes
+// that follow the object. Map keys must be strings, since the decoder would otherwise accept a map
+// in place of a list.
+func checkMsgpackStateOverrides(data []byte, remaining *int, depth int) ([]byte, error) {
+	if depth == 0 {
+		return nil, msgp.ErrMaxDepthExceeded{}
+	}
+	var size int
+	var err error
+	kind := msgp.NextType(data)
+	switch kind {
+	case msgp.ArrayType:
+		size, _, data, err = msgp.ReadArrayHeaderBytes(data)
+		if size > *remaining {
+			return nil, errTooManyStateOverrides
+		}
+		*remaining -= size
+	case msgp.MapType:
+		size, _, data, err = msgp.ReadMapHeaderBytes(data)
+	default:
+		return msgp.Skip(data)
+	}
+	for ; err == nil && size > 0; size-- {
+		if kind == msgp.MapType {
+			// ReadStringZC also accepts nil, which the decoder would take for a list element
+			if msgp.IsNil(data) {
+				return nil, errors.New("invalid state override: nil map key")
+			}
+			if _, data, err = msgp.ReadStringZC(data); err != nil {
+				return nil, err
+			}
+		}
+		data, err = checkMsgpackStateOverrides(data, remaining, depth-1)
+	}
+	return data, err
+}
+
+// checkJSONStateOverrides returns an error if the lists in data have more than
+// maxStateOverrideEntries elements in total.
+func checkJSONStateOverrides(data []byte) error {
+	remaining := maxStateOverrideEntries
+	dec := json.NewDecoder(bytes.NewReader(data))
+	// containers holds the opening delimiter of each list and object that dec is inside
+	var containers []json.Delim
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		delim, _ := token.(json.Delim)
+		if delim == ']' || delim == '}' {
+			containers = containers[:len(containers)-1]
+			continue
+		}
+		if len(containers) > 0 && containers[len(containers)-1] == '[' {
+			if remaining == 0 {
+				return errTooManyStateOverrides
+			}
+			remaining--
+		}
+		if delim != 0 {
+			containers = append(containers, delim)
+		}
+	}
 }
 
 // decodeSimulateRequest decodes a msgpack or JSON simulate request. For a JSON
 // request it checks the number of groups with simulation.CheckTxnGroupCount, and
 // limits each group to bounds.MaxTxGroupSize transactions, before decoding the
-// transactions.
+// transactions. For both, it limits state overrides to maxStateOverrideEntries
+// list elements before decoding them, since a small encoding can decode to
+// hundreds of times its size.
 func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 	// A msgpack request starts with a map header, which is never an ASCII byte.
 	// A JSON request always starts with one.
@@ -1587,6 +1704,10 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 			request.TxnGroups[i].Txns = mp.TxnGroups[i].Txns
 		}
 		if len(mp.StateOverrides) > 0 {
+			remaining := maxStateOverrideEntries
+			if _, err := checkMsgpackStateOverrides(mp.StateOverrides, &remaining, maxStateOverridesDepth); err != nil {
+				return PreEncodedSimulateRequest{}, err
+			}
 			if err := decode(protocol.CodecHandle, mp.StateOverrides, &request.StateOverrides); err != nil {
 				return PreEncodedSimulateRequest{}, err
 			}
@@ -1602,6 +1723,14 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 		return PreEncodedSimulateRequest{}, err
 	}
 	request := js.PreEncodedSimulateRequest
+	if len(js.StateOverrides) > 0 {
+		if err := checkJSONStateOverrides(js.StateOverrides); err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+		if err := decode(protocol.JSONStrictHandle, js.StateOverrides, &request.StateOverrides); err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+	}
 	request.TxnGroups = make([]PreEncodedSimulateRequestTransactionGroup, len(js.TxnGroups))
 	for i, group := range js.TxnGroups {
 		if len(group.Txns) > bounds.MaxTxGroupSize {

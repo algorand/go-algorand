@@ -230,6 +230,12 @@ type AssetOverride struct {
 // looks each of them up on the ledger before the transaction group is checked.
 const MaxStateOverrides = 1024
 
+// MaxStateOverrideKeys is the largest number of keys that the GlobalDelta and LocalDeltas of a
+// request may contain in total. They are not looked up individually, so they do not count towards
+// MaxStateOverrides, but each is decoded, sorted and applied. It allows MaxStateOverrides accounts
+// to each have 16 keys, the most that the protocol allows in an account's local state for an app.
+const MaxStateOverrideKeys = 16 * MaxStateOverrides
+
 // count returns the number of items that buildStateOverlay looks up on the ledger: blocks,
 // accounts, their holdings and local states, apps, their boxes and the accounts whose local
 // state they modify, and assets.
@@ -240,6 +246,18 @@ func (overrides StateOverrides) count() int {
 	}
 	for _, app := range overrides.Apps {
 		n += len(app.LocalDeltas) + len(app.BoxDelta)
+	}
+	return n
+}
+
+// keyCount returns the number of keys in the GlobalDelta and LocalDeltas of all apps.
+func (overrides StateOverrides) keyCount() int {
+	n := 0
+	for _, app := range overrides.Apps {
+		n += len(app.GlobalDelta)
+		for _, delta := range app.LocalDeltas {
+			n += len(delta)
+		}
 	}
 	return n
 }
@@ -387,6 +405,9 @@ func (l simulatorLedger) buildStateOverlay(overrides StateOverrides, prevHdr boo
 	}
 	if n := overrides.count(); n > MaxStateOverrides {
 		return nil, invalidOverride("%d overridden items exceed maximum %d", n, MaxStateOverrides)
+	}
+	if n := overrides.keyCount(); n > MaxStateOverrideKeys {
+		return nil, invalidOverride("%d global and local state keys exceed maximum %d", n, MaxStateOverrideKeys)
 	}
 
 	proto := config.Consensus[prevHdr.CurrentProtocol]

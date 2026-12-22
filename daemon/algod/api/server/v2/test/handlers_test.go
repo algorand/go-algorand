@@ -3402,7 +3402,11 @@ byte "bvalue"
 		name   string
 		encode func(any) []byte
 	}{
-		{"msgpack", protocol.EncodeReflect},
+		{"msgpack", func(request any) []byte {
+			encoded, err := v2.EncodeSimulateRequest(*request.(*v2.PreEncodedSimulateRequest))
+			require.NoError(t, err)
+			return encoded
+		}},
 		{"json", protocol.EncodeJSONStrict},
 	}
 
