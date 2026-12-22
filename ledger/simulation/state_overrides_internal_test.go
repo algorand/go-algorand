@@ -30,7 +30,9 @@ import (
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/txntest"
+	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
 	simulationtesting "github.com/algorand/go-algorand/ledger/simulation/testing"
 	"github.com/algorand/go-algorand/protocol"
@@ -1023,6 +1025,85 @@ func TestEvalErrorAttribution(t *testing.T) {
 	// blamed
 	l.start = rnd + 10
 	require.Equal(t, evalErr, l.evalError(evalErr))
+}
+
+// TestLookupErrorAttribution checks that a ledger lookup that fails because the ledger does not
+// have the round is an invalid request, and that one that fails for another reason is not.
+func TestLookupErrorAttribution(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTestAtGenesis(t)
+	closed := false
+	defer func() {
+		if !closed {
+			env.Close()
+		}
+	}()
+	proto := env.TxnInfo.CurrentProtocolParams()
+	// The ledger holds this many headers up to its committed round in memory, and reads older ones
+	// from the block database
+	headersInMemory := basics.Round(proto.MaxTxnLife + proto.DeeperBlockHeaderHistory)
+	// Advance until the oldest header in memory is of a round whose balance round is not. Rounds
+	// are committed asynchronously, so there is no fixed number of rounds that ensures this.
+	target := headersInMemory + agreement.BalanceLookback(proto) + 20
+	env.AdvanceRounds(int(target))
+	for env.Ledger.LatestTrackerCommitted() < target {
+		env.AdvanceRounds(1)
+	}
+	latest := env.Ledger.Latest()
+	addr := env.Accounts[0].Addr
+
+	overlayBlock := func(rnd, start basics.Round) error {
+		l := simulatorLedger{Ledger: env.Ledger, start: start}
+		o := &stateOverlay{blocks: make(map[basics.Round]BlockOverride)}
+		return l.overlayBlock(o, rnd, BlockOverride{}, bookkeeping.BlockHeader{})
+	}
+	overlayOnline := func(start basics.Round) error {
+		l := simulatorLedger{Ledger: env.Ledger, start: start}
+		o := &stateOverlay{online: make(map[basics.Address]basics.OnlineAccountData)}
+		return l.overlayOnline(o, []basics.Address{addr}, nil, proto, bookkeeping.BlockHeader{})
+	}
+
+	// Lookups succeed at the latest round, and for an old block
+	require.NoError(t, overlayBlock(1, latest))
+	require.NoError(t, overlayOnline(latest))
+
+	requireInvalid := func(err error, cause any, contains string) {
+		t.Helper()
+		require.ErrorAs(t, err, &InvalidRequestError{})
+		require.ErrorAs(t, err, cause)
+		require.ErrorContains(t, err, contains)
+	}
+	var noEntry ledgercore.ErrNoEntry
+	requireInvalid(overlayBlock(latest+1, latest+1), &noEntry, fmt.Sprintf("cannot override block %d", latest+1))
+	requireInvalid(overlayOnline(latest+10), &noEntry, "cannot override online state: block")
+	// The online state of early rounds has been discarded, but their headers have not
+	var roundOffset *ledger.RoundOffsetError
+	requireInvalid(overlayOnline(1), &roundOffset, fmt.Sprintf("cannot override online state of account %s", addr))
+
+	// Lookups that reach the closed databases fail
+	env.Close()
+	closed = true
+	requireInternal := func(err error, contains string) {
+		t.Helper()
+		require.ErrorContains(t, err, contains)
+		require.ErrorContains(t, err, "database is closed")
+		require.NotErrorAs(t, err, &InvalidRequestError{})
+		require.Error(t, errors.Unwrap(err))
+	}
+	requireInternal(overlayBlock(1, latest), "cannot override block 1")
+	requireInternal(overlayOnline(10), "cannot override online state: block")
+	oldestInMemory := env.Ledger.LatestTrackerCommitted() + 1 - headersInMemory
+	requireInternal(overlayOnline(oldestInMemory+5), "cannot override online state: balance round")
+
+	// LookupAgreement cannot be called on a closed ledger, so check the errors it can return for an
+	// inconsistent database directly
+	stale := &ledger.StaleDatabaseRoundError{}
+	err := lookupError(stale, "account %d", 7)
+	require.ErrorIs(t, err, stale)
+	require.ErrorContains(t, err, "account 7: ")
+	require.NotErrorAs(t, err, &InvalidRequestError{})
 }
 
 func TestCheckPendingRewards(t *testing.T) {

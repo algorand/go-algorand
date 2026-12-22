@@ -157,7 +157,8 @@ type roundCowBase struct {
 	// they cannot have had any app or asset resources as of rnd.
 	newAppAccounts map[basics.Address]struct{}
 
-	// ledgerOverridden is EvaluatorOptions.LedgerOverridden. It disables absent.
+	// ledgerOverridden is EvaluatorOptions.LedgerOverridden. It disables absent,
+	// and makes getStorageLimits use the local schema recorded at opt in.
 	ledgerOverridden bool
 
 	// While watchCrossType is set (see BlockEvaluator.transaction), noteMiss
@@ -724,6 +725,19 @@ func (x *roundCowBase) getStorageLimits(addr basics.Address, aidx basics.AppInde
 	if global {
 		return params.Params.GlobalStateSchema, nil
 	}
+	if x.ledgerOverridden {
+		// The schema recorded at opt in may differ from the app's.
+		ls, optedIn, err := x.lookupAppLocalState(addr, aidx, false)
+		if err != nil {
+			return basics.StateSchema{}, err
+		}
+		if ls.Deleted {
+			return basics.StateSchema{}, fmt.Errorf("getStorageLimits: lookupAppLocalState returned deleted entry for (%s, %d, %v)", addr.String(), aidx, global)
+		}
+		if optedIn {
+			return ls.LocalState.Schema, nil
+		}
+	}
 	return params.Params.LocalStateSchema, nil
 }
 
@@ -911,7 +925,8 @@ type EvaluatorOptions struct {
 	// LedgerOverridden indicates that the ledger may hold resources that no
 	// block created, as it does under simulation state overrides. Apps and
 	// assets may then have IDs above the txn counter, and the account of an
-	// app that does not exist yet may have resources.
+	// app that does not exist yet may have resources. An account's local state
+	// may also have a different schema than its app's LocalStateSchema.
 	LedgerOverridden bool
 }
 

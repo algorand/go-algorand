@@ -1622,6 +1622,215 @@ int 1`,
 	require.Contains(t, result.TxnGroups[0].FailureMessage, "has not opted in")
 }
 
+// localUintsApp sets local uints with keys "0", "1", ... in the sender's local state, as many as
+// its first argument, and approves every OnCompletion.
+var localUintsApp = simulationtesting.AppParams{
+	ApprovalProgram: `#pragma version 8
+txn NumAppArgs
+bz end
+int 0
+store 0
+loop:
+load 0
+txna ApplicationArgs 0
+btoi
+<
+bz end
+txn Sender
+load 0
+int 48 // ASCII "0"
++
+itob
+extract 7 1
+load 0
+app_local_put
+load 0
+int 1
++
+store 0
+b loop
+end:
+int 1`,
+	ClearStateProgram: "#pragma version 8\nint 1",
+	LocalStateSchema:  basics.StateSchema{NumUint: 2},
+}
+
+func TestStateOverrideLocalSchemaLimits(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	optedIn := env.Accounts[1]
+	notOptedIn := env.Accounts[2]
+	// The app, and so the local state of optedIn, allows 2 uints
+	aidx := env.CreateApp(creator.Addr, localUintsApp)
+	env.OptIntoApp(optedIn.Addr, aidx)
+
+	uints := func(n uint64) *basics.StateSchema { return &basics.StateSchema{NumUint: n} }
+	accountSchema := func(n uint64) map[basics.Address]simulation.AccountOverride {
+		return map[basics.Address]simulation.AccountOverride{
+			optedIn.Addr: {Apps: map[basics.AppIndex]simulation.AppLocalStateOverride{aidx: {Schema: uints(n)}}},
+		}
+	}
+	appOverride := func(app simulation.AppOverride) map[basics.AppIndex]simulation.AppOverride {
+		return map[basics.AppIndex]simulation.AppOverride{aidx: app}
+	}
+
+	testCases := []struct {
+		name      string
+		overrides simulation.StateOverrides
+		// optIn makes notOptedIn opt in during simulation. Otherwise optedIn calls the app.
+		optIn bool
+		// limit is the number of local uints the sender may hold
+		limit uint64
+	}{
+		{
+			name:      "account schema larger than app's",
+			overrides: simulation.StateOverrides{Accounts: accountSchema(4)},
+			limit:     4,
+		},
+		{
+			name:      "account schema smaller than app's",
+			overrides: simulation.StateOverrides{Accounts: accountSchema(1)},
+			limit:     1,
+		},
+		{
+			name:      "app schema raised after opt in",
+			overrides: simulation.StateOverrides{Apps: appOverride(simulation.AppOverride{LocalStateSchema: uints(4)})},
+			limit:     2,
+		},
+		{
+			name:      "app schema lowered after opt in",
+			overrides: simulation.StateOverrides{Apps: appOverride(simulation.AppOverride{LocalStateSchema: uints(1)})},
+			limit:     2,
+		},
+		{
+			// The keys that fit in the limit already exist, so calls only overwrite them
+			name: "account schema filled by local deltas",
+			overrides: simulation.StateOverrides{
+				Accounts: accountSchema(3),
+				Apps: appOverride(simulation.AppOverride{LocalDeltas: map[basics.Address]basics.StateDelta{
+					optedIn.Addr: {"0": setUint(100), "1": setUint(100), "2": setUint(100)},
+				}}),
+			},
+			limit: 3,
+		},
+		{
+			name:      "opt in under raised app schema",
+			overrides: simulation.StateOverrides{Apps: appOverride(simulation.AppOverride{LocalStateSchema: uints(4)})},
+			optIn:     true,
+			limit:     4,
+		},
+		{
+			name:      "opt in under lowered app schema",
+			overrides: simulation.StateOverrides{Apps: appOverride(simulation.AppOverride{LocalStateSchema: uints(1)})},
+			optIn:     true,
+			limit:     1,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			simulate := func(numUints uint64) simulation.TxnGroupResult {
+				call := env.TxnInfo.NewTxn(txntest.Txn{
+					Type:            protocol.ApplicationCallTx,
+					Sender:          optedIn.Addr,
+					ApplicationID:   aidx,
+					ApplicationArgs: [][]byte{{byte(numUints)}},
+				})
+				sk := optedIn.Sk
+				if tc.optIn {
+					call.Sender = notOptedIn.Addr
+					call.OnCompletion = transactions.OptInOC
+					sk = notOptedIn.Sk
+				}
+				result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+					TxnGroups:      [][]transactions.SignedTxn{{call.Txn().Sign(sk)}},
+					StateOverrides: tc.overrides,
+				})
+				require.NoError(t, err)
+				return result.TxnGroups[0]
+			}
+
+			group := simulate(tc.limit)
+			require.Empty(t, group.FailureMessage)
+			require.Len(t, group.Txns[0].Txn.EvalDelta.LocalDeltas[0], int(tc.limit))
+
+			require.Contains(t, simulate(tc.limit+1).FailureMessage,
+				fmt.Sprintf("store integer count %d exceeds schema integer count %d", tc.limit+1, tc.limit))
+		})
+	}
+}
+
+// TestStateOverrideLocalSchemaRelease checks that leaving an app releases the minimum balance of
+// the account's own local schema, and that opting back in uses the app's.
+func TestStateOverrideLocalSchemaRelease(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	caller := env.Accounts[1]
+	aidx := env.CreateApp(creator.Addr, localUintsApp)
+	env.OptIntoApp(caller.Addr, aidx)
+
+	proto := env.TxnInfo.CurrentProtocolParams()
+	accountSchema := basics.StateSchema{NumUint: 4}
+	released := proto.AppFlatOptInMinBalance + accountSchema.MinBalance(proto.BalanceRequirements()).Raw
+
+	for _, oc := range []transactions.OnCompletion{transactions.CloseOutOC, transactions.ClearStateOC} {
+		t.Run(oc.String(), func(t *testing.T) {
+			leave := env.TxnInfo.NewTxn(txntest.Txn{
+				Type:          protocol.ApplicationCallTx,
+				Sender:        caller.Addr,
+				ApplicationID: aidx,
+				OnCompletion:  oc,
+			})
+			simulate := func(balance uint64, second txntest.Txn) string {
+				first := leave
+				second = env.TxnInfo.NewTxn(second)
+				txntest.Group(&first, &second)
+				result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+					TxnGroups: [][]transactions.SignedTxn{{first.Txn().Sign(caller.Sk), second.Txn().Sign(caller.Sk)}},
+					StateOverrides: simulation.StateOverrides{
+						Accounts: map[basics.Address]simulation.AccountOverride{
+							caller.Addr: {
+								Balance: &basics.MicroAlgos{Raw: balance},
+								Apps:    map[basics.AppIndex]simulation.AppLocalStateOverride{aidx: {Schema: &accountSchema}},
+							},
+						},
+					},
+				})
+				require.NoError(t, err)
+				return result.TxnGroups[0].FailureMessage
+			}
+
+			// The caller starts at its minimum balance plus fees, and can spend exactly what
+			// leaving the app releases
+			minBalance := proto.MinBalance + released + 2*proto.MinTxnFee
+			pay := txntest.Txn{Type: protocol.PaymentTx, Sender: caller.Addr, Receiver: creator.Addr, Amount: released}
+			require.Empty(t, simulate(minBalance, pay))
+			pay.Amount = released + 1
+			require.Contains(t, simulate(minBalance, pay), "below min")
+
+			optIn := txntest.Txn{
+				Type:            protocol.ApplicationCallTx,
+				Sender:          caller.Addr,
+				ApplicationID:   aidx,
+				OnCompletion:    transactions.OptInOC,
+				ApplicationArgs: [][]byte{{2}},
+			}
+			require.Empty(t, simulate(minBalance, optIn))
+			optIn.ApplicationArgs = [][]byte{{3}}
+			require.Contains(t, simulate(minBalance, optIn), "store integer count 3 exceeds schema integer count 2")
+		})
+	}
+}
+
 func TestStateOverrideLocalStateValidation(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

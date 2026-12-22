@@ -19,6 +19,7 @@ package simulation
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -34,6 +35,7 @@ import (
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/committee"
 	"github.com/algorand/go-algorand/data/transactions/logic"
+	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
 )
 
@@ -237,8 +239,9 @@ func (overrides StateOverrides) count() int {
 }
 
 // reservedCreatableIDs is the number of IDs above the current txn counter that cannot be used for
-// new apps, since they may be assigned to creatables made during simulation. It comfortably
-// exceeds the number of transactions a single group can contain, including inner transactions.
+// new apps and assets, since they may be assigned to creatables made during simulation. It
+// comfortably exceeds the number of transactions a single group can contain, including inner
+// transactions.
 const reservedCreatableIDs = 1000
 
 type appOverlay struct {
@@ -299,6 +302,19 @@ func compareLocalStateKeys(a, b localStateKey) int {
 
 func invalidOverride(format string, args ...any) error {
 	return InvalidRequestError{SimulatorError{fmt.Errorf("invalid state override: "+format, args...)}}
+}
+
+// lookupError adds context to err, returned by a ledger lookup of a round that depends on the
+// request. It is an invalid request error only if the ledger does not hold data for that round.
+// Other errors, such as database failures, are not the fault of the request.
+func lookupError(err error, format string, args ...any) error {
+	args = append(args, err)
+	var noEntry ledgercore.ErrNoEntry
+	var roundOffset *ledger.RoundOffsetError
+	if errors.As(err, &noEntry) || errors.As(err, &roundOffset) {
+		return invalidOverride(format+": %w", args...)
+	}
+	return fmt.Errorf(format+": %w", args...)
 }
 
 // evalError converts err, returned by eval.StartEvaluator or BlockEvaluator.GenerateBlock, into
@@ -581,13 +597,13 @@ func (l simulatorLedger) overlayOnline(o *stateOverlay, addrs []basics.Address, 
 	paramsRound := agreement.ParamsRound(current)
 	paramsHdr, err := l.Ledger.BlockHdr(paramsRound)
 	if err != nil {
-		return invalidOverride("cannot override online state: block %d is unavailable: %v", paramsRound, err)
+		return lookupError(err, "cannot override online state: block %d", paramsRound)
 	}
 	o.balanceRound = agreement.BalanceRound(current, config.Consensus[paramsHdr.CurrentProtocol])
 
 	balanceHdr, err := l.Ledger.BlockHdr(o.balanceRound)
 	if err != nil {
-		return invalidOverride("cannot override online state: balance round %d is unavailable: %v", o.balanceRound, err)
+		return lookupError(err, "cannot override online state: balance round %d", o.balanceRound)
 	}
 	// Match the ledger's exclusion of expired stake from the online circulation
 	excludeExpired := config.Consensus[balanceHdr.CurrentProtocol].ExcludeExpiredCirculation && o.balanceRound != 0
@@ -603,7 +619,7 @@ func (l simulatorLedger) overlayOnline(o *stateOverlay, addrs []basics.Address, 
 		var original basics.OnlineAccountData
 		original, err = l.Ledger.LookupAgreement(o.balanceRound, addr)
 		if err != nil {
-			return invalidOverride("cannot override online state of account %s at balance round %d: %v", addr, o.balanceRound, err)
+			return lookupError(err, "cannot override online state of account %s at balance round %d", addr, o.balanceRound)
 		}
 		// Rewards are applied as of the start round, since the account's rewards base may be later
 		// than the balance round
@@ -624,7 +640,7 @@ func (l simulatorLedger) overlayBlock(o *stateOverlay, rnd basics.Round, overrid
 		return invalidOverride("cannot override block %d: it is after the start round %d", rnd, l.start)
 	}
 	if _, err := l.Ledger.BlockHdr(rnd); err != nil {
-		return invalidOverride("cannot override block %d: %v", rnd, err)
+		return lookupError(err, "cannot override block %d", rnd)
 	}
 	if override.TimeStamp != nil && *override.TimeStamp < 0 {
 		return invalidOverride("block %d timestamp %d must not be negative", rnd, *override.TimeStamp)

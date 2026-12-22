@@ -2599,8 +2599,7 @@
             "description": "The round of the block to override. It must be at or before the round that simulation starts from.",
             "nullable": true,
             "type": "integer",
-            "x-go-type": "basics.Round",
-            "x-omitempty": false
+            "x-go-type": "basics.Round"
           },
           "seed": {
             "description": "If set, replaces the block's 32 byte seed.",
@@ -2614,6 +2613,9 @@
             "type": "integer"
           }
         },
+        "required": [
+          "round"
+        ],
         "type": "object"
       },
       "SimulateInitialStates": {
