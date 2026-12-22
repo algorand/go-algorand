@@ -290,6 +290,21 @@ func TestConvertAssetOverride(t *testing.T) {
 	require.Equal(t, simulation.AssetOverride{}, override)
 }
 
+// TestConvertZeroCreator checks that an explicit zero creator is not taken to be an omitted one.
+func TestConvertZeroCreator(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	zero := basics.Address{}.String()
+	for name, overrides := range map[string]model.SimulateStateOverrides{
+		"app 1":   {Apps: &[]model.SimulateAppOverride{{Id: 1, Creator: &zero}}},
+		"asset 1": {Assets: &[]model.SimulateAssetOverride{{Id: 1, Creator: &zero}}},
+	} {
+		_, err := convertStateOverrides(&overrides)
+		require.EqualError(t, err, "invalid state override: "+name+": creator must not be the zero address")
+	}
+}
+
 func TestConvertBlockOverride(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

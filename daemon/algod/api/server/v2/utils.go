@@ -876,13 +876,25 @@ func convertStateDelta(msd *model.StateDelta) (basics.StateDelta, error) {
 	return bsd, nil
 }
 
+// convertCreator decodes the creator of an overridden app or asset. It rejects the zero address, which
+// simulation.AppOverride and simulation.AssetOverride take to mean that no creator is given.
+func convertCreator(creator string) (basics.Address, error) {
+	addr, err := basics.UnmarshalChecksumAddress(creator)
+	if err != nil {
+		return basics.Address{}, fmt.Errorf("creator %q: %w", creator, err)
+	}
+	if addr.IsZero() {
+		return basics.Address{}, errors.New("creator must not be the zero address")
+	}
+	return addr, nil
+}
+
 func convertAssetOverride(asset model.SimulateAssetOverride) (simulation.AssetOverride, error) {
 	var override simulation.AssetOverride
 	var err error
 	if asset.Creator != nil {
-		override.Creator, err = basics.UnmarshalChecksumAddress(*asset.Creator)
-		if err != nil {
-			return simulation.AssetOverride{}, fmt.Errorf("creator %q: %w", *asset.Creator, err)
+		if override.Creator, err = convertCreator(*asset.Creator); err != nil {
+			return simulation.AssetOverride{}, err
 		}
 	}
 	override.Total = asset.Total
@@ -928,9 +940,9 @@ func stringOrB64(name string, str *string, b64 *[]byte) (*string, error) {
 func convertAppOverride(app model.SimulateAppOverride) (simulation.AppOverride, error) {
 	var override simulation.AppOverride
 	if app.Creator != nil {
-		creator, err := basics.UnmarshalChecksumAddress(*app.Creator)
+		creator, err := convertCreator(*app.Creator)
 		if err != nil {
-			return simulation.AppOverride{}, fmt.Errorf("creator %q: %w", *app.Creator, err)
+			return simulation.AppOverride{}, err
 		}
 		override.Creator = creator
 	}
