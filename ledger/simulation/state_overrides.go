@@ -29,14 +29,17 @@ import (
 
 	"github.com/algorand/go-algorand/agreement"
 	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/config/bounds"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/committee"
+	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
 	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 // StateOverrides describes modifications to ledger state that are applied before any evaluation
@@ -160,7 +163,9 @@ type AssetHoldingOverride struct {
 // above their minimum balance.
 //
 // Overrides are not checked against the consensus parameters of the simulation round, so they may
-// use features or exceed limits that the protocol does not allow.
+// use features or exceed limits that the protocol does not allow. However, programs must be valid,
+// and no larger in total than some supported protocol allows for an app with the most extra pages.
+// The app does not need enough ExtraProgramPages for them.
 type AppOverride struct {
 	// Creator is required when creating an application. For an existing application, it must be
 	// empty or match the existing creator.
@@ -847,6 +852,9 @@ func (l simulatorLedger) overlayApp(o *stateOverlay, getAccount func(basics.Addr
 	if override.ClearStateProgram != nil {
 		params.ClearStateProgram = bytes.Clone(override.ClearStateProgram)
 	}
+	if err = checkPrograms(params, override); err != nil {
+		return invalidOverride("app %d %v", aidx, err)
+	}
 	if override.GlobalStateSchema != nil {
 		params.GlobalStateSchema = *override.GlobalStateSchema
 	}
@@ -957,6 +965,40 @@ func (l simulatorLedger) overlayApp(o *stateOverlay, getAccount func(basics.Addr
 	}
 	o.accounts[appAddr] = appAcct
 
+	return nil
+}
+
+// checkPrograms returns an error if params, whose programs have been overridden by override, has
+// programs that the ledger could not hold under any protocol. The AVM relies on both checks to
+// limit its memory use: EvalContext.parsedConsts holds the constants of every constant block that
+// a program executes, which are proportional to the program's size only if no two of its
+// instructions overlap. logic.CheckContract ensures the latter.
+func checkPrograms(params basics.AppParams, override AppOverride) error {
+	if override.ApprovalProgram == nil && override.ClearStateProgram == nil {
+		return nil
+	}
+	// Every protocol has the same limit for one program as for the total of both
+	if n := len(params.ApprovalProgram) + len(params.ClearStateProgram); n > bounds.MaxAvailableAppProgramLen {
+		return fmt.Errorf("programs total %d bytes, which exceeds maximum %d", n, bounds.MaxAvailableAppProgramLen)
+	}
+
+	// ConsensusFuture supports every program version, unlike the simulation round's protocol
+	proto := config.Consensus[protocol.ConsensusFuture]
+	ep := logic.NewAppEvalParams([]transactions.SignedTxnWithAD{{
+		SignedTxn: transactions.SignedTxn{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}},
+	}}, &proto, nil)
+	// The static cost limit for old program versions depends on the group that created the app
+	*ep.PooledApplicationBudget = math.MaxInt
+	if override.ApprovalProgram != nil {
+		if err := logic.CheckContract(override.ApprovalProgram, 0, ep); err != nil {
+			return fmt.Errorf("approval program: %w", err)
+		}
+	}
+	if override.ClearStateProgram != nil {
+		if err := logic.CheckContract(override.ClearStateProgram, 0, ep); err != nil {
+			return fmt.Errorf("clear state program: %w", err)
+		}
+	}
 	return nil
 }
 

@@ -860,13 +860,13 @@ type SimulateAppLocalStateOverride struct {
 
 // SimulateAppOverride Modifications to a single application's state. If the application does not exist, it is created, in which case creator, approval-program, and clear-state-program are required. Omitted fields are left unchanged. Minimum balance requirements of affected accounts are updated, but their balances are not. The global-state-delta and box-delta fields have the same form as a transaction's global-state-delta: keys that are not mentioned are left unchanged, and each deleted key must exist. Box names are the delta keys, and only the set-bytes and delete actions are allowed. The local-state-schema field only applies to accounts that opt in during simulation, or by an application local state override; accounts that are already opted in keep the local schema, and minimum balance, from when they opted in.
 type SimulateAppOverride struct {
-	// ApprovalProgram If set, replaces the approval program.
+	// ApprovalProgram If set, replaces the approval program. It must be a valid program of any supported version. Regardless of extra-program-pages and the current protocol, the approval and clear state programs may not exceed 16384 bytes in total, the most that any supported protocol allows.
 	ApprovalProgram *[]byte `json:"approval-program,omitempty"`
 
 	// BoxDelta Application state delta.
 	BoxDelta *StateDelta `json:"box-delta,omitempty"`
 
-	// ClearStateProgram If set, replaces the clear state program.
+	// ClearStateProgram If set, replaces the clear state program. It must be a valid program of any supported version. Regardless of extra-program-pages and the current protocol, the approval and clear state programs may not exceed 16384 bytes in total, the most that any supported protocol allows.
 	ClearStateProgram *[]byte `json:"clear-state-program,omitempty"`
 
 	// Creator The application's creator. Required when creating an application. For an existing application, it must be omitted or match the existing creator.

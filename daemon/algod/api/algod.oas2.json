@@ -3630,13 +3630,13 @@
           "x-algorand-format": "Address"
         },
         "approval-program": {
-          "description": "If set, replaces the approval program.",
+          "description": "If set, replaces the approval program. It must be a valid program of any supported version. Regardless of extra-program-pages and the current protocol, the approval and clear state programs may not exceed 16384 bytes in total, the most that any supported protocol allows.",
           "type": "string",
           "format": "byte",
           "x-algorand-format": "TEALProgram"
         },
         "clear-state-program": {
-          "description": "If set, replaces the clear state program.",
+          "description": "If set, replaces the clear state program. It must be a valid program of any supported version. Regardless of extra-program-pages and the current protocol, the approval and clear state programs may not exceed 16384 bytes in total, the most that any supported protocol allows.",
           "type": "string",
           "format": "byte",
           "x-algorand-format": "TEALProgram"

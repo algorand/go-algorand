@@ -27,6 +27,8 @@ import (
 	"github.com/algorand/avm-abi/apps"
 
 	"github.com/algorand/go-algorand/agreement"
+	"github.com/algorand/go-algorand/config"
+	"github.com/algorand/go-algorand/config/bounds"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/data/basics"
@@ -2260,6 +2262,90 @@ func TestStateOverrideNotParticipating(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, basics.NotParticipating, acct.Status)
 	require.Equal(t, basics.VotingData{}, acct.VotingData)
+}
+
+// TestStateOverrideProgramLimits checks that overridden programs must be ones that the ledger could
+// hold under some protocol, whatever the app's extra pages.
+func TestStateOverrideProgramLimits(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	small := assemble(t, "#pragma version 8\nint 1")
+	aidx := env.CreateApp(creator.Addr, simulationtesting.AppParams{ApprovalProgram: small, ClearStateProgram: small})
+	// sized returns a program of n bytes that approves
+	sized := func(n int) []byte {
+		program := assemble(t, "#pragma version 8\nint 1\nreturn")
+		return append(program, bytes.Repeat([]byte{0x43}, n-len(program))...) // return
+	}
+
+	limit := bounds.MaxAvailableAppProgramLen
+	for version, proto := range config.Consensus {
+		pages := 1 + proto.MaxAbsoluteExtraProgramPages
+		require.LessOrEqual(t, pages*proto.MaxAppProgramLen, limit, version)
+		require.LessOrEqual(t, pages*proto.MaxAppTotalProgramLen, limit, version)
+	}
+
+	// The second intcblock is only executed by jumping into the constants of the first
+	overlapping := []byte{8,
+		0x20, 3, 0x20, 1, 1, // intcblock 32 1 1
+		0x42, 0xff, 0xfa, // b -6, which is the second constant block
+	}
+
+	simulate := func(override simulation.AppOverride) (simulation.Result, error) {
+		call := env.TxnInfo.NewTxn(txntest.Txn{
+			Type:          protocol.ApplicationCallTx,
+			Sender:        creator.Addr,
+			ApplicationID: aidx,
+			// Raise the I/O budget, which large programs use
+			Boxes: make([]transactions.BoxRef, 8),
+		}).Txn().Sign(creator.Sk)
+		return simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+			TxnGroups:      [][]transactions.SignedTxn{{call}},
+			StateOverrides: simulation.StateOverrides{Apps: map[basics.AppIndex]simulation.AppOverride{aidx: override}},
+		})
+	}
+
+	for _, override := range []simulation.AppOverride{
+		{ApprovalProgram: sized(limit - len(small))},
+		{ClearStateProgram: sized(limit - len(small))},
+		{ApprovalProgram: sized(limit / 2), ClearStateProgram: sized(limit / 2)},
+	} {
+		result, err := simulate(override)
+		require.NoError(t, err)
+		require.Empty(t, result.TxnGroups[0].FailureMessage)
+	}
+
+	for _, tc := range []struct {
+		name          string
+		override      simulation.AppOverride
+		expectedError string
+	}{
+		{"approval", simulation.AppOverride{ApprovalProgram: sized(limit - len(small) + 1)}, "programs total 16385 bytes, which exceeds maximum 16384"},
+		{"clear state", simulation.AppOverride{ClearStateProgram: sized(limit - len(small) + 1)}, "programs total 16385 bytes, which exceeds maximum 16384"},
+		{"total", simulation.AppOverride{ApprovalProgram: sized(limit / 2), ClearStateProgram: sized(limit/2 + 1)}, "programs total 16385 bytes, which exceeds maximum 16384"},
+		{"overlapping approval", simulation.AppOverride{ApprovalProgram: overlapping}, "approval program: pc=  6 back branch target 3 is not an aligned instruction"},
+		{"overlapping clear state", simulation.AppOverride{ClearStateProgram: overlapping}, "clear state program: pc=  6 back branch target 3 is not an aligned instruction"},
+		{"empty", simulation.AppOverride{ApprovalProgram: []byte{}}, "approval program: invalid program (empty)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := simulate(tc.override)
+			require.ErrorAs(t, err, &simulation.InvalidRequestError{})
+			require.ErrorContains(t, err, tc.expectedError)
+		})
+	}
+
+	// Before version 4, a program's static cost is limited by the budget of the group that creates
+	// it, which is unknown, so a program that exceeds the budget of a single call is accepted.
+	costly := append([]byte{3}, bytes.Repeat([]byte{0x81, 1, 0x48}, 400)...) // pushint 1; pop
+	costly = append(costly, 0x81, 1)
+	result, err := simulate(simulation.AppOverride{ApprovalProgram: costly})
+	require.NoError(t, err)
+	require.Contains(t, result.TxnGroups[0].FailureMessage, "cost budget exceeded")
 }
 
 func TestStateOverrideExtraProgramPagesLimit(t *testing.T) {
