@@ -167,6 +167,13 @@ func (a networkAction) do(ctx context.Context, s *Service) {
 		data = protocol.Encode(&payload)
 	}
 
+	// Peers close their connection to the sender of a message longer than
+	// Tag.MaxMessageSize, so do not send one.
+	if maxSize := a.Tag.MaxMessageSize(); uint64(len(data)) > maxSize {
+		s.log.Warnf("agreement: not sending %v message of %d bytes, the limit is %d", a.Tag, len(data), maxSize)
+		return
+	}
+
 	switch a.T {
 	case broadcast:
 		s.Network.Broadcast(a.Tag, data)
@@ -435,7 +442,10 @@ func (a pseudonodeAction) do(ctx context.Context, s *Service) {
 		s.log.with(logEvent).Infof("attested to %v at (%v, %v, %v)", a.Proposal, a.Round, a.Period, a.Step)
 		// create a channel that would get closed when we're done storing the persistence information to disk.
 		// ( or will let us know if we failed ! )
-		persistStateDone := make(chan error)
+		// It has room for the error that checkpointAction.do sends when the write fails. That send runs on
+		// the demux goroutine, and pseudonodeVotesTask.execute reads the channel only when it has verified
+		// votes and has not stopped on quit or context cancellation.
+		persistStateDone := make(chan error, 1)
 		voteEvents, err := s.loopback.MakeVotes(ctx, a.Round, a.Period, a.Step, a.Proposal, persistStateDone)
 		switch err {
 		case nil:
@@ -496,6 +506,14 @@ func verifyPayloadAction(e messageEvent, r round, p period, pinned bool) action 
 	return cryptoAction{T: verifyPayload, M: e.Input, Round: r, Period: p, Pinned: pinned}
 }
 
+// verifyPipelinedPayloadAction requests validation of a payload which the
+// proposalStore held after pipelining it: one pipelined before its round
+// started, or one whose validation request was held back or cancelled.
+func verifyPipelinedPayloadAction(r round, e payloadProcessedEvent) action {
+	msg := message{messageHandle: 0, Tag: protocol.ProposalPayloadTag, UnauthenticatedProposal: e.UnauthenticatedPayload} // TODO do we want to keep around the original handle?
+	return verifyPayloadAction(messageEvent{T: payloadPresent, Input: msg}, r, e.Period, e.Pinned)
+}
+
 func verifyBundleAction(e messageEvent, r round, p period, s step) action {
 	return cryptoAction{T: verifyBundle, M: e.Input, Round: r, Period: p, Step: s}
 }
@@ -550,6 +568,8 @@ func (c checkpointAction) do(ctx context.Context, s *Service) {
 	} else {
 		s.log.with(logEvent).Errorf("checkpoint at (%v, %v, %v) failed : %v", c.Round, c.Period, c.Step, c.Err)
 		if c.done != nil {
+			// pseudonodeAction.do gives done room for this one error, so the send
+			// does not wait for the pseudonode to read it.
 			c.done <- c.Err
 		}
 	}

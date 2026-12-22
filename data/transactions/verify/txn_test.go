@@ -65,8 +65,11 @@ var spec = transactions.SpecialAddresses{
 	RewardsPool: poolAddr,
 }
 
+// useEd25519Consensus is the Ed25519 batch verifier implementation init picks
+// at random for this package's tests.
+var useEd25519Consensus = crypto.RandUint64()%2 == 0
+
 func init() {
-	useEd25519Consensus := crypto.RandUint64()%2 == 0
 	fmt.Printf("Using Ed25519ConsensusBatchVerifier: %v\n", useEd25519Consensus)
 	crypto.SetEd25519BatchVerifier(useEd25519Consensus)
 }
@@ -266,13 +269,13 @@ func generateMultiSigTxn(numTxs, numAccs int, blockRound basics.Round, t *testin
 		signed[i].Txn = txs[i]
 
 		// create multi sig that 2 out of 3 has signed the txn
-		var sigs [2]crypto.MultisigSig
+		var sigs [2]transactions.MultisigSig
 		for j := 0; j < 2; j++ {
-			msig, err := crypto.MultisigSign(txs[i], crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
+			msig, err := transactions.MultisigSign(txs[i], crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
 			require.NoError(t, err)
 			sigs[j] = msig
 		}
-		msig, err := crypto.MultisigAssemble(sigs[:])
+		msig, err := transactions.MultisigAssemble(sigs[:])
 		require.NoError(t, err)
 		signed[i].Msig = msig
 		u += 100
@@ -291,7 +294,7 @@ func generateMultiSigAccounts(t *testing.T, numAccs int) ([]*crypto.SignatureSec
 
 	// create multiAccounts
 	for i := 0; i < numAccs; i += 3 {
-		multiSigAdd, err := crypto.MultisigAddrGen(1, 2, pks[i:i+3])
+		multiSigAdd, err := transactions.MultisigAddrGen(1, 2, pks[i:i+3])
 		require.NoError(t, err)
 		multiAddress[i/3] = basics.Address(multiSigAdd)
 	}
@@ -515,6 +518,11 @@ func TestTxnValidationSaltedKeySigSchemeBoundary(t *testing.T) {
 	require.True(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeFalcon1024))
 	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeFalcon512))
 	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeEd25519))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA44))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA65))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeMLDSA87))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeSecp256k1))
+	require.False(t, transactions.SigSchemeEnabled(v42, protocol.SigSchemeSecp256r1))
 
 	blkHdr := createDummyBlockHeader(protocol.ConsensusV42)
 	dummyLedger := DummyLedgerForSignature{}
@@ -534,7 +542,11 @@ func TestTxnValidationSaltedKeySigSchemeBoundary(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	for i, scheme := range []protocol.SigScheme{protocol.SigSchemeFalcon512, protocol.SigSchemeEd25519} {
+	for i, scheme := range []protocol.SigScheme{
+		protocol.SigSchemeFalcon512, protocol.SigSchemeEd25519,
+		protocol.SigSchemeMLDSA44, protocol.SigSchemeMLDSA65, protocol.SigSchemeMLDSA87,
+		protocol.SigSchemeSecp256k1, protocol.SigSchemeSecp256r1,
+	} {
 		t.Run(scheme.String()+"-txn", func(t *testing.T) {
 			stxn := makeSKsigSignedTxnForScheme(t, byte(i+2), scheme)
 
@@ -578,7 +590,13 @@ func makeSaltedLogicSigTxn(t *testing.T, source string, args transactions.LogicS
 	ops, err := logic.AssembleString(source)
 	require.NoError(t, err)
 
-	salt, authorizer, err := basics.CanonicalAddressSalt(protocol.SigSchemeLogicSig, ops.Program)
+	return makeSaltedLogicSigTxnWithProgram(t, ops.Program, args)
+}
+
+func makeSaltedLogicSigTxnWithProgram(t *testing.T, program []byte, args transactions.LogicSigArgs) transactions.SignedTxn {
+	t.Helper()
+
+	salt, authorizer, err := basics.CanonicalAddressSalt(protocol.SigSchemeLogicSig, program)
 	require.NoError(t, err)
 
 	return transactions.SignedTxn{
@@ -586,7 +604,7 @@ func makeSaltedLogicSigTxn(t *testing.T, source string, args transactions.LogicS
 		SKsig: transactions.SaltedKeySig{
 			Scheme:    protocol.SigSchemeLogicSig,
 			Salt:      salt,
-			PublicKey: ops.Program,
+			PublicKey: program,
 			Signature: transactions.EncodeLogicSigArgs(args),
 		},
 	}
@@ -859,73 +877,78 @@ func TestTxnValidationSaltedKeySigDelegatedLogicSigRejectsInvalidProof(t *testin
 		require.ErrorContains(t, err, contains)
 	}
 
-	t.Run("wrong-authorizer", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 12)
-		stxn.Txn.Sender = basics.Address{2}
+	for _, ts := range basics_testing.SigSchemeTests {
+		scheme := ts.Scheme
+		t.Run(ts.Name, func(t *testing.T) {
+			t.Run("wrong-authorizer", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 12, scheme)
+				stxn.Txn.Sender = basics.Address{2}
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
+			})
 
-	t.Run("wrong-program", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 13)
-		ops, err := logic.AssembleStringWithVersion("int 2", 1)
-		require.NoError(t, err)
-		stxn.Lsig.Logic = ops.Program
+			t.Run("wrong-program", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 13, scheme)
+				ops, err := logic.AssembleStringWithVersion("int 2", 1)
+				require.NoError(t, err)
+				stxn.Lsig.Logic = ops.Program
 
-		_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
-	})
+				_, err = TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
 
-	t.Run("wrong-signature", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 14)
-		stxn.Lsig.SKsig.Signature[0] ^= 1
+			t.Run("wrong-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 14, scheme)
+				stxn.Lsig.SKsig.Signature[0] ^= 1
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
 
-	t.Run("malformed-public-key", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 15)
-		stxn.Lsig.SKsig.PublicKey = slices.Clone(stxn.Lsig.SKsig.PublicKey[:len(stxn.Lsig.SKsig.PublicKey)-1])
+			t.Run("malformed-public-key", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 15, scheme)
+				stxn.Lsig.SKsig.PublicKey = slices.Clone(stxn.Lsig.SKsig.PublicKey[:len(stxn.Lsig.SKsig.PublicKey)-1])
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature authorizer mismatch")
+			})
 
-	t.Run("empty-signature", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 16)
-		stxn.Lsig.SKsig.Signature = nil
+			t.Run("empty-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 16, scheme)
+				stxn.Lsig.SKsig.Signature = nil
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, "salted-key signature is empty")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "salted-key signature is empty")
+			})
 
-	t.Run("malformed-signature", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 17)
-		stxn.Lsig.SKsig.Signature = make([]byte, transactions.SaltedKeySigMaxSize()+1)
+			t.Run("malformed-signature", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 17, scheme)
+				stxn.Lsig.SKsig.Signature = make([]byte, transactions.SaltedKeySigMaxSize()+1)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, "too large for scheme")
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, "too large for scheme")
+			})
 
-	t.Run("disabled-scheme", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 18)
+			t.Run("disabled-scheme", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 18, scheme)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, transactions.ErrSigSchemeNotEnabled.Error())
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &disabledBlkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, transactions.ErrSigSchemeNotEnabled.Error())
+			})
 
-	t.Run("replay-different-salt", func(t *testing.T) {
-		stxn := makeSaltedKeySigDelegatedLogicSigTxn(t, 19)
-		originalAuthorizer := stxn.Lsig.SKsig.Address()
-		stxn.Lsig.SKsig.Salt++
-		stxn.Txn.Sender = stxn.Lsig.SKsig.Address()
-		require.NotEqual(t, originalAuthorizer, stxn.Txn.Sender)
+			t.Run("replay-different-salt", func(t *testing.T) {
+				stxn := makeSaltedKeySigDelegatedLogicSigTxnForScheme(t, 19, scheme)
+				originalAuthorizer := stxn.Lsig.SKsig.Address()
+				stxn.Lsig.SKsig.Salt++
+				stxn.Txn.Sender = stxn.Lsig.SKsig.Address()
+				require.NotEqual(t, originalAuthorizer, stxn.Txn.Sender)
 
-		_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
-		requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
-	})
+				_, err := TxnGroup([]transactions.SignedTxn{stxn}, &blkHdr, nil, &dummyLedger)
+				requireLogicSaltedKeySigError(t, err, invalidSaltedKeySigErrText(stxn.Lsig.SKsig))
+			})
+		})
+	}
 }
 
 func TestTxnValidationSaltedKeySigDelegatedLogicSigSignsRawProgram(t *testing.T) {
@@ -984,7 +1007,7 @@ func TestTxnValidationEmptySig(t *testing.T) {
 		}
 
 		txn.Sig = crypto.Signature{}
-		txn.Msig = crypto.MultisigSig{}
+		txn.Msig = transactions.MultisigSig{}
 		txn.Lsig = transactions.LogicSig{}
 		if verifyTxnGroup([]transactions.SignedTxn{txn}, blockHeader) == nil {
 			t.Errorf("transaction %#v verified without sig", txn)
@@ -1481,8 +1504,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Sig = tmpSig
 
 	///// Sig + multiSig
-	txnGroups[0][0].Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1499,8 +1522,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	///// MultiSig + logic
 	txnGroups[0][0].Sig = crypto.Signature{}
 	txnGroups[0][0].Lsig.Logic = op.Program
-	txnGroups[0][0].Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1514,8 +1537,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Sig = crypto.Signature{}
 	txnGroups[0][0].Lsig.Logic = op.Program
 	txnGroups[0][0].Lsig.Sig = tmpSig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1524,8 +1547,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.Msig.Subsigs = nil
 
 	/////  logic with sig and LMsig
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1535,13 +1558,13 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.LMsig.Subsigs = nil
 
 	/////  logic with Msig and LMsig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x3},
 		Sig: crypto.Signature{0x4},
 	}
@@ -1562,8 +1585,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.Sig = crypto.Signature{}
 
 	/////  logic with Msig and SKsig
-	txnGroups[0][0].Lsig.Msig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.Msig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.Msig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.Msig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1572,8 +1595,8 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 	txnGroups[0][0].Lsig.Msig.Subsigs = nil
 
 	/////  logic with LMsig and SKsig
-	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]crypto.MultisigSubsig, 1)
-	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = crypto.MultisigSubsig{
+	txnGroups[0][0].Lsig.LMsig.Subsigs = make([]transactions.MultisigSubsig, 1)
+	txnGroups[0][0].Lsig.LMsig.Subsigs[0] = transactions.MultisigSubsig{
 		Key: crypto.PublicKey{0x1},
 		Sig: crypto.Signature{0x2},
 	}
@@ -1620,7 +1643,7 @@ func TestTxnGroupSaltedKeySigMixedSignatures(t *testing.T) {
 
 	t.Run("sksig-plus-msig", func(t *testing.T) {
 		stxn := makeSKsigSignedTxn(t, 6)
-		stxn.Msig.Subsigs = []crypto.MultisigSubsig{{
+		stxn.Msig.Subsigs = []transactions.MultisigSubsig{{
 			Key: crypto.PublicKey{0x1},
 			Sig: crypto.Signature{0x2},
 		}}
@@ -1908,13 +1931,13 @@ byte base64 5rZMNsevs5sULO+54aN+OvU6lQ503z2X+SSYUABIx7E=
 			program = logic.Program(op.Program)
 		}
 		// create multi sig that 2 out of 3 has signed the txn
-		var sigs [2]crypto.MultisigSig
+		var sigs [2]transactions.MultisigSig
 		for j := 0; j < 2; j++ {
-			msig, err := crypto.MultisigSign(program, crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
+			msig, err := transactions.MultisigSign(program, crypto.Digest(multiAddress[s]), 1, 2, pks[3*s:3*s+3], *secrets[3*s+j])
 			require.NoError(t, err)
 			sigs[j] = msig
 		}
-		msig, err := crypto.MultisigAssemble(sigs[:])
+		msig, err := transactions.MultisigAssemble(sigs[:])
 		require.NoError(t, err)
 		if useLMsig {
 			signedTxn[i].Lsig.LMsig = msig
@@ -2152,6 +2175,7 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 
 	v18 := config.Consensus[protocol.ConsensusV18]
 	v41 := config.Consensus[protocol.ConsensusV41]
+	v42 := config.Consensus[protocol.ConsensusV42]
 	vFuture := config.Consensus[protocol.ConsensusFuture]
 
 	makeProgram := func(proto config.ConsensusParams, minSize int) []byte {
@@ -2169,14 +2193,11 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 	// supplies args and expects success needs a program that reads them. Seven
 	// bytes is the smallest program with room for one arg read.
 	makeArgProgram := func(proto config.ConsensusParams, minSize int, args uint) []byte {
-		if minSize < 7 {
-			minSize = 7
-		}
+		minSize = max(minSize, 5+2*int(args))
 		program, err := txntest.GenerateUnsaltedArgReadingProgramOfSize(uint(minSize), uint(proto.LogicSigVersion), args)
 		require.NoError(t, err)
 		return program
 	}
-
 	makeLogicSigTxnForReceiver := func(program []byte, args [][]byte, receiver basics.Address) transactions.SignedTxn {
 		stxn := txntest.Txn{
 			Type:     protocol.PaymentTx,
@@ -2285,8 +2306,8 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 			lsig transactions.LogicSig
 		}{
 			{name: "sig", lsig: transactions.LogicSig{Sig: lsigSig}},
-			{name: "msig", lsig: transactions.LogicSig{Msig: crypto.MultisigSig{Version: 1}}},
-			{name: "lmsig", lsig: transactions.LogicSig{LMsig: crypto.MultisigSig{Version: 1}}},
+			{name: "msig", lsig: transactions.LogicSig{Msig: transactions.MultisigSig{Version: 1}}},
+			{name: "lmsig", lsig: transactions.LogicSig{LMsig: transactions.MultisigSig{Version: 1}}},
 			{name: "pqsig", lsig: transactions.LogicSig{SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}}},
 		}
 
@@ -2354,12 +2375,12 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("vFuture: singleton LogicSig args above allowance require size pooling", func(t *testing.T) {
-		program := makeProgram(vFuture, 0)
+	t.Run("vFuture: singleton LogicSig args above allowance need no size pooling", func(t *testing.T) {
+		program := makeArgProgram(vFuture, 0, 1)
 		args := [][]byte{make([]byte, int(vFuture.LogicSigMaxSize)+1)}
 
 		err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
-		require.ErrorContains(t, err, "more than the available size pool")
+		require.NoError(t, err)
 	})
 
 	t.Run("vFuture: LogicSig args above allowance can use size pooling", func(t *testing.T) {
@@ -2376,15 +2397,122 @@ func TestBigLogicSigProgramSize(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("vFuture: LogicSig args pool counts args from every LogicSig", func(t *testing.T) {
-		program := makeProgram(vFuture, 0)
+	t.Run("vFuture: total args can exceed the group allowance", func(t *testing.T) {
+		program := makeArgProgram(vFuture, 0, 1)
 
 		stxns := amendTxGroupID([]transactions.SignedTxn{
 			makeLogicSigTxnForReceiver(program, [][]byte{make([]byte, int(vFuture.LogicSigMaxSize))}, basics.Address{1}),
 			makeLogicSigTxnForReceiver(program, [][]byte{make([]byte, int(vFuture.LogicSigMaxSize)+1)}, basics.Address{2}),
 		})
 		err := verifyGroupForProtocol(protocol.ConsensusFuture, stxns)
-		require.ErrorContains(t, err, "more than the available size pool")
+		require.NoError(t, err)
+	})
+
+	t.Run("v18: singleton args cannot exceed the absolute limit", func(t *testing.T) {
+		program := makeProgram(v18, 0)
+		args := txntest.MakeLogicSigArgs(int(v18.LogicSigMaxSize) + 1)
+		err := verifyGroupForProtocol(protocol.ConsensusV18, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
+		require.ErrorContains(t, err, "more than the absolute maximum")
+	})
+
+	t.Run("v18: group allowance cannot increase the absolute args limit", func(t *testing.T) {
+		program := makeArgProgram(v18, 0, 1)
+		group := amendTxGroupID([]transactions.SignedTxn{
+			makeLogicSigTxnForReceiver(program, txntest.MakeLogicSigArgs(int(v18.MaxAbsoluteLogicSigArgsSize)+1), basics.Address{1}),
+			makeLogicSigTxnForReceiver(makeProgram(v18, 0), nil, basics.Address{2}),
+		})
+		// The group fits the combined pool, but historically each v18 LogicSig
+		// had to fit in 1000 bytes. Its args cannot borrow the group's allowance.
+		require.Less(t, group[0].Lsig.Len()+group[1].Lsig.Len(), len(group)*int(v18.LogicSigMaxSize))
+		err := verifyGroupForProtocol(protocol.ConsensusV18, group)
+		require.ErrorContains(t, err, "more than the absolute maximum")
+	})
+
+	t.Run("v41: args can exceed the pre-pooling limit using the group pool", func(t *testing.T) {
+		program := makeProgram(v41, 0)
+		stxns := amendTxGroupID([]transactions.SignedTxn{
+			makeLogicSigTxnForReceiver(program, txntest.MakeLogicSigArgs(int(v41.LogicSigMaxSize)+1), basics.Address{1}),
+			makeLogicSigTxnForReceiver(program, nil, basics.Address{2}),
+		})
+		err := verifyGroupForProtocol(protocol.ConsensusV41, stxns)
+		require.NoError(t, err)
+	})
+
+	t.Run("v42: large args still require size pooling", func(t *testing.T) {
+		program := makeArgProgram(v42, 0, 1)
+		args := txntest.MakeLogicSigArgs(int(v42.LogicSigMaxSize) + 1)
+		stxn := makeLogicSigTxn(program, args)
+		// Even an overpayment cannot purchase args before args pricing.
+		stxn.Txn.Fee.Raw = 1_000_000
+		err := verifyGroupForProtocol(protocol.ConsensusV42, []transactions.SignedTxn{stxn})
+		require.ErrorContains(t, err, "more than the available pool")
+
+		group := amendTxGroupID([]transactions.SignedTxn{
+			stxn,
+			makeLogicSigTxnForReceiver(makeProgram(v42, 0), nil, basics.Address{2}),
+		})
+		err = verifyGroupForProtocol(protocol.ConsensusV42, group)
+		require.NoError(t, err)
+	})
+
+	t.Run("vFuture: singleton args at absolute limit", func(t *testing.T) {
+		args := txntest.MakeLogicSigArgs(int(vFuture.MaxAbsoluteLogicSigArgsSize))
+		program := makeArgProgram(vFuture, 0, uint(len(args)))
+		err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
+		require.NoError(t, err)
+	})
+
+	t.Run("vFuture: v1 LogicSig can use large args", func(t *testing.T) {
+		args := txntest.MakeLogicSigArgs(int(vFuture.MaxAbsoluteLogicSigArgsSize))
+		program := makeArgProgram(v18, 0, uint(len(args)))
+		err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
+		require.NoError(t, err)
+	})
+
+	t.Run("vFuture: args above absolute limit", func(t *testing.T) {
+		args := txntest.MakeLogicSigArgs(int(vFuture.MaxAbsoluteLogicSigArgsSize) + 1)
+		program := makeArgProgram(vFuture, 0, uint(len(args)))
+		err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
+		require.ErrorContains(t, err, "more than the absolute maximum")
+	})
+
+	for _, test := range []struct {
+		name  string
+		extra int
+	}{
+		{"vFuture: salted-key args at absolute limit", 0},
+		{"vFuture: salted-key args above absolute limit", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := txntest.MakeLogicSigArgs(int(vFuture.MaxAbsoluteLogicSigArgsSize) + test.extra)
+			program := makeArgProgram(vFuture, 0, uint(len(args)))
+			stxn := makeSaltedLogicSigTxnWithProgram(t, program, args)
+			err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{stxn})
+			if test.extra == 0 {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "more than the absolute maximum")
+				requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+			}
+		})
+	}
+
+	t.Run("vFuture: every group member can use the absolute args limit", func(t *testing.T) {
+		args := txntest.MakeLogicSigArgs(int(vFuture.MaxAbsoluteLogicSigArgsSize))
+		program := makeArgProgram(vFuture, 0, uint(len(args)))
+		group := make([]transactions.SignedTxn, vFuture.MaxTxGroupSize)
+		for i := range group {
+			group[i] = makeLogicSigTxnForReceiver(program, args, basics.Address{byte(i + 1)})
+		}
+		err := verifyGroupForProtocol(protocol.ConsensusFuture, amendTxGroupID(group))
+		require.NoError(t, err)
+	})
+
+	t.Run("vFuture: large args must still be read", func(t *testing.T) {
+		program := makeProgram(vFuture, 0)
+		args := txntest.MakeLogicSigArgs(int(vFuture.LogicSigMaxSize) + 1)
+		err := verifyGroupForProtocol(protocol.ConsensusFuture, []transactions.SignedTxn{makeLogicSigTxn(program, args)})
+		require.ErrorContains(t, err, "was not accessed")
 	})
 
 	t.Run("vFuture: program bytes can exceed legacy group size pool", func(t *testing.T) {
@@ -2444,15 +2572,15 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 	t.Run("MultisigToSingleSig", func(t *testing.T) {
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 		require.NoError(t, err)
 
 		// Sign in multisig context
-		var msig crypto.MultisigSig
+		var msig transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			msig, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secrets[0])
 		} else { // v40: use Program directly
-			msig, err = crypto.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secrets[0])
 		}
 		require.NoError(t, err)
 
@@ -2477,13 +2605,13 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 		// Create multisig with same key
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 		require.NoError(t, err)
 
 		// Try to use single sig in multisig
 		stxn := makeTestTxn(basics.Address(msigAddr))
-		msigWithSingleSig := crypto.MultisigSig{Version: 1, Threshold: 1,
-			Subsigs: []crypto.MultisigSubsig{{Key: secrets[0].SignatureVerifier, Sig: singleSig}},
+		msigWithSingleSig := transactions.MultisigSig{Version: 1, Threshold: 1,
+			Subsigs: []transactions.MultisigSubsig{{Key: secrets[0].SignatureVerifier, Sig: singleSig}},
 		}
 
 		if useLMsig { // >=v41: use LMsig field
@@ -2502,29 +2630,29 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		pks1 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier, secrets[2].SignatureVerifier}
 		pks2 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
 
-		msigAddr1, err := crypto.MultisigAddrGen(1, 2, pks1)
+		msigAddr1, err := transactions.MultisigAddrGen(1, 2, pks1)
 		require.NoError(t, err)
-		msigAddr2, err := crypto.MultisigAddrGen(1, 2, pks2)
+		msigAddr2, err := transactions.MultisigAddrGen(1, 2, pks2)
 		require.NoError(t, err)
 
 		// Sign for each multisig
-		var sig1, sig2 crypto.MultisigSig
+		var sig1, sig2 transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			sig1, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr1, Program: program}, msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr1, Program: program}, msigAddr1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr2, Program: program}, msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr2, Program: program}, msigAddr2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		} else { // v40: use Program directly
-			sig1, err = crypto.MultisigSign(logic.Program(program), msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.Program(program), msigAddr1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = crypto.MultisigSign(logic.Program(program), msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.Program(program), msigAddr2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		}
 
 		// Try to mix signatures from different multisigs
 		stxn := makeTestTxn(basics.Address(msigAddr2))
-		mixedMsig := crypto.MultisigSig{Version: 1, Threshold: 2,
-			Subsigs: []crypto.MultisigSubsig{
+		mixedMsig := transactions.MultisigSig{Version: 1, Threshold: 2,
+			Subsigs: []transactions.MultisigSubsig{
 				{Key: secrets[0].SignatureVerifier, Sig: sig1.Subsigs[0].Sig}, // from msigAddr1
 				{Key: secrets[1].SignatureVerifier, Sig: sig2.Subsigs[1].Sig}, // from msigAddr2
 			},
@@ -2548,16 +2676,16 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		}
 
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
-		msigAddr, err := crypto.MultisigAddrGen(1, 2, pks)
+		msigAddr, err := transactions.MultisigAddrGen(1, 2, pks)
 		require.NoError(t, err)
 
 		// Sign with address binding
-		sig1, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[0])
+		sig1, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[0])
 		require.NoError(t, err)
-		sig2, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[1])
+		sig2, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[1])
 		require.NoError(t, err)
 
-		msig, err := crypto.MultisigAssemble([]crypto.MultisigSig{sig1, sig2})
+		msig, err := transactions.MultisigAssemble([]transactions.MultisigSig{sig1, sig2})
 		require.NoError(t, err)
 
 		// Create a transaction
@@ -2602,14 +2730,14 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 	secret := crypto.GenerateSignatureSecrets(seed)
 	pks := []crypto.PublicKey{secret.SignatureVerifier}
 
-	msigAddr, err := crypto.MultisigAddrGen(1, 1, pks)
+	msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
 	require.NoError(t, err)
 
 	// Sign with both methods
-	msig, err := crypto.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secret)
+	msig, err := transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
-	lmsig, err := crypto.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secret)
+	lmsig, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
 	// Create test transaction

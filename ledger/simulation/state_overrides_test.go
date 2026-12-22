@@ -1321,6 +1321,102 @@ func TestStateOverrideCreateAsset(t *testing.T) {
 	require.False(t, exists)
 }
 
+// TestStateOverrideCreatablesAboveTxnCounter checks that evaluation finds overridden resources
+// whose IDs are too high to have been assigned by a block.
+func TestStateOverrideCreatablesAboveTxnCounter(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	user := env.Accounts[1]
+	txnCounter := env.TxnInfo.LatestHeader.TxnCounter
+	aidx := basics.AppIndex(txnCounter + 1_000_000)
+	assetID := basics.AssetIndex(txnCounter + 2_000_000)
+
+	// Check global state, the sender's local state, and the sender's asset holding
+	program := assemble(t, fmt.Sprintf(`#pragma version 8
+byte "g"; app_global_get; int 1; ==; assert
+txn Sender; byte "l"; app_local_get; int 2; ==; assert
+txn Sender; int %d; asset_holding_get AssetBalance; assert; int 3; ==`, assetID))
+	txn := env.TxnInfo.NewTxn(txntest.Txn{
+		Type:          protocol.ApplicationCallTx,
+		Sender:        user.Addr,
+		ApplicationID: aidx,
+		ForeignAssets: []basics.AssetIndex{assetID},
+	}).Txn().Sign(user.Sk)
+
+	total, amount := uint64(1_000), uint64(3)
+	schema := basics.StateSchema{NumUint: 1}
+	result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+		TxnGroups: [][]transactions.SignedTxn{{txn}},
+		StateOverrides: simulation.StateOverrides{
+			Accounts: map[basics.Address]simulation.AccountOverride{
+				user.Addr: {
+					Assets: map[basics.AssetIndex]simulation.AssetHoldingOverride{assetID: {Amount: &amount}},
+					Apps:   map[basics.AppIndex]simulation.AppLocalStateOverride{aidx: {}},
+				},
+			},
+			Assets: map[basics.AssetIndex]simulation.AssetOverride{
+				assetID: {Creator: creator.Addr, Total: &total},
+			},
+			Apps: map[basics.AppIndex]simulation.AppOverride{
+				aidx: {
+					Creator:           creator.Addr,
+					ApprovalProgram:   program,
+					ClearStateProgram: program,
+					GlobalStateSchema: &schema,
+					LocalStateSchema:  &schema,
+					GlobalDelta:       basics.StateDelta{"g": setUint(1)},
+					LocalDeltas:       map[basics.Address]basics.StateDelta{user.Addr: {"l": setUint(2)}},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Empty(t, result.TxnGroups[0].FailureMessage)
+}
+
+// TestStateOverrideFutureAppAccountHolding checks that evaluation finds an overridden asset holding
+// of the account of an app that is created during simulation.
+func TestStateOverrideFutureAppAccountHolding(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	creator := env.Accounts[0]
+	assetID := env.CreateAsset(creator.Addr, basics.AssetParams{Total: 1_000})
+	// The simulated transaction creates the app, which is assigned the next ID
+	newApp := basics.AppIndex(env.TxnInfo.LatestHeader.TxnCounter + 1)
+
+	program := fmt.Sprintf(`#pragma version 8
+global CurrentApplicationID; int %d; ==; assert
+global CurrentApplicationAddress; int %d; asset_holding_get AssetBalance; assert; int 5; ==`, newApp, assetID)
+	txn := env.TxnInfo.NewTxn(txntest.Txn{
+		Type:              protocol.ApplicationCallTx,
+		Sender:            creator.Addr,
+		ApprovalProgram:   program,
+		ClearStateProgram: "#pragma version 8\nint 1",
+		ForeignAssets:     []basics.AssetIndex{assetID},
+	}).Txn().Sign(creator.Sk)
+
+	amount := uint64(5)
+	result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+		TxnGroups: [][]transactions.SignedTxn{{txn}},
+		StateOverrides: simulation.StateOverrides{
+			Accounts: map[basics.Address]simulation.AccountOverride{
+				newApp.Address(): {Assets: map[basics.AssetIndex]simulation.AssetHoldingOverride{assetID: {Amount: &amount}}},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Empty(t, result.TxnGroups[0].FailureMessage)
+}
+
 func TestStateOverrideAssetValidation(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

@@ -230,14 +230,20 @@ type ConsensusParams struct {
 	// 0 for no support, otherwise highest version supported
 	LogicSigVersion uint64
 
-	// LogicSigMaxSize is the legacy LogicSig size unit used for the per-LogicSig
-	// args allowance and to compute group size pools and free program-byte
-	// allowance.
+	// LogicSigMaxSize is the legacy per-LogicSig size limit and each transaction's
+	// contribution to the group's size allowance. Before transaction size pricing,
+	// program and argument bytes share one pool; with pricing, each has a separate
+	// allowance of len(group) * LogicSigMaxSize.
 	LogicSigMaxSize uint64
 
 	// MaxAbsoluteLogicSigProgramSize is the absolute maximum size of a LogicSig
 	// program.
 	MaxAbsoluteLogicSigProgramSize uint64
+
+	// MaxAbsoluteLogicSigArgsSize is the absolute maximum total size of the
+	// arguments carried by one LogicSig, including an ls-scheme SaltedKeySig.
+	// It counts decoded argument bytes, excluding encoding overhead.
+	MaxAbsoluteLogicSigArgsSize uint64
 
 	// sum of estimated op cost must be less than this
 	LogicSigMaxCost uint64
@@ -253,6 +259,9 @@ type ConsensusParams struct {
 
 	// EnforceAuthAddrSenderDiff requires that AuthAddr must be empty or different from Sender
 	EnforceAuthAddrSenderDiff bool
+
+	// DisallowFeeSinkSender prohibits FeeSink as Sender for all transaction types.
+	DisallowFeeSinkSender bool
 
 	// application support
 	Application bool
@@ -623,18 +632,49 @@ type ConsensusParams struct {
 	// ed scheme's salted-address profile.
 	EnableSigSchemeEd25519 bool
 
+	// EnableSigSchemeMLDSA44 enables ML-DSA-44 transaction authorization for
+	// the m4 scheme.
+	EnableSigSchemeMLDSA44 bool
+
+	// EnableSigSchemeMLDSA65 enables ML-DSA-65 transaction authorization for
+	// the m6 scheme.
+	EnableSigSchemeMLDSA65 bool
+
+	// EnableSigSchemeMLDSA87 enables ML-DSA-87 transaction authorization for
+	// the m8 scheme.
+	EnableSigSchemeMLDSA87 bool
+
+	// EnableSigSchemeSecp256k1 enables ECDSA secp256k1 transaction
+	// authorization for the k1 scheme.
+	EnableSigSchemeSecp256k1 bool
+
+	// EnableSigSchemeSecp256r1 enables ECDSA secp256r1 transaction
+	// authorization for the r1 scheme.
+	EnableSigSchemeSecp256r1 bool
+
 	// EnableSigSchemeLogicSig enables transaction authorization by a LogicSig
 	// carried in a SaltedKeySig under the ls scheme, whose address commits to the
 	// program and a salt. Unlike the LogicSig in SignedTxn.Lsig, such an account
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// SigCostVersion selects the signature verification budget table.
+	// Zero keeps Falcon-1024's fixed surcharge of two minimum fees.
+	// Later versions charge for signature bytes and verification separately.
+	SigCostVersion uint64
+
+	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
+	// unit of verification budget above one plain Ed25519 signature.
+	// A zero rate leaves the signature byte charge intact.
+	PerSigOpBudgetSurcharge basics.Micros
+
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
 	// not read: nothing above the highest index it read, and nothing unread
 	// below that index unless it is empty. Args are covered by no signature, and
 	// are part of neither the transaction ID nor the group hash, so without this
 	// rule a third party can append bytes to a transaction in flight, and the
-	// program has no way to detect it.
+	// program has no way to detect it. This also enables purchasing argument
+	// bytes beyond the group's allowance through the per-byte surcharge.
 	RequireLogicSigArgAccess bool
 
 	// CloseRequiresBaseMinBalance allows an account to be closed only if its
@@ -644,6 +684,13 @@ type ConsensusParams struct {
 	// for global state and extra pages of apps it neither created nor opted
 	// into.
 	CloseRequiresBaseMinBalance bool
+
+	// DiscardFailedInnerClearStateDelta empties the EvalDelta of an inner
+	// ClearState call whose ClearStateProgram fails or rejects, as it always
+	// has been for a top-level call. Without it, the inner transaction's
+	// ApplyData keeps the state changes and logs the program noted before
+	// failing, though none of them took effect.
+	DiscardFailedInnerClearStateDelta bool
 }
 
 // ProposerPayoutRules puts several related consensus parameters in one place. The same
@@ -694,6 +741,12 @@ type ProposerPayoutRules struct {
 	// the account address. An online account will be challenged about once
 	// every interval*2^bits rounds.
 	ChallengeBits int
+
+	// SuspendIneligible makes every online account subject to suspension for
+	// absenteeism or a failed challenge, and lets a challenged account
+	// heartbeat without a fee, whether or not it is IncentiveEligible. Without
+	// it, only IncentiveEligible accounts are.
+	SuspendIneligible bool
 }
 
 // BonusPlan describes how the "extra" proposer payouts are to be made.  It
@@ -739,6 +792,15 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// MaxSigCostVersion is the highest signature cost table this node supports.
+const MaxSigCostVersion = 1
+
+// SigCostPricingEnabled reports whether the protocol uses resource-based
+// signature pricing.
+func (proto ConsensusParams) SigCostPricingEnabled() bool {
+	return proto.SigCostVersion != 0
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -814,6 +876,7 @@ func checkSetAllocBounds(p ConsensusParams) {
 	checkSetMax(p.MaxAppProgramLen, &bounds.MaxAppProgramLen)
 	checkSetMax((int(p.LogicSigMaxSize) * p.MaxTxGroupSize), &bounds.MaxLogicSigMaxSize)
 	checkSetMax(int(p.MaxAbsoluteLogicSigProgramSize), &bounds.MaxLogicSigMaxSize)
+	checkSetMax(int(p.MaxAbsoluteLogicSigArgsSize), &bounds.MaxLogicSigMaxSize)
 	checkSetMax(p.MaxAbsoluteTxnNoteBytes, &bounds.MaxTxnNoteBytes)
 	checkSetMax(p.MaxTxGroupSize, &bounds.MaxTxGroupSize)
 	// MaxBytesKeyValueLen is max of MaxAppKeyLen and MaxAppBytesValueLen
@@ -1064,6 +1127,7 @@ func initConsensusProtocols() {
 	v18.LogicSigVersion = 1
 	v18.LogicSigMaxSize = 1000
 	v18.MaxAbsoluteLogicSigProgramSize = 1000
+	v18.MaxAbsoluteLogicSigArgsSize = 1000
 	v18.LogicSigMaxCost = 20000
 	v18.LogicSigMsig = true
 	v18.MaxAssetsPerAccount = 1000
@@ -1486,6 +1550,7 @@ func initConsensusProtocols() {
 
 	v40.LogicSigVersion = 11
 	v40.MaxAbsoluteLogicSigProgramSize = 16000
+	v40.MaxAbsoluteLogicSigArgsSize = 16000
 
 	v40.Payouts.Enabled = true
 	v40.Payouts.Percent = 50
@@ -1579,8 +1644,23 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeEd25519 = true
 	vFuture.RequireLogicSigArgAccess = true
 	vFuture.AllowGroupedHeartbeats = true
+	vFuture.DisallowFeeSinkSender = true
+	vFuture.Payouts.SuspendIneligible = true
 
 	vFuture.EnableSigSchemeLogicSig = true
+	vFuture.DiscardFailedInnerClearStateDelta = true
+
+	vFuture.EnableSigSchemeMLDSA44 = true
+	vFuture.EnableSigSchemeMLDSA65 = true
+	vFuture.EnableSigSchemeMLDSA87 = true
+
+	vFuture.EnableSigSchemeSecp256k1 = true
+	vFuture.EnableSigSchemeSecp256r1 = true
+
+	vFuture.SigCostVersion = 1
+	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
+	// LogicSigMaxCost, so 20000 units cost one min fee.
+	vFuture.PerSigOpBudgetSurcharge = 50
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 

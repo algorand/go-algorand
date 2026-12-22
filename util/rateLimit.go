@@ -98,6 +98,15 @@ func (q capacityQueue) blockingConsume() {
 	<-q
 }
 
+func (q capacityQueue) nonBlockingConsume() bool {
+	select {
+	case <-q:
+		return true
+	default:
+		return false
+	}
+}
+
 func (q capacityQueue) consume(cm CongestionManager) (ErlCapacityGuard, error) {
 	select {
 	case <-q:
@@ -190,11 +199,12 @@ func (erl *ElasticRateLimiter) ConsumeCapacity(c ErlClient) (*ErlCapacityGuard, 
 		if err != nil {
 			return nil, isCMEnabled, err
 		}
+		// openReservation has taken the capacity this call consumes. A client that is
+		// already closed runs the OnClose callback at once, and the routine draining the
+		// closed reservation cannot take that capacity.
+
 		// if the client has been given a new reservation, make sure it cleans up OnClose
 		c.OnClose(func() { erl.closeReservation(c) })
-
-		// if this reservation is newly created, directly (blocking) take a capacity
-		q.blockingConsume()
 		return &ErlCapacityGuard{cq: q, cm: erl.cm}, isCMEnabled, nil
 	}
 
@@ -231,7 +241,11 @@ func (erl *ElasticRateLimiter) ConsumeCapacity(c ErlClient) (*ErlCapacityGuard, 
 }
 
 // openReservation creates an entry in the ElasticRateLimiter's reservedCapacity map,
-// and optimistically transfers capacity from the sharedCapacity to the reservedCapacity
+// and transfers capacity from the sharedCapacity to the reservedCapacity: what sharedCapacity
+// has before it returns, and the rest as it is released.
+// It takes the unit the caller consumes from sharedCapacity right away, and fails if
+// sharedCapacity is empty, so that the caller does not wait for capacity held by other guards.
+// The caller's guard releases that unit to the returned queue.
 func (erl *ElasticRateLimiter) openReservation(c ErlClient) (capacityQueue, error) {
 	erl.clientLock.Lock()
 	defer erl.clientLock.Unlock()
@@ -243,17 +257,31 @@ func (erl *ElasticRateLimiter) openReservation(c ErlClient) (capacityQueue, erro
 	if erl.CapacityPerReservation > remaining {
 		return capacityQueue(nil), fmt.Errorf("not enough capacity to reserve for client: %d remaining, %d requested", remaining, erl.CapacityPerReservation)
 	}
+	select {
+	case <-erl.sharedCapacity:
+	default:
+		return capacityQueue(nil), errFailedConsume
+	}
 	// make capacity for the provided client
 	q := capacityQueue(make(chan capacity, erl.CapacityPerReservation))
 	erl.capacityByClient[c] = q
-	// create a thread to drain the capacity from sharedCapacity in a blocking way
-	// and move it to the reservation, also in a blocking way
-	go func() {
-		for i := 0; i < erl.CapacityPerReservation; i++ {
-			erl.sharedCapacity.blockingConsume()
-			q.blockingRelease()
-		}
-	}()
+	// move the capacity that sharedCapacity has now, so that the client's next ConsumeCapacity
+	// finds it in the reservation and is not left to the congestion manager and sharedCapacity
+	moved := 1
+	for moved < erl.CapacityPerReservation && erl.sharedCapacity.nonBlockingConsume() {
+		q.blockingRelease()
+		moved++
+	}
+	if moved < erl.CapacityPerReservation {
+		// create a thread to drain the rest of the capacity, which other guards hold, from
+		// sharedCapacity in a blocking way and move it to the reservation, also in a blocking way
+		go func() {
+			for i := moved; i < erl.CapacityPerReservation; i++ {
+				erl.sharedCapacity.blockingConsume()
+				q.blockingRelease()
+			}
+		}()
+	}
 	return q, nil
 }
 

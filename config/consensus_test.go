@@ -28,6 +28,8 @@ func TestConsensusParams(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	for proto, params := range Consensus {
+		require.LessOrEqual(t, params.SigCostVersion, uint64(MaxSigCostVersion), proto)
+
 		// Our implementation of Payset.Commit() assumes that
 		// SupportSignedTxnInBlock implies not PaysetCommitUnsupported.
 		if params.SupportSignedTxnInBlock && params.PaysetCommit == PaysetCommitUnsupported {
@@ -57,6 +59,11 @@ func TestConsensusParams(t *testing.T) {
 		if params.MaxAbsoluteLogicSigProgramSize < params.LogicSigMaxSize {
 			t.Errorf("Protocol %s: MaxAbsoluteLogicSigProgramSize is smaller than LogicSigMaxSize", proto)
 		}
+		if params.RequireLogicSigArgAccess {
+			require.True(t, params.TxnSizePricingEnabled(), "Protocol %s: priced LogicSig args require transaction size pricing", proto)
+		}
+
+		require.GreaterOrEqual(t, params.MaxAbsoluteLogicSigArgsSize, params.LogicSigMaxSize, "Protocol %s", proto)
 	}
 }
 

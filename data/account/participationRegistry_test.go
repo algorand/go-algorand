@@ -30,6 +30,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -384,6 +385,48 @@ func TestParticipation_Register(t *testing.T) {
 	a.NoError(err)
 	verifyEffectiveRound(p.ID(), 500000, 2499999)
 	verifyEffectiveRound(p2.ID(), 2500000, int(p2.LastValid))
+}
+
+// TestParticipation_RegisterActiveDoesNotWaitForWriteQueue checks that
+// registering an already active key, as node.VotingKeys does every round,
+// returns while another producer holds writeQueueMutex.
+func TestParticipation_RegisterActiveDoesNotWaitForWriteQueue(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	id := ParticipationID{1}
+	record := ParticipationRecord{
+		ParticipationID: id,
+		FirstValid:      1,
+		LastValid:       20,
+		EffectiveFirst:  5,
+		EffectiveLast:   20,
+	}
+	registry := &participationDB{
+		cache:      map[ParticipationID]ParticipationRecord{id: record},
+		writeQueue: make(chan opRequest, 1),
+	}
+
+	// Model a producer holding writeQueueMutex while waiting for capacity.
+	registry.writeQueue <- opRequest{}
+	registry.writeQueueMutex.Lock()
+	unlock := sync.OnceFunc(registry.writeQueueMutex.Unlock)
+	defer unlock()
+
+	registered := make(chan error, 1)
+	go func() {
+		registered <- registry.Register(id, 5)
+	}()
+	select {
+	case err := <-registered:
+		require.NoError(t, err)
+	case <-time.After(defaultTimeout):
+		// Release the mutex so a blocked Register can finish before the test fails.
+		unlock()
+		<-registered
+		t.Fatal("Register waited for the producer mutex despite an already-active key")
+	}
+	require.Len(t, registry.writeQueue, 1)
+	require.Equal(t, record, registry.cache[id])
 }
 
 // Test error when registering a non-existing participation ID.
@@ -1068,6 +1111,266 @@ func (k keypairs) findPairForSpecificRound(round uint64) merklesignature.KeyRoun
 		}
 	}
 	return merklesignature.KeyRoundPair{}
+}
+
+func TestDeleteStateProofKeysDoesNotHoldCacheLockWhenWriteQueueIsFull(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// Use a real-time timeout because a blocked mutex does not advance synctest time.
+	timer := time.NewTimer(defaultTimeout)
+	defer timer.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		id := ParticipationID{1}
+		registry := &participationDB{
+			cache:      map[ParticipationID]ParticipationRecord{id: {ParticipationID: id}},
+			writeQueue: make(chan opRequest, 1),
+		}
+		registry.writeQueue <- opRequest{}
+
+		deleteDone := make(chan error, 1)
+		go func() {
+			deleteDone <- registry.DeleteStateProofKeys(id, 4)
+		}()
+		synctest.Wait()
+		select {
+		case err := <-deleteDone:
+			t.Fatalf("DeleteStateProofKeys returned before queue capacity was available: %v", err)
+		default:
+		}
+
+		readDone := make(chan struct{})
+		go func() {
+			registry.GetAll()
+			close(readDone)
+		}()
+		readBlocked := false
+		select {
+		case <-readDone:
+		case <-timer.C:
+			readBlocked = true
+		}
+
+		// Release the producer even if the read was blocked.
+		<-registry.writeQueue
+		require.NoError(t, <-deleteDone)
+		require.False(t, readBlocked, "GetAll blocked while DeleteStateProofKeys waited for queue capacity")
+	})
+}
+
+// blockedWriteOp holds the write thread until proceed is closed, then takes
+// registry.mutex as flushOp.apply and registerOp.apply do.
+type blockedWriteOp struct {
+	started chan struct{}
+	proceed chan struct{}
+}
+
+func (op *blockedWriteOp) apply(registry *participationDB) error {
+	close(op.started)
+	<-op.proceed
+	registry.mutex.Lock()
+	registry.mutex.Unlock()
+	return nil
+}
+
+type noopWriteOp struct{}
+
+func (noopWriteOp) apply(*participationDB) error {
+	return nil
+}
+
+// TestParticipationWriteQueueFull blocks each producer on a full writeQueue
+// while the write thread is inside an operation that goes on to take
+// registry.mutex. A producer holding registry.mutex across its send would
+// stop every reader, and then the write thread.
+func TestParticipationWriteQueueFull(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusCurrentVersion]
+	first := makeTestParticipationWithLifetime(require.New(t), 1, 0, 20, 3, 4)
+	second := makeTestParticipationWithLifetime(require.New(t), 2, 0, 20, 3, 4)
+
+	tests := []struct {
+		name string
+		call func(registry *participationDB) error
+		// applied runs once the producer has returned and its write is flushed.
+		applied func(a *require.Assertions, registry *participationDB)
+	}{
+		{
+			name: "Insert",
+			call: func(registry *participationDB) error {
+				_, err := registry.Insert(second)
+				return err
+			},
+			applied: func(a *require.Assertions, registry *participationDB) {
+				a.False(registry.Get(second.ID()).IsZero())
+			},
+		},
+		{
+			name: "AppendKeys",
+			call: func(registry *participationDB) error {
+				return registry.AppendKeys(first.ID(), first.StateProofSecrets.GetAllKeys())
+			},
+		},
+		{
+			name: "Delete",
+			call: func(registry *participationDB) error {
+				return registry.Delete(first.ID())
+			},
+			applied: func(a *require.Assertions, registry *participationDB) {
+				a.True(registry.Get(first.ID()).IsZero())
+			},
+		},
+		{
+			name: "DeleteExpired",
+			call: func(registry *participationDB) error {
+				return registry.DeleteExpired(first.LastValid+1, proto)
+			},
+			applied: func(a *require.Assertions, registry *participationDB) {
+				a.True(registry.Get(first.ID()).IsZero())
+			},
+		},
+		{
+			name: "DeleteStateProofKeys",
+			call: func(registry *participationDB) error {
+				return registry.DeleteStateProofKeys(first.ID(), 4)
+			},
+		},
+		{
+			name: "Register",
+			call: func(registry *participationDB) error {
+				return registry.Register(first.ID(), 1)
+			},
+			applied: func(a *require.Assertions, registry *participationDB) {
+				a.EqualValues(1, registry.Get(first.ID()).EffectiveFirst)
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// A goroutine waiting for a mutex does not advance synctest's
+			// clock, so the failure deadline is a timer from outside the bubble.
+			deadline := time.NewTimer(defaultTimeout)
+			defer deadline.Stop()
+			synctest.Test(t, func(t *testing.T) {
+				a := require.New(t)
+				registry, dbfile := getRegistry(t)
+				defer registryCloseTest(t, registry, dbfile)
+
+				_, err := registry.Insert(first)
+				a.NoError(err)
+				a.NoError(registry.Flush(defaultTimeout))
+
+				// Hold the write thread inside an operation and fill the
+				// queue behind it, so the next send blocks.
+				started := make(chan struct{})
+				proceed := make(chan struct{})
+				registry.writeQueue <- makeOpRequest(&blockedWriteOp{started: started, proceed: proceed})
+				<-started
+				for range cap(registry.writeQueue) {
+					registry.writeQueue <- makeOpRequest(noopWriteOp{})
+				}
+
+				release := sync.OnceFunc(func() { close(proceed) })
+				called := make(chan error, 1)
+				returned := false
+				defer func() {
+					if !returned {
+						// A producer holding registry.mutex across its send
+						// keeps the write thread from draining the queue.
+						// Take one operation off the queue so the producer
+						// can return before Close closes writeQueue under it.
+						<-registry.writeQueue
+						<-called
+					}
+					release()
+				}()
+				go func() {
+					called <- test.call(registry)
+				}()
+
+				// With the write thread held and the queue full, the producer
+				// has reached its send when Wait returns.
+				synctest.Wait()
+				select {
+				case err = <-called:
+					returned = true
+					t.Fatalf("%s returned with a full write queue: %v", test.name, err)
+				default:
+				}
+
+				read := make(chan struct{})
+				go func() {
+					registry.GetAll()
+					close(read)
+				}()
+				select {
+				case <-read:
+				case <-deadline.C:
+					t.Fatalf("GetAll blocked while %s waited for room in the write queue", test.name)
+				}
+
+				// The write thread takes registry.mutex and drains the
+				// queue, which lets the producer finish.
+				release()
+				select {
+				case err = <-called:
+					returned = true
+					a.NoError(err)
+				case <-deadline.C:
+					t.Fatalf("%s did not return after the write thread drained the queue", test.name)
+				}
+				a.NoError(registry.Flush(defaultTimeout))
+				if test.applied != nil {
+					test.applied(a, registry)
+				}
+			})
+		})
+	}
+}
+
+// TestParticipationFlushWaitsForProducer checks that Flush does not queue its
+// flushOp while a producer holds writeQueueMutex. Register sends its
+// registerOp before it merges the registration window into the cache, and
+// Insert adds its record to the cache before it sends its insertOp; a flushOp
+// queued in between would be applied to a cache and a store that disagree.
+func TestParticipationFlushWaitsForProducer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	a := require.New(t)
+
+	// No write thread runs, so a queued flushOp stays in writeQueue where
+	// the test can see it.
+	registry := &participationDB{writeQueue: make(chan opRequest, 1)}
+
+	// Stand in for a producer between its send and its cache update.
+	registry.writeQueueMutex.Lock()
+	unlock := sync.OnceFunc(registry.writeQueueMutex.Unlock)
+	defer unlock()
+
+	flushed := make(chan error, 1)
+	go func() {
+		flushed <- registry.Flush(defaultTimeout)
+	}()
+
+	a.Never(func() bool { return len(registry.writeQueue) > 0 }, 100*time.Millisecond, time.Millisecond,
+		"Flush queued its flushOp while a producer held writeQueueMutex")
+
+	// Once the producer is done, Flush queues its flushOp and returns the
+	// write thread's answer.
+	unlock()
+	select {
+	case request := <-registry.writeQueue:
+		a.IsType(&flushOp{}, request.operation)
+		request.errChannel <- nil
+	case <-time.After(defaultTimeout):
+		a.Fail("Flush did not queue its flushOp after the producer released writeQueueMutex")
+	}
+	select {
+	case err := <-flushed:
+		a.NoError(err)
+	case <-time.After(defaultTimeout):
+		a.Fail("Flush did not return")
+	}
 }
 
 func TestDeleteStateProofKeys(t *testing.T) {

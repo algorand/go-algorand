@@ -23,9 +23,11 @@ import (
 
 // A vote is made up of 14 values, some of which are optional.
 // The required values are: cred.pf, r.rnd, r.snd, sig.p, sig.p1s, sig.p2,
-// sig.p2s, sig.s (sig.ps is always zero).
+// sig.p2s, sig.s.
 // The remaining 6 optional values are either present or omitted, and their
 // presence is indicated in a 1-byte bitmask in the header.
+//
+// sig.ps is always zero and omitted.
 const (
 	bitPer    uint8 = 1 << iota // r.per
 	bitDig                      // r.prop.dig
@@ -219,9 +221,9 @@ func (d *StatelessDecoder) proposalValueMapSize(mask uint8) uint8 {
 // to be uncompressed msgpack data from a peer claiming vpack support.
 var ErrLikelyUncompressed = fmt.Errorf("data appears to be uncompressed msgpack")
 
-// isLikelyUncompressedMsgpack checks if the source data looks like an uncompressed
+// IsLikelyUncompressedMsgpack checks if the source data looks like an uncompressed
 // msgpack vote that was mistakenly treated as vpack-compressed.
-func isLikelyUncompressedMsgpack(src []byte) bool {
+func IsLikelyUncompressedMsgpack(src []byte) bool {
 	// uncompressed msgpack votes start with 0x83 (fixmap marker with 3 elements: cred, r, sig),
 	// followed by 0xa4 (fixstr marker of length 4), then "cred"
 	return len(src) > 5 && src[0] == 0x83 && src[1] == 0xa4 &&
@@ -232,7 +234,7 @@ func isLikelyUncompressedMsgpack(src []byte) bool {
 // To re-use dst, run like: dst = dec.DecompressVote(dst[:0], src)
 func (d *StatelessDecoder) DecompressVote(dst, src []byte) ([]byte, error) {
 	result, err := d.decompressVote(dst, src)
-	if err != nil && isLikelyUncompressedMsgpack(src) {
+	if err != nil && IsLikelyUncompressedMsgpack(src) {
 		return nil, fmt.Errorf("%w: %v", ErrLikelyUncompressed, err)
 	}
 	return result, err
@@ -322,12 +324,9 @@ func (d *StatelessDecoder) decompressVote(dst, src []byte) ([]byte, error) {
 		}
 	}
 
-	// crypto.OneTimeSignature does not use omitempty; all fields are required
-	// and always present.
-
-	// sig: fixmap(6) { p, p1s, p2, p2s, ps, s }
+	// sig: fixmap(5) { p, p1s, p2, p2s, s }; sig.ps is always zero and omitted
 	d.dst = append(d.dst, msgpFixstrSig...)
-	d.dst = append(d.dst, msgpFixMapMask|6)
+	d.dst = append(d.dst, msgpFixMapMask|5)
 	// sig.p
 	if err := d.bin32(msgpFixstrP); err != nil {
 		return nil, err
@@ -344,10 +343,6 @@ func (d *StatelessDecoder) decompressVote(dst, src []byte) ([]byte, error) {
 	if err := d.bin64(msgpFixstrP2s); err != nil {
 		return nil, err
 	}
-	// sig.ps is always zero
-	d.dst = append(d.dst, msgpFixstrPs...)
-	d.dst = append(d.dst, msgpBin8Len64...)
-	d.dst = append(d.dst, make([]byte, 64)...)
 	// sig.s
 	if err := d.bin64(msgpFixstrS); err != nil {
 		return nil, err
