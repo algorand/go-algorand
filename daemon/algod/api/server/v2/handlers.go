@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,12 +33,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 	"golang.org/x/sync/semaphore"
 
 	"github.com/algorand/avm-abi/apps"
 	"github.com/algorand/go-codec/codec"
+	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/agreement"
 	"github.com/algorand/go-algorand/catchup"
@@ -1539,6 +1544,7 @@ type PreEncodedSimulateRequest struct {
 	ExtraOpcodeBudget     int                                         `codec:"extra-opcode-budget,omitempty"`
 	ExecTraceConfig       simulation.ExecTraceConfig                  `codec:"exec-trace-config,omitempty"`
 	FixSigners            bool                                        `codec:"fix-signers,omitempty"`
+	StateOverrides        *model.SimulateStateOverrides               `codec:"state-overrides,omitempty"`
 }
 
 // simulateRequestJSONGroup keeps each transaction as raw JSON, so that
@@ -1549,13 +1555,271 @@ type simulateRequestJSONGroup struct {
 
 type simulateRequestJSON struct {
 	PreEncodedSimulateRequest
-	TxnGroups []simulateRequestJSONGroup `codec:"txn-groups"`
+	TxnGroups      []simulateRequestJSONGroup `codec:"txn-groups"`
+	StateOverrides codec.Raw                  `codec:"state-overrides"`
+}
+
+// stateOverridesHandle has the settings of protocol.CodecHandle, except that RecursiveEmptyCheck is
+// off. With it on, a pointer to a zero value is empty, so it would be omitted.
+var stateOverridesHandle = func() *codec.MsgpackHandle {
+	handle := new(codec.MsgpackHandle)
+	handle.ErrorIfNoField = true
+	handle.ErrorIfNoArrayExpand = true
+	handle.Canonical = true
+	handle.WriteExt = true
+	handle.PositiveIntUnsigned = true
+	return handle
+}()
+
+// EncodeSimulateRequest returns the msgpack encoding of request. Clients must use it instead of
+// protocol.EncodeReflect, which omits overrides that set a field to its zero value, and so leaves
+// the field unchanged. A pointer to a nil slice is still encoded as nil, which means unchanged; use
+// an empty slice instead.
+func EncodeSimulateRequest(request PreEncodedSimulateRequest) ([]byte, error) {
+	encoded := struct {
+		PreEncodedSimulateRequest
+		StateOverrides codec.Raw `codec:"state-overrides,omitempty"`
+	}{PreEncodedSimulateRequest: request}
+	if request.StateOverrides != nil {
+		var err error
+		encoded.StateOverrides, err = encode(stateOverridesHandle, request.StateOverrides)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return protocol.EncodeReflect(&encoded), nil
+}
+
+// maxStateOverrideEntries is the number of list elements in the largest valid state-overrides
+// object, in which every element is either an item that counts towards
+// simulation.MaxStateOverrides, or a global or local state key.
+const maxStateOverrideEntries = simulation.MaxStateOverrides + simulation.MaxStateOverrideKeys
+
+// maxStateOverridesDepth exceeds the nesting of a valid state-overrides object, whose deepest value
+// is at apps[].local-state-delta[].delta[].value.uint.
+const maxStateOverridesDepth = 16
+
+// maxStateOverrideFields is at least the number of fields of every object in state-overrides.
+const maxStateOverrideFields = 32
+
+var errTooManyStateOverrides = fmt.Errorf("invalid state override: more than %d list entries", maxStateOverrideEntries)
+
+var errRepeatedStateOverrides = errors.New("invalid state override: duplicate key \"state-overrides\"")
+
+// addStateOverrideKey appends key to keys, the preceding keys of the same object. It returns an error
+// if key is a duplicate, since go-codec would decode its value on top of the earlier one, merging
+// list elements that have the same index.
+func addStateOverrideKey(keys []string, key string) ([]string, error) {
+	// Field names are ASCII. go-codec also matches some keys that contain the byte 0xff to a field
+	// with a different name.
+	if strings.ContainsFunc(key, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return nil, fmt.Errorf("invalid state override: unknown key %q", key)
+	}
+	if slices.Contains(keys, key) {
+		return nil, fmt.Errorf("invalid state override: duplicate key %q", key)
+	}
+	if len(keys) == maxStateOverrideFields {
+		return nil, fmt.Errorf("invalid state override: object has more than %d keys", maxStateOverrideFields)
+	}
+	return append(keys, key), nil
+}
+
+// checkMsgpackStateOverrides returns an error if the lists in the msgpack object at the start of
+// data have more elements than *remaining, which it decreases by their number, or if
+// addStateOverrideKey rejects a map key. It returns the bytes that follow the object. Map keys must be
+// strings, since the decoder would otherwise accept a map in place of a list.
+func checkMsgpackStateOverrides(data []byte, remaining *int, depth int) ([]byte, error) {
+	if depth == 0 {
+		return nil, msgp.ErrMaxDepthExceeded{}
+	}
+	var size int
+	var err error
+	kind := msgp.NextType(data)
+	switch kind {
+	case msgp.ArrayType:
+		size, _, data, err = msgp.ReadArrayHeaderBytes(data)
+		if size > *remaining {
+			return nil, errTooManyStateOverrides
+		}
+		*remaining -= size
+	case msgp.MapType:
+		size, _, data, err = msgp.ReadMapHeaderBytes(data)
+	default:
+		return msgp.Skip(data)
+	}
+	var keys []string
+	for ; err == nil && size > 0; size-- {
+		if kind == msgp.MapType {
+			// ReadStringZC also accepts nil, which the decoder would take for a list element
+			if msgp.IsNil(data) {
+				return nil, errors.New("invalid state override: nil map key")
+			}
+			var key []byte
+			if key, data, err = msgp.ReadStringZC(data); err != nil {
+				return nil, err
+			}
+			if keys, err = addStateOverrideKey(keys, string(key)); err != nil {
+				return nil, err
+			}
+		}
+		data, err = checkMsgpackStateOverrides(data, remaining, depth-1)
+	}
+	return data, err
+}
+
+// checkJSONStateOverrides returns an error if the lists in data have more than
+// maxStateOverrideEntries elements in total, if it is nested deeper than maxStateOverridesDepth, or if
+// addStateOverrideKey rejects an object key.
+func checkJSONStateOverrides(data []byte) error {
+	remaining := maxStateOverrideEntries
+	dec := json.NewDecoder(bytes.NewReader(data))
+	type container struct {
+		isList bool
+		// keys holds the keys of an object so far, and afterKey is whether its next token is a value
+		keys     []string
+		afterKey bool
+	}
+	// containers holds each list and object that dec is inside
+	var containers []container
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		delim, _ := token.(json.Delim)
+		if delim == ']' || delim == '}' {
+			containers = containers[:len(containers)-1]
+			continue
+		}
+		if len(containers) > 0 {
+			current := &containers[len(containers)-1]
+			switch {
+			case current.isList:
+				if remaining == 0 {
+					return errTooManyStateOverrides
+				}
+				remaining--
+			case current.afterKey:
+				current.afterKey = false
+			default:
+				// dec only returns string keys
+				if current.keys, err = addStateOverrideKey(current.keys, token.(string)); err != nil {
+					return err
+				}
+				current.afterKey = true
+				continue
+			}
+		}
+		if delim != 0 {
+			if len(containers) == maxStateOverridesDepth {
+				return fmt.Errorf("invalid state override: nested deeper than %d levels", maxStateOverridesDepth)
+			}
+			containers = append(containers, container{isList: delim == '['})
+		}
+	}
+}
+
+// repeatsMsgpackStateOverrides reports whether data, a msgpack request that has been decoded
+// successfully, has more than one state-overrides key.
+func repeatsMsgpackStateOverrides(data []byte) bool {
+	// A request encoded as an array has no keys, and fails here
+	size, _, data, err := msgp.ReadMapHeaderBytes(data)
+	count := 0
+	for ; err == nil && size > 0; size-- {
+		var key []byte
+		if key, data, err = msgp.ReadStringZC(data); err != nil {
+			break
+		}
+		if string(key) == "state-overrides" {
+			count++
+		}
+		data, err = msgp.Skip(data)
+	}
+	return count > 1
+}
+
+// repeatsJSONStateOverrides reports whether data, a JSON request that has been decoded successfully,
+// has more than one state-overrides key. It does not use json.Decoder, which rejects some strings
+// that go-codec accepts in the rest of the request.
+func repeatsJSONStateOverrides(data []byte) bool {
+	count, depth := 0, 0
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return count > 1
+			}
+		case '"':
+			start := i
+			for i++; i < len(data) && data[i] != '"'; i++ {
+				if data[i] == '\\' {
+					i++
+				}
+			}
+			// No field of the request accepts the string "state-overrides" as its value, so at this
+			// depth it is a key
+			var key string
+			if depth == 1 && i < len(data) && json.Unmarshal(data[start:i+1], &key) == nil && key == "state-overrides" {
+				count++
+			}
+		}
+	}
+	return count > 1
+}
+
+// replaceSurrogateEscapes returns data, which must be valid JSON, with each \u escaped surrogate pair
+// replaced by the character it encodes, since go-codec decodes such pairs to U+FFFD. It returns an
+// error for an unpaired surrogate, which has no UTF-8 encoding.
+func replaceSurrogateEscapes(data []byte) ([]byte, error) {
+	result := make([]byte, 0, len(data))
+	for {
+		i := bytes.IndexByte(data, '\\')
+		if i < 0 {
+			return append(result, data...), nil
+		}
+		result = append(result, data[:i]...)
+		data = data[i:]
+		first := unicodeEscape(data)
+		if !utf16.IsSurrogate(first) {
+			// Copy the escaped character too, since it may be a backslash
+			n := min(2, len(data))
+			result = append(result, data[:n]...)
+			data = data[n:]
+			continue
+		}
+		char := utf16.DecodeRune(first, unicodeEscape(data[6:]))
+		if char == unicode.ReplacementChar {
+			return nil, fmt.Errorf("invalid state override: unpaired surrogate %s in a string; use a -b64 field for text that is not valid UTF-8", data[:6])
+		}
+		result = utf8.AppendRune(result, char)
+		data = data[12:]
+	}
+}
+
+// unicodeEscape returns the value of the \u escape at the start of data, or -1 if there is none.
+func unicodeEscape(data []byte) rune {
+	if len(data) < 6 || data[0] != '\\' || data[1] != 'u' {
+		return -1
+	}
+	value, err := strconv.ParseUint(string(data[2:6]), 16, 16)
+	if err != nil {
+		return -1
+	}
+	return rune(value)
 }
 
 // decodeSimulateRequest decodes a msgpack or JSON simulate request. For a JSON
 // request it checks the number of groups with simulation.CheckTxnGroupCount, and
 // limits each group to bounds.MaxTxGroupSize transactions, before decoding the
-// transactions.
+// transactions. For both, it limits state overrides to maxStateOverrideEntries
+// list elements before decoding them, since a small encoding can decode to
+// hundreds of times its size, and rejects duplicate keys in them.
 func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 	// A msgpack request starts with a map header, which is never an ASCII byte.
 	// A JSON request always starts with one.
@@ -1563,6 +1827,9 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 		var mp specv2.SimulateRequest
 		if err := protocol.Decode(data, &mp); err != nil {
 			return PreEncodedSimulateRequest{}, err
+		}
+		if repeatsMsgpackStateOverrides(data) {
+			return PreEncodedSimulateRequest{}, errRepeatedStateOverrides
 		}
 		if err := simulation.CheckTxnGroupCount(len(mp.TxnGroups)); err != nil {
 			return PreEncodedSimulateRequest{}, err
@@ -1585,6 +1852,15 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 		for i := range mp.TxnGroups {
 			request.TxnGroups[i].Txns = mp.TxnGroups[i].Txns
 		}
+		if len(mp.StateOverrides) > 0 {
+			remaining := maxStateOverrideEntries
+			if _, err := checkMsgpackStateOverrides(mp.StateOverrides, &remaining, maxStateOverridesDepth); err != nil {
+				return PreEncodedSimulateRequest{}, err
+			}
+			if err := decode(protocol.CodecHandle, mp.StateOverrides, &request.StateOverrides); err != nil {
+				return PreEncodedSimulateRequest{}, err
+			}
+		}
 		return request, nil
 	}
 
@@ -1592,10 +1868,25 @@ func decodeSimulateRequest(data []byte) (PreEncodedSimulateRequest, error) {
 	if err := decode(protocol.JSONStrictHandle, data, &js); err != nil {
 		return PreEncodedSimulateRequest{}, err
 	}
+	if repeatsJSONStateOverrides(data) {
+		return PreEncodedSimulateRequest{}, errRepeatedStateOverrides
+	}
 	if err := simulation.CheckTxnGroupCount(len(js.TxnGroups)); err != nil {
 		return PreEncodedSimulateRequest{}, err
 	}
 	request := js.PreEncodedSimulateRequest
+	if len(js.StateOverrides) > 0 {
+		if err := checkJSONStateOverrides(js.StateOverrides); err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+		overrides, err := replaceSurrogateEscapes(js.StateOverrides)
+		if err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+		if err := decode(protocol.JSONStrictHandle, overrides, &request.StateOverrides); err != nil {
+			return PreEncodedSimulateRequest{}, err
+		}
+	}
 	request.TxnGroups = make([]PreEncodedSimulateRequestTransactionGroup, len(js.TxnGroups))
 	for i, group := range js.TxnGroups {
 		if len(group.Txns) > bounds.MaxTxGroupSize {
@@ -1651,8 +1942,12 @@ func (v2 *Handlers) SimulateTransaction(ctx echo.Context, params model.SimulateT
 			return badRequest(ctx, err, err.Error(), v2.Log)
 		}
 	}
+	request, err := convertSimulationRequest(simulateRequest)
+	if err != nil {
+		return badRequest(ctx, err, err.Error(), v2.Log)
+	}
 	// Simulate transaction
-	simulationResult, err := v2.Node.Simulate(convertSimulationRequest(simulateRequest))
+	simulationResult, err := v2.Node.Simulate(request)
 	if err != nil {
 		var invalidTxErr simulation.InvalidRequestError
 		switch {

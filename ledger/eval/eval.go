@@ -157,6 +157,11 @@ type roundCowBase struct {
 	// they cannot have had any app or asset resources as of rnd.
 	newAppAccounts map[basics.Address]struct{}
 
+	// ledgerOverridden is EvaluatorOptions.LedgerOverridden. It limits absent to
+	// IDs above math.MaxInt64, and makes getStorageLimits use the local schema
+	// recorded at opt in.
+	ledgerOverridden bool
+
 	// While watchCrossType is set (see BlockEvaluator.transaction), noteMiss
 	// records in crossTypeHit any lookup that found nothing of the type asked
 	// for at an ID the address held as the other type as of rnd.
@@ -328,6 +333,11 @@ func (x *roundCowBase) recordCreatedApp(aidx basics.AppIndex) {
 // of a resource (params and holding or local state) are absent together, so a
 // later cacheOnly lookup of the other half gets the same answer.
 func (x *roundCowBase) absent[I basics.AppIndex | basics.AssetIndex](addr basics.Address, id I) bool {
+	if x.ledgerOverridden {
+		// Overrides cannot create such IDs either. The ledger's database cannot
+		// look them up, since it stores IDs as signed 64-bit integers.
+		return uint64(id) > math.MaxInt64
+	}
 	// Creatable indices are assigned from the txn counter.
 	if x.proto.TxnCounter && uint64(id) > x.txnCount {
 		return true
@@ -718,6 +728,19 @@ func (x *roundCowBase) getStorageLimits(addr basics.Address, aidx basics.AppInde
 	if global {
 		return params.Params.GlobalStateSchema, nil
 	}
+	if x.ledgerOverridden {
+		// The schema recorded at opt in may differ from the app's.
+		ls, optedIn, err := x.lookupAppLocalState(addr, aidx, false)
+		if err != nil {
+			return basics.StateSchema{}, err
+		}
+		if ls.Deleted {
+			return basics.StateSchema{}, fmt.Errorf("getStorageLimits: lookupAppLocalState returned deleted entry for (%s, %d, %v)", addr.String(), aidx, global)
+		}
+		if optedIn {
+			return ls.LocalState.Schema, nil
+		}
+	}
 	return params.Params.LocalStateSchema, nil
 }
 
@@ -901,6 +924,14 @@ type EvaluatorOptions struct {
 	Generate            bool
 	MaxTxnBytesPerBlock int
 	Tracer              logic.EvalTracer
+
+	// LedgerOverridden indicates that the ledger may hold resources that no
+	// block created, as it does under simulation state overrides. Apps and
+	// assets may then have IDs above the txn counter, but at most math.MaxInt64,
+	// and the account of an app that does not exist yet may have resources. An
+	// account's local state may also have a different schema than its app's
+	// LocalStateSchema.
+	LedgerOverridden bool
 }
 
 // StartEvaluator creates a BlockEvaluator, given a ledger and a block header
@@ -939,6 +970,7 @@ func StartEvaluator(l LedgerForEvaluator, hdr bookkeeping.BlockHeader, evalOpts 
 	// an agreement.Certificate attesting that hdr is valid.
 	base := makeRoundCowBase(
 		l, hdr.Round-1, prevHeader.TxnCounter, basics.Round(0), proto)
+	base.ledgerOverridden = evalOpts.LedgerOverridden
 
 	eval := &BlockEvaluator{
 		validate:   evalOpts.Validate,

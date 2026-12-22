@@ -388,8 +388,8 @@ func AccountAssetModelMaxSize() (s int) {
 func (z *SimulateRequest) MarshalMsg(b []byte) (o []byte) {
 	o = msgp.Require(b, z.Msgsize())
 	// omitempty: check for empty values
-	zb0001Len := uint32(8)
-	var zb0001Mask uint16 /* 9 bits */
+	zb0001Len := uint32(9)
+	var zb0001Mask uint16 /* 10 bits */
 	if (*z).AllowEmptySignatures == false {
 		zb0001Len--
 		zb0001Mask |= 0x2
@@ -418,9 +418,13 @@ func (z *SimulateRequest) MarshalMsg(b []byte) (o []byte) {
 		zb0001Len--
 		zb0001Mask |= 0x80
 	}
-	if (*z).TxnGroups.MsgIsZero() {
+	if (*z).StateOverrides.MsgIsZero() {
 		zb0001Len--
 		zb0001Mask |= 0x100
+	}
+	if (*z).TxnGroups.MsgIsZero() {
+		zb0001Len--
+		zb0001Mask |= 0x200
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -461,6 +465,11 @@ func (z *SimulateRequest) MarshalMsg(b []byte) (o []byte) {
 			o = (*z).Round.MarshalMsg(o)
 		}
 		if (zb0001Mask & 0x100) == 0 { // if not empty
+			// string "state-overrides"
+			o = append(o, 0xaf, 0x73, 0x74, 0x61, 0x74, 0x65, 0x2d, 0x6f, 0x76, 0x65, 0x72, 0x72, 0x69, 0x64, 0x65, 0x73)
+			o = (*z).StateOverrides.MarshalMsg(o)
+		}
+		if (zb0001Mask & 0x200) == 0 { // if not empty
 			// string "txn-groups"
 			o = append(o, 0xaa, 0x74, 0x78, 0x6e, 0x2d, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x73)
 			o = (*z).TxnGroups.MarshalMsg(o)
@@ -549,6 +558,12 @@ func (z *SimulateRequest) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalSta
 				err = msgp.WrapError(err, "FixSigners")
 				return
 			}
+		case "state-overrides":
+			bts, err = (*z).StateOverrides.UnmarshalMsgWithState(bts, st)
+			if err != nil {
+				err = msgp.WrapError(err, "StateOverrides")
+				return
+			}
 		default:
 			err = msgp.ErrNoField(string(field))
 			if err != nil {
@@ -571,19 +586,19 @@ func (_ *SimulateRequest) CanUnmarshalMsg(z interface{}) bool {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *SimulateRequest) Msgsize() (s int) {
-	s = 1 + 11 + (*z).TxnGroups.Msgsize() + 6 + (*z).Round.Msgsize() + 23 + msgp.BoolSize + 19 + msgp.BoolSize + 24 + msgp.BoolSize + 20 + msgp.Int64Size + 18 + (*z).ExecTraceConfig.Msgsize() + 12 + msgp.BoolSize
+	s = 1 + 11 + (*z).TxnGroups.Msgsize() + 6 + (*z).Round.Msgsize() + 23 + msgp.BoolSize + 19 + msgp.BoolSize + 24 + msgp.BoolSize + 20 + msgp.Int64Size + 18 + (*z).ExecTraceConfig.Msgsize() + 12 + msgp.BoolSize + 16 + (*z).StateOverrides.Msgsize()
 	return
 }
 
 // MsgIsZero returns whether this is a zero value
 func (z *SimulateRequest) MsgIsZero() bool {
-	return ((*z).TxnGroups.MsgIsZero()) && ((*z).Round.MsgIsZero()) && ((*z).AllowEmptySignatures == false) && ((*z).AllowMoreLogging == false) && ((*z).AllowUnnamedResources == false) && ((*z).ExtraOpcodeBudget == 0) && ((*z).ExecTraceConfig.MsgIsZero()) && ((*z).FixSigners == false)
+	return ((*z).TxnGroups.MsgIsZero()) && ((*z).Round.MsgIsZero()) && ((*z).AllowEmptySignatures == false) && ((*z).AllowMoreLogging == false) && ((*z).AllowUnnamedResources == false) && ((*z).ExtraOpcodeBudget == 0) && ((*z).ExecTraceConfig.MsgIsZero()) && ((*z).FixSigners == false) && ((*z).StateOverrides.MsgIsZero())
 }
 
 // SimulateRequestMaxSize returns a maximum valid message size for this message type
 func SimulateRequestMaxSize() (s int) {
-	s = 1 + 11 + SimulateRequestTxnGroupsMaxSize() + 6 + basics.RoundMaxSize() + 23 + msgp.BoolSize + 19 + msgp.BoolSize + 24 + msgp.BoolSize + 20 + msgp.Int64Size + 18 + SimulateRequestTraceConfigMaxSize() + 12 + msgp.BoolSize
-	return
+	s = 1 + 11 + SimulateRequestTxnGroupsMaxSize() + 6 + basics.RoundMaxSize() + 23 + msgp.BoolSize + 19 + msgp.BoolSize + 24 + msgp.BoolSize + 20 + msgp.Int64Size + 18 + SimulateRequestTraceConfigMaxSize() + 12 + msgp.BoolSize + 16
+	panic("Unable to determine max size: MaxSize() not implemented for Raw type")
 }
 
 // MarshalMsg implements msgp.Marshaler

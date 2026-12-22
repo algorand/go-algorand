@@ -1171,7 +1171,11 @@ func (c *Client) SimulateTransactionsRaw(encodedRequest []byte) (result v2.PreEn
 
 // SimulateTransactions simulates transactions and returns relevant simulation results.
 func (c *Client) SimulateTransactions(request v2.PreEncodedSimulateRequest) (result v2.PreEncodedSimulateResponse, err error) {
-	return c.SimulateTransactionsRaw(protocol.EncodeReflect(&request))
+	encodedRequest, err := v2.EncodeSimulateRequest(request)
+	if err != nil {
+		return
+	}
+	return c.SimulateTransactionsRaw(encodedRequest)
 }
 
 // TransactionProof returns a Merkle proof for a transaction in a block.

@@ -102,6 +102,9 @@ var MaxAppBytesValueLen int
 // global or local key/value store
 var MaxAppBytesKeyLen int
 
+// MaxBoxSize is the maximum size of a box's contents
+var MaxBoxSize int
+
 // StateProofTopVoters is a bound on how many online accounts get to participate
 // in forming the state proof, by including the top StateProofTopVoters accounts
 // (by normalized balance) into the vector commitment.
