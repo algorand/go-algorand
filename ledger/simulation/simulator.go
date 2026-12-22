@@ -429,7 +429,7 @@ func (s Simulator) Simulate(simulateRequest Request) (result Result, err error) 
 		s.ledger.start = s.ledger.Ledger.Latest()
 	}
 
-	if err := CheckTxnGroupCount(len(simulateRequest.TxnGroups)); err != nil {
+	if err = CheckTxnGroupCount(len(simulateRequest.TxnGroups)); err != nil {
 		return Result{}, err
 	}
 
