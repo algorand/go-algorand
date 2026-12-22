@@ -1439,6 +1439,77 @@ txn Sender; int %d; asset_holding_get AssetBalance; assert; int 3; ==`, assetID)
 	require.Empty(t, result.TxnGroups[0].FailureMessage)
 }
 
+// TestStateOverrideUnstorableIDs checks that an unrelated override does not change the result of
+// looking up app and asset IDs above math.MaxInt64, which the ledger's database cannot look up.
+func TestStateOverrideUnstorableIDs(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+
+	sender := env.Accounts[0]
+	receiver := env.Accounts[1]
+	call := func(id uint64, source string) txntest.Txn {
+		return txntest.Txn{
+			Type:              protocol.ApplicationCallTx,
+			ApprovalProgram:   "#pragma version 8\n" + fmt.Sprintf(source, id),
+			ClearStateProgram: "#pragma version 8\nint 1",
+			ForeignApps:       []basics.AppIndex{basics.AppIndex(id)},
+			ForeignAssets:     []basics.AssetIndex{basics.AssetIndex(id)},
+		}
+	}
+	for name, tc := range map[string]struct {
+		txn func(id uint64) txntest.Txn
+		// failure is part of the failure message, or empty if the transaction succeeds
+		failure string
+	}{
+		"app opted in": {txn: func(id uint64) txntest.Txn {
+			return call(id, "txn Sender; int %d; app_opted_in; !")
+		}},
+		"new app account opted in": {txn: func(id uint64) txntest.Txn {
+			return call(id, "global CurrentApplicationAddress; int %d; app_opted_in; !")
+		}},
+		"app local state": {txn: func(id uint64) txntest.Txn {
+			return call(id, `txn Sender; int %d; byte "k"; app_local_get_ex`)
+		}, failure: "has not opted in to app"},
+		"asset holding": {txn: func(id uint64) txntest.Txn {
+			return call(id, "txn Sender; int %d; asset_holding_get AssetBalance; !; assert; !")
+		}},
+		"asset transfer": {txn: func(id uint64) txntest.Txn {
+			return txntest.Txn{
+				Type:          protocol.AssetTransferTx,
+				XferAsset:     basics.AssetIndex(id),
+				AssetAmount:   1,
+				AssetReceiver: receiver.Addr,
+			}
+		}, failure: "missing from"},
+	} {
+		for _, id := range []uint64{math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+			t.Run(fmt.Sprintf("%s %d", name, id), func(t *testing.T) {
+				txn := tc.txn(id)
+				txn.Sender = sender.Addr
+				stxn := env.TxnInfo.NewTxn(txn).Txn().Sign(sender.Sk)
+				simulate := func(overrides simulation.StateOverrides) string {
+					result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+						TxnGroups:      [][]transactions.SignedTxn{{stxn}},
+						StateOverrides: overrides,
+					})
+					require.NoError(t, err)
+					return result.TxnGroups[0].FailureMessage
+				}
+				expected := simulate(simulation.StateOverrides{})
+				if tc.failure == "" {
+					require.Empty(t, expected)
+				} else {
+					require.Contains(t, expected, tc.failure)
+				}
+				require.Equal(t, expected, simulate(balanceOverride(receiver.Addr, 1_000_000)))
+			})
+		}
+	}
+}
+
 // TestStateOverrideFutureAppAccountHolding checks that evaluation finds an overridden asset holding
 // of the account of an app that is created during simulation.
 func TestStateOverrideFutureAppAccountHolding(t *testing.T) {

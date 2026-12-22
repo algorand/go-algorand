@@ -17,9 +17,11 @@
 package simulation
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -37,6 +39,7 @@ import (
 	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
 	simulationtesting "github.com/algorand/go-algorand/ledger/simulation/testing"
+	"github.com/algorand/go-algorand/logging"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
@@ -1332,9 +1335,15 @@ func TestSimulateRecoversPanic(t *testing.T) {
 	require.EqualError(t, err, "simulation panicked")
 }
 
+func panicBoom() { panic("boom") }
+
 func TestRecoverPanic(t *testing.T) {
 	partitiontest.PartitionTest(t)
-	t.Parallel()
+	// Not parallel, since it replaces the output of the base logger
+
+	var log bytes.Buffer
+	logging.Base().SetOutput(&log)
+	defer logging.Base().SetOutput(os.Stderr)
 
 	run := func(f func()) (err error) {
 		defer recoverPanic(&err)
@@ -1342,10 +1351,11 @@ func TestRecoverPanic(t *testing.T) {
 		return nil
 	}
 	require.NoError(t, run(func() {}))
-	panicErr := run(func() { panic("boom") })
-	require.ErrorContains(t, panicErr, "simulation panicked")
-	// The panic value goes to the log, not to the caller
-	require.NotContains(t, panicErr.Error(), "boom")
+	require.Empty(t, log.String())
+	// The panic value and its location go to the log, not to the caller
+	require.EqualError(t, run(panicBoom), "simulation panicked")
+	require.Contains(t, log.String(), "boom")
+	require.Contains(t, log.String(), "simulation.panicBoom")
 }
 
 func TestStateOverridesCount(t *testing.T) {

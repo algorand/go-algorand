@@ -386,7 +386,7 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 // recoverPanic, when deferred, converts a panic into an error stored in err. The ledger and
 // evaluator panic on state they consider impossible, such as an account balance that overflows
 // when its rewards are applied. The recovered value is logged rather than included in the error,
-// which is returned to API clients.
+// which is returned to API clients. Errorf logs the stack too, which shows where the panic occurred.
 func recoverPanic(err *error) {
 	if r := recover(); r != nil {
 		logging.Base().Errorf("recovered from panic during simulation: %v", r)

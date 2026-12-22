@@ -157,8 +157,9 @@ type roundCowBase struct {
 	// they cannot have had any app or asset resources as of rnd.
 	newAppAccounts map[basics.Address]struct{}
 
-	// ledgerOverridden is EvaluatorOptions.LedgerOverridden. It disables absent,
-	// and makes getStorageLimits use the local schema recorded at opt in.
+	// ledgerOverridden is EvaluatorOptions.LedgerOverridden. It limits absent to
+	// IDs above math.MaxInt64, and makes getStorageLimits use the local schema
+	// recorded at opt in.
 	ledgerOverridden bool
 
 	// While watchCrossType is set (see BlockEvaluator.transaction), noteMiss
@@ -333,7 +334,9 @@ func (x *roundCowBase) recordCreatedApp(aidx basics.AppIndex) {
 // later cacheOnly lookup of the other half gets the same answer.
 func (x *roundCowBase) absent[I basics.AppIndex | basics.AssetIndex](addr basics.Address, id I) bool {
 	if x.ledgerOverridden {
-		return false
+		// Overrides cannot create such IDs either. The ledger's database cannot
+		// look them up, since it stores IDs as signed 64-bit integers.
+		return uint64(id) > math.MaxInt64
 	}
 	// Creatable indices are assigned from the txn counter.
 	if x.proto.TxnCounter && uint64(id) > x.txnCount {
@@ -924,9 +927,10 @@ type EvaluatorOptions struct {
 
 	// LedgerOverridden indicates that the ledger may hold resources that no
 	// block created, as it does under simulation state overrides. Apps and
-	// assets may then have IDs above the txn counter, and the account of an
-	// app that does not exist yet may have resources. An account's local state
-	// may also have a different schema than its app's LocalStateSchema.
+	// assets may then have IDs above the txn counter, but at most math.MaxInt64,
+	// and the account of an app that does not exist yet may have resources. An
+	// account's local state may also have a different schema than its app's
+	// LocalStateSchema.
 	LedgerOverridden bool
 }
 

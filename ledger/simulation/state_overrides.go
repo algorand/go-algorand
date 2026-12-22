@@ -982,7 +982,9 @@ func checkPrograms(params basics.AppParams, override AppOverride) error {
 	if override.ApprovalProgram == nil && override.ClearStateProgram == nil {
 		return nil
 	}
-	// Every protocol has the same limit for one program as for the total of both
+	// MaxAvailableAppProgramLen is derived from MaxAppProgramLen, but it is also the largest total that
+	// any protocol allows. MaxAppTotalProgramLen is larger than MaxAppProgramLen only in v24 to v27,
+	// where neither exceeds the value that both have from v28 on.
 	if n := len(params.ApprovalProgram) + len(params.ClearStateProgram); n > bounds.MaxAvailableAppProgramLen {
 		return fmt.Errorf("programs total %d bytes, which exceeds maximum %d", n, bounds.MaxAvailableAppProgramLen)
 	}

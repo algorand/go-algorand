@@ -559,3 +559,162 @@ func TestDecodeSimulateRequestSurrogates(t *testing.T) {
 		require.ErrorContains(t, err, "use a -b64 field", unpaired)
 	}
 }
+
+// TestDecodeSimulateRequestDuplicateKeys checks that duplicate keys in state overrides are rejected,
+// since go-codec would merge their values.
+func TestDecodeSimulateRequestDuplicateKeys(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	str := func(s string) []byte { return msgp.AppendString(nil, s) }
+	object := func(keysAndValues ...[]byte) []byte {
+		return append(msgp.AppendMapHeader(nil, uint32(len(keysAndValues)/2)), bytes.Join(keysAndValues, nil)...)
+	}
+	list := func(elements ...[]byte) []byte {
+		return append(msgp.AppendArrayHeader(nil, uint32(len(elements))), bytes.Join(elements, nil)...)
+	}
+	one := msgp.AppendUint64(nil, 1)
+	groups := list(object())
+
+	for name, tc := range map[string]struct {
+		json    string
+		msgpack []byte
+		err     string
+	}{
+		"list": {
+			json: `{"accounts":[{"address":"A","assets":[{"asset-id":1}]}],"accounts":[{"address":"B"}]}`,
+			msgpack: object(
+				str("accounts"), list(object(str("address"), str("A"), str("assets"), list(object(str("asset-id"), one)))),
+				str("accounts"), list(object(str("address"), str("B")))),
+			err: `duplicate key "accounts"`,
+		},
+		"not adjacent": {
+			json:    `{"accounts":[],"apps":[{"id":1}],"accounts":[]}`,
+			msgpack: object(str("accounts"), list(), str("apps"), list(object(str("id"), one)), str("accounts"), list()),
+			err:     `duplicate key "accounts"`,
+		},
+		"null": {
+			json:    `{"accounts":[],"accounts":null}`,
+			msgpack: object(str("accounts"), list(), str("accounts"), []byte{0xc0}),
+			err:     `duplicate key "accounts"`,
+		},
+		"nested": {
+			json:    `{"apps":[{"id":1},{"global-state-schema":{"num-uint":1,"num-uint":1}}]}`,
+			msgpack: object(str("apps"), list(object(str("id"), one), object(str("global-state-schema"), object(str("num-uint"), one, str("num-uint"), one)))),
+			err:     `duplicate key "num-uint"`,
+		},
+		"after nested": {
+			json:    `{"apps":[{"id":1,"global-state-schema":{"num-uint":1},"id":1}]}`,
+			msgpack: object(str("apps"), list(object(str("id"), one, str("global-state-schema"), object(str("num-uint"), one), str("id"), one))),
+			err:     `duplicate key "id"`,
+		},
+		// The msgpack form is a key of binary type, which is decoded as a string
+		"escaped": {
+			json:    `{"accounts":[],"\u0061ccounts":[]}`,
+			msgpack: object(str("accounts"), list(), msgp.AppendBytes(nil, []byte("accounts")), list()),
+			err:     `duplicate key "accounts"`,
+		},
+		// Field names are case-sensitive
+		"case": {
+			json:    `{"accounts":[],"Accounts":[]}`,
+			msgpack: object(str("accounts"), list(), str("Accounts"), list()),
+			err:     "no matching struct field",
+		},
+		// The same key may occur in different objects
+		"distinct objects": {
+			json:    `{"apps":[{"id":1},{"id":1}],"assets":[{"id":1}]}`,
+			msgpack: object(str("apps"), list(object(str("id"), one), object(str("id"), one)), str("assets"), list(object(str("id"), one))),
+		},
+		// Only keys are compared
+		"values": {
+			json:    `{"accounts":[{"address":"address","status":"address"}]}`,
+			msgpack: object(str("accounts"), list(object(str("address"), str("address"), str("status"), str("address")))),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, data := range [][]byte{
+				fmt.Appendf(nil, `{"state-overrides":%s,"txn-groups":[{}]}`, tc.json),
+				object(str("state-overrides"), tc.msgpack, str("txn-groups"), groups),
+			} {
+				_, err := decodeSimulateRequest(data)
+				if tc.err == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.err)
+				}
+			}
+		})
+	}
+
+	// go-codec finds a field by searching for its name in an encoded list of the sorted names, in which
+	// each is preceded by a byte derived from its length and first character, and followed by 0xff and
+	// a two byte index. A key that spans several entries of the list matches the last one, provided
+	// that its own length gives the byte that precedes the first one.
+	var alias, jsonAlias string
+	for i, field := range []string{"extra-program-pages", "family-box-access", "foreign-box-reads", "global-state-delta"} {
+		if i > 0 {
+			index := 3 + i // that of the previous field in model.SimulateAppOverride
+			preceding := string([]byte{0xfe - field[0]&63 - byte(len(field))})
+			alias += "\xff\x00" + string(rune(index)) + preceding
+			jsonAlias += fmt.Sprintf("\xff\\u0000\\u%04x", index) + preceding
+		}
+		alias += field
+		jsonAlias += field
+	}
+	aliased := object(str("apps"), list(object(str("global-state-delta"), list(object()), str(alias), list())))
+	aliasedJSON := `{"apps":[{"global-state-delta":[{}],"` + jsonAlias + `":[]}]}`
+	var decoded model.SimulateStateOverrides
+	require.NoError(t, decode(protocol.CodecHandle, aliased, &decoded))
+	require.Empty(t, *(*decoded.Apps)[0].GlobalStateDelta)
+	decoded = model.SimulateStateOverrides{}
+	require.NoError(t, decode(protocol.JSONStrictHandle, []byte(aliasedJSON), &decoded))
+	require.Empty(t, *(*decoded.Apps)[0].GlobalStateDelta)
+	for _, data := range [][]byte{
+		object(str("state-overrides"), aliased, str("txn-groups"), groups),
+		[]byte(`{"state-overrides":` + aliasedJSON + `,"txn-groups":[{}]}`),
+	} {
+		_, err := decodeSimulateRequest(data)
+		require.ErrorContains(t, err, "unknown key")
+	}
+
+	// state-overrides itself may not be repeated, even as null
+	for _, data := range []string{
+		`{"state-overrides":{},"txn-groups":[{}],"state-overrides":{}}`,
+		`{"state-overrides":{},"state-overrides":null,"txn-groups":[{}]}`,
+		` { "txn-groups" : [{}] , "state-overrides" : null , "state\u002doverrides" : {} } `,
+	} {
+		_, err := decodeSimulateRequest([]byte(data))
+		require.ErrorIs(t, err, errRepeatedStateOverrides, data)
+	}
+	for _, second := range [][]byte{object(), {0xc0}} {
+		_, err := decodeSimulateRequest(object(str("state-overrides"), object(), str("txn-groups"), groups, str("state-overrides"), second))
+		require.ErrorIs(t, err, errRepeatedStateOverrides)
+	}
+	// Other fields may still be repeated, and may contain the name
+	note := base64.StdEncoding.EncodeToString([]byte("x"))
+	request, err := decodeSimulateRequest(fmt.Appendf(nil,
+		`{"round":1,"round":2,"state-overrides":{},"txn-groups":[{"txns":[{"txn":{"note":"%s","type":"\"state-overrides\\"}},{"txn":{"type":"state-overrides"}}]}]}`, note))
+	require.NoError(t, err)
+	require.Equal(t, basics.Round(2), request.Round)
+	_, err = decodeSimulateRequest(object(str("round"), one, str("round"), one, str("txn-groups"), groups))
+	require.NoError(t, err)
+
+	// The keys that are remembered are limited, both by object and by nesting
+	var jsonKeys []string
+	var msgpackKeys [][]byte
+	for i := range maxStateOverrideFields + 1 {
+		jsonKeys = append(jsonKeys, fmt.Sprintf(`"k%d":0`, i))
+		msgpackKeys = append(msgpackKeys, str(fmt.Sprintf("k%d", i)), one)
+	}
+	for _, data := range [][]byte{
+		fmt.Appendf(nil, `{"state-overrides":{%s},"txn-groups":[{}]}`, strings.Join(jsonKeys, ",")),
+		object(str("state-overrides"), object(msgpackKeys...), str("txn-groups"), groups),
+	} {
+		_, err = decodeSimulateRequest(data)
+		require.ErrorContains(t, err, "object has more than")
+	}
+	nested := strings.Repeat(`{"a":`, maxStateOverridesDepth+1) + "0" + strings.Repeat("}", maxStateOverridesDepth+1)
+	_, err = decodeSimulateRequest([]byte(`{"state-overrides":` + nested + `,"txn-groups":[{}]}`))
+	require.ErrorContains(t, err, "nested deeper")
+}
