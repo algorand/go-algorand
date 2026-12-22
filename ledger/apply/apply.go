@@ -112,11 +112,12 @@ type Balances interface {
 
 // Rekey updates tx.Sender's AuthAddr to tx.RekeyTo, if provided
 func Rekey(balances Balances, tx *transactions.Transaction) error {
-	if (tx.RekeyTo != basics.Address{}) {
+	if !tx.RekeyTo.IsZero() {
 		acct, err := balances.Get(tx.Sender, false)
 		if err != nil {
 			return err
 		}
+		oldAuthAddr := acct.AuthAddr
 		// Special case: rekeying to the account's actual address just sets acct.AuthAddr to 0
 		// This saves 32 bytes in your balance record if you want to go back to using your original key
 		if tx.RekeyTo == tx.Sender {
@@ -126,16 +127,19 @@ func Rekey(balances Balances, tx *transactions.Transaction) error {
 		}
 
 		if balances.ConsensusParams().RecordAuthMarks {
-			// AuthMark describes the new AuthAddr, which is known from its
-			// own Mark. Copying it now keeps it even if that account later
-			// closes, and saves a lookup when checking this account.
-			acct.AuthMark = basics.Mark{}
-			if !acct.AuthAddr.IsZero() {
+			// Eliminate the old authmark (unless this is a rekey to the same authaddr)
+			if acct.AuthAddr != oldAuthAddr {
+				acct.AuthMark = basics.Mark{}
+			}
+
+			// If we don't already have a hashed authmark, see if the rekey
+			// address has a mark and update our authmark accordingly.
+			if !acct.AuthAddr.IsZero() && !acct.AuthMark.IsHashedAddress() {
 				authorizer, getErr := balances.Get(acct.AuthAddr, false)
 				if getErr != nil {
 					return getErr
 				}
-				acct.AuthMark = authorizer.Mark
+				acct.AuthMark = acct.AuthMark.Updated(authorizer.Mark)
 			}
 		}
 

@@ -64,9 +64,13 @@ func TestMarkUpdated(t *testing.T) {
 	salted := SaltedMark(protocol.SigSchemeFalcon512)
 	all := []Mark{{}, MarkEd25519, MarkMsig, MarkLsig, MarkApp, salted}
 	for _, m := range all {
-		for _, used := range all[1:] {
+		for _, used := range all {
 			got := m.Updated(used)
 			switch {
+			case used.IsZero():
+				// apply.Rekey passes the AuthAddr's own Mark, which may be
+				// unknown. That adds nothing, so the Mark stays.
+				require.Equal(t, m, got, "%q then %q", m, used)
 			case m.IsZero():
 				// An unmarked address takes the first authorization.
 				require.Equal(t, used, got, "%q then %q", m, used)

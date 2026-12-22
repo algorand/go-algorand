@@ -306,6 +306,27 @@ func TestMarkRekey(t *testing.T) {
 		mark, authMark = dl.marks(addrs[3])
 		require.Equal(t, basics.MarkEd25519, mark)
 		require.True(t, authMark.IsZero())
+
+		// Rekeying to the current authorizer keeps AuthMark. addrs[5] never
+		// authorizes for itself, so its own Mark stays unknown and the check
+		// has nothing to fall back to if AuthMark is lost.
+		dl.authTxn(&txntest.Txn{Type: protocol.PaymentTx, Sender: addrs[7], Receiver: addrs[7], RekeyTo: addrs[5]}, bySig)
+		dl.authTxn(pay(addrs[7], addrs[0], 1), as(addrs[5], byLsig))
+		dl.authTxn(&txntest.Txn{Type: protocol.PaymentTx, Sender: addrs[7], Receiver: addrs[7], RekeyTo: addrs[5]}, as(addrs[5], byLsig))
+		_, authMark = dl.marks(addrs[7])
+		require.Equal(t, basics.MarkLsig, authMark)
+		dl.authTxn(pay(addrs[7], addrs[0], 1), as(addrs[5], bySig), markErr)
+		mark, _ = dl.marks(addrs[5])
+		require.True(t, mark.IsZero())
+
+		// The same holds when the redundant rekey is the authorizer's first
+		// use for the account, so the AuthMark it keeps was recorded by that
+		// same transaction.
+		dl.authTxn(&txntest.Txn{Type: protocol.PaymentTx, Sender: addrs[8], Receiver: addrs[8], RekeyTo: addrs[5]}, bySig)
+		dl.authTxn(&txntest.Txn{Type: protocol.PaymentTx, Sender: addrs[8], Receiver: addrs[8], RekeyTo: addrs[5]}, as(addrs[5], byLsig))
+		_, authMark = dl.marks(addrs[8])
+		require.Equal(t, basics.MarkLsig, authMark)
+		dl.authTxn(pay(addrs[8], addrs[0], 1), as(addrs[5], bySig), markErr)
 	})
 }
 
