@@ -158,8 +158,10 @@ func TestSignedTxnMark(t *testing.T) {
 func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
-	proto := config.Consensus[protocol.ConsensusFuture]
 	fixture := makeSaltedKeySigTestFixture(t, 0, protocol.SigSchemeFalcon1024)
+	proto := fixture.proto
+	const falconSurcharge basics.Micros = 315_200
+	const falconFee = 1e6 + falconSurcharge
 
 	baseTxn := SignedTxn{Txn: fixture.txn}
 	regularSigned := baseTxn
@@ -220,59 +222,47 @@ func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	for _, stxn := range []SignedTxn{baseTxn, regularSigned, msigSigned, lsigSigned} {
 		require.Equal(t, basics.Micros(1e6), stxn.FeeFactor(proto))
 	}
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon1024))
-	require.Equal(t, basics.Micros(1e6), SigSchemeFeeContribution(proto, protocol.SigSchemeFalcon512))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeEd25519))
-	require.Equal(t, basics.Micros(2e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA44))
-	require.Equal(t, basics.Micros(3e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA65))
-	require.Equal(t, basics.Micros(4e6), SigSchemeFeeContribution(proto, protocol.SigSchemeMLDSA87))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeSecp256k1))
-	require.Equal(t, basics.Micros(0), SigSchemeFeeContribution(proto, protocol.SigSchemeSecp256r1))
-	// Every scheme's surcharge applies alike to direct and delegated authorization.
-	for scheme, ss := range sigSchemes {
-		direct := SignedTxn{Txn: fixture.txn, SKsig: SaltedKeySig{Scheme: scheme}}
-		delegated := SignedTxn{Txn: fixture.txn, Lsig: LogicSig{Logic: []byte{1}, SKsig: SaltedKeySig{Scheme: scheme}}}
-		require.Equal(t, 1e6+ss.fee, direct.FeeFactor(proto), scheme)
-		require.Equal(t, 1e6+ss.fee, delegated.FeeFactor(proto), scheme)
-	}
 	require.Equal(t, basics.Micros(1e6), unknownSKsigSigned.FeeFactor(proto))
 	require.Equal(t, basics.Micros(1e6), unknownDelegatedSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(1e6), edSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(1e6), edDelegatedSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), sksigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), delegatedSKsigSigned.FeeFactor(proto))
-	require.Equal(t, sksigSigned.FeeFactor(proto), delegatedSKsigSigned.FeeFactor(proto))
+	require.Equal(t, basics.Micros(1_003_200), edSKsigSigned.FeeFactor(proto))
+	require.Equal(t, basics.Micros(1_003_200), edDelegatedSKsigSigned.FeeFactor(proto))
+	require.Equal(t, falconFee, sksigSigned.FeeFactor(proto))
+	require.Equal(t, falconFee, delegatedSKsigSigned.FeeFactor(proto))
 	require.Equal(t, delegatedSKsigSigned.FeeFactor(proto), rekeyedDelegatedSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), programlessLsigSKsigSigned.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), sksigAndRegularSigned.FeeFactor(proto))
+	require.Equal(t, falconFee, programlessLsigSKsigSigned.FeeFactor(proto))
+	require.Equal(t, falconFee, sksigAndRegularSigned.FeeFactor(proto))
 	// With the explicit-discount rule a plain heartbeat pays the base fee (plus surcharges),
 	// whether or not it is a singleton.
 	require.Equal(t, basics.Micros(1e6), regularSingletonHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), sksigSingletonHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), mixedSingletonHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), sksigPaidSingletonHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, sksigSingletonHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, mixedSingletonHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, sksigPaidSingletonHeartbeat.FeeFactor(proto))
 	// A LogicSig delegated by a salted-key signature owes the same surcharge as a
 	// top-level salted-key signature, so its heartbeat behaves like
 	// sksigSingletonHeartbeat regardless of fee.
-	require.Equal(t, basics.Micros(3e6), delegatedSKsigSingletonHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), delegatedSKsigPaidSingletonHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), sksigGroupedHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(3e6), delegatedSKsigGroupedHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, delegatedSKsigSingletonHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, delegatedSKsigPaidSingletonHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, sksigGroupedHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconFee, delegatedSKsigGroupedHeartbeat.FeeFactor(proto))
 	// The challenge discount removes exactly one min fee, leaving surcharges.
 	require.Equal(t, basics.Micros(0), challengedHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(2e6), sksigChallengedHeartbeat.FeeFactor(proto))
-	require.Equal(t, basics.Micros(2e6), sksigChallengedGrouped.FeeFactor(proto))
+	require.Equal(t, falconSurcharge, sksigChallengedHeartbeat.FeeFactor(proto))
+	require.Equal(t, falconSurcharge, sksigChallengedGrouped.FeeFactor(proto))
 
 	requiredFee, _, overflow := proto.MinFee().FeeForUsage(sksigSigned.FeeFactor(proto), 1e6, 0)
 	require.False(t, overflow)
-	require.Equal(t, proto.MinFee().Raw*3, requiredFee.Raw)
+	require.Equal(t, uint64(1316), requiredFee.Raw)
 
 	requiredDelegatedFee, _, overflow := proto.MinFee().FeeForUsage(delegatedSKsigSigned.FeeFactor(proto), 1e6, 0)
 	require.False(t, overflow)
 	require.Equal(t, requiredFee, requiredDelegatedFee)
 
-	usage, _ := SummarizeFees(WrapSignedTxnsWithAD([]SignedTxn{regularSigned, delegatedSKsigSigned}), proto)
-	require.Equal(t, basics.Micros(4e6), usage)
+	// Two payments of 1003.2 microAlgos each need 2007 when pooled.
+	usage, _ := SummarizeFees(WrapSignedTxnsWithAD([]SignedTxn{edSKsigSigned, edDelegatedSKsigSigned}), proto)
+	require.Equal(t, basics.Micros(2_006_400), usage)
+	groupFee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+	require.False(t, overflow)
+	require.Equal(t, uint64(2007), groupFee.Raw)
 }
 
 // TestLogicSigSaltedKeySigFee checks that a program authorizing from an ls-scheme
@@ -395,4 +385,41 @@ func TestGetEncodedLengthDecode(t *testing.T) {
 	require.Equal(t, len(protocol.Encode(&stib)), plain)
 	_, err = stib.GetEncodedLength(true)
 	require.ErrorContains(t, err, "missing required field")
+}
+
+// TestSignedTxnFeeFactorSigCost checks that the signature surcharge is the
+// same for a short payment, a large app call and a delegated program. App
+// arguments and LogicSig programs still pay their own byte surcharges.
+func TestSignedTxnFeeFactorSigCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	require.True(t, proto.SigCostPricingEnabled())
+	payment := Transaction{Type: protocol.PaymentTx}
+	app := Transaction{Type: protocol.ApplicationCallTx}
+	app.ApplicationID = 1
+	app.ApplicationArgs = [][]byte{make([]byte, 4096), make([]byte, 4096)}
+	program := make([]byte, 8192)
+
+	usage := func(stxn SignedTxn) basics.Micros {
+		fees, _ := SummarizeFees([]SignedTxnWithAD{stxn.WithAD()}, proto)
+		return fees
+	}
+	appBase := usage(SignedTxn{Txn: app})
+	programBase := usage(SignedTxn{Txn: payment, Lsig: LogicSig{Logic: program}})
+	require.Greater(t, appBase, basics.Micros(1e6))
+	require.Greater(t, programBase, basics.Micros(1e6))
+
+	for scheme, ss := range sigSchemes {
+		if ss.verifier == nil {
+			continue
+		}
+		sig := SaltedKeySig{Scheme: scheme}
+		surcharge := SigSchemeFeeContribution(proto, scheme)
+		require.Equal(t, 1e6+surcharge, usage(SignedTxn{Txn: payment, SKsig: sig}), scheme)
+		require.Equal(t, appBase+surcharge, usage(SignedTxn{Txn: app, SKsig: sig}), scheme)
+		delegated := SignedTxn{Txn: payment, Lsig: LogicSig{Logic: program, SKsig: sig}}
+		require.Equal(t, programBase+surcharge, usage(delegated), scheme)
+	}
 }
