@@ -49,6 +49,8 @@ type BaseAccountData struct {
 	IncentiveEligible          bool              `codec:"o"`
 	LastProposed               basics.Round      `codec:"p"`
 	LastHeartbeat              basics.Round      `codec:"q"`
+	Mark                       basics.Mark       `codec:"r"`
+	AuthMark                   basics.Mark       `codec:"s"`
 
 	BaseVotingData
 
@@ -295,6 +297,8 @@ func (ba *BaseAccountData) SetCoreAccountData(ad *ledgercore.AccountData) {
 	ba.RewardsBase = ad.RewardsBase
 	ba.RewardedMicroAlgos = ad.RewardedMicroAlgos
 	ba.AuthAddr = ad.AuthAddr
+	ba.Mark = ad.Mark
+	ba.AuthMark = ad.AuthMark
 	ba.TotalAppSchemaNumUint = ad.TotalAppSchema.NumUint
 	ba.TotalAppSchemaNumByteSlice = ad.TotalAppSchema.NumByteSlice
 	ba.TotalExtraAppPages = ad.TotalExtraAppPages
@@ -319,6 +323,8 @@ func (ba *BaseAccountData) SetAccountData(ad *basics.AccountData) {
 	ba.RewardsBase = ad.RewardsBase
 	ba.RewardedMicroAlgos = ad.RewardedMicroAlgos
 	ba.AuthAddr = ad.AuthAddr
+	ba.Mark = ad.Mark
+	ba.AuthMark = ad.AuthMark
 	ba.TotalAppSchemaNumUint = ad.TotalAppSchema.NumUint
 	ba.TotalAppSchemaNumByteSlice = ad.TotalAppSchema.NumByteSlice
 	ba.TotalExtraAppPages = ad.TotalExtraAppPages
@@ -357,6 +363,8 @@ func (ba *BaseAccountData) GetLedgerCoreAccountBaseData() ledgercore.AccountBase
 		RewardsBase:        ba.RewardsBase,
 		RewardedMicroAlgos: ba.RewardedMicroAlgos,
 		AuthAddr:           ba.AuthAddr,
+		Mark:               ba.Mark,
+		AuthMark:           ba.AuthMark,
 		TotalAppSchema: basics.StateSchema{
 			NumUint:      ba.TotalAppSchemaNumUint,
 			NumByteSlice: ba.TotalAppSchemaNumByteSlice,
@@ -395,6 +403,8 @@ func (ba *BaseAccountData) GetAccountData() basics.AccountData {
 		RewardsBase:        ba.RewardsBase,
 		RewardedMicroAlgos: ba.RewardedMicroAlgos,
 		AuthAddr:           ba.AuthAddr,
+		Mark:               ba.Mark,
+		AuthMark:           ba.AuthMark,
 		IncentiveEligible:  ba.IncentiveEligible,
 		TotalAppSchema: basics.StateSchema{
 			NumUint:      ba.TotalAppSchemaNumUint,
@@ -417,6 +427,8 @@ func (ba *BaseAccountData) GetAccountData() basics.AccountData {
 }
 
 // IsEmpty return true if any of the fields other then the UpdateRound are non-zero.
+// Mark and AuthMark are ignored: they add nothing to the minimum balance, so
+// they must not keep an otherwise empty record alive.
 func (ba *BaseAccountData) IsEmpty() bool {
 	return ba.Status == 0 &&
 		ba.MicroAlgos.Raw == 0 &&

@@ -85,8 +85,18 @@ func RandomAccountData(rewardsBase uint64) basics.AccountData {
 		data.VoteKeyDilution = crypto.RandUint64()
 	}
 
+	data.Mark = randomMark()
+	data.AuthMark = randomMark()
+
 	data.RewardsBase = rewardsBase
 	return data
+}
+
+// randomMark returns either no Mark or a Mark of each kind, with equal chance.
+func randomMark() basics.Mark {
+	marks := []basics.Mark{{}, basics.MarkEd25519, basics.MarkMsig, basics.MarkLsig,
+		basics.MarkApp, basics.SaltedMark(protocol.SigSchemeFalcon1024)}
+	return marks[crypto.RandUint64()%uint64(len(marks))]
 }
 
 // RandomOnlineAccountData is similar to RandomAccountData but always creates online account

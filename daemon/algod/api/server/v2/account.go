@@ -154,6 +154,8 @@ func AccountDataToAccount(
 		Assets:                      &assets,
 		TotalAssetsOptedIn:          uint64(len(assets)),
 		AuthAddr:                    addrOrNil(record.AuthAddr),
+		Mark:                        markOrNil(record.Mark),
+		AuthMark:                    markOrNil(record.AuthMark),
 		AppsLocalState:              &appsLocalState,
 		TotalAppsOptedIn:            uint64(len(appsLocalState)),
 		AppsTotalSchema:             &totalAppSchema,
@@ -370,6 +372,14 @@ func AccountToAccountData(a *model.Account) (basics.AccountData, error) {
 	}
 
 	ad.AuthAddr, err = nilToZeroAddr(a.AuthAddr)
+	if err != nil {
+		return basics.AccountData{}, err
+	}
+	ad.Mark, err = nilToZeroMark(a.Mark)
+	if err != nil {
+		return basics.AccountData{}, err
+	}
+	ad.AuthMark, err = nilToZeroMark(a.AuthMark)
 	if err != nil {
 		return basics.AccountData{}, err
 	}

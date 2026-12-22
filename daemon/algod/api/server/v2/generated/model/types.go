@@ -189,6 +189,9 @@ type Account struct {
 	// AuthAddr \[spend\] the address against which signing should be checked. If empty, the address of the current account is used. This field can be updated in any transaction by setting the RekeyTo field.
 	AuthAddr *string `json:"auth-addr,omitempty"`
 
+	// AuthMark \[amark\] the kind of authorization the account's auth-addr has used for it, in the same form as mark. Set from the auth-addr account's own mark when the account is rekeyed, or recorded on the auth-addr's first use for this account. If it is omitted for a rekeyed account, the auth-addr account's own mark applies.
+	AuthMark *string `json:"auth-mark,omitempty"`
+
 	// CreatedApps \[appp\] parameters of applications created by this account including app global data.
 	//
 	// Note: the raw account uses `map[int] -> AppParams` for this type.
@@ -207,6 +210,9 @@ type Account struct {
 
 	// LastProposed The round in which this account last proposed the block.
 	LastProposed *basics.Round `json:"last-proposed,omitempty"`
+
+	// Mark \[mark\] the kind of authorization this account has used while it was its own authorizer: e (Ed25519), m (multisig), l (LogicSig contract account), a (app), or s followed by the salted-key signature scheme (for example sf1 or sm4). Omitted if none has been recorded. A missing mark only means none has been recorded since recording began, not that the account uses Ed25519. If the account is marked m, l, a or s, an Ed25519 signature is refused for it. An e mark is replaced if the account is later authorized in one of those ways, since that proves the earlier Ed25519 signature was forged; no other mark is ever replaced.
+	Mark *string `json:"mark,omitempty"`
 
 	// MinBalance MicroAlgo balance required by the account.
 	//
@@ -232,6 +238,8 @@ type Account struct {
 	// * sig
 	// * msig
 	// * lsig
+	//
+	// Not populated by algod; see mark and auth-mark.
 	SigType *AccountSigType `json:"sig-type,omitempty"`
 
 	// Status \[onl\] delegation status of the account's MicroAlgos
@@ -263,6 +271,8 @@ type Account struct {
 // * sig
 // * msig
 // * lsig
+//
+// Not populated by algod; see mark and auth-mark.
 type AccountSigType string
 
 // AccountApplicationResource AccountApplicationResource describes the account's application resource (local state and params if the account is the creator) for a specific application ID.

@@ -967,6 +967,10 @@ func TestEvaluatorPrefetcherAlignmentCreateApplication(t *testing.T) {
 	requested, prefetched := run(t, l, txn)
 
 	prefetched.pretend(rewardsPool())
+	// The create looks up the new app's account to check that its address has
+	// not been used. The prefetcher can't know the new app's ID (one above the
+	// genesis block's TxnCounter of 2000), so it can't load that account.
+	prefetched.pretend(basics.AppIndex(2001).Address())
 	// The new app's ID is above the previous block's txn counter, so the
 	// evaluator knows it has no params or local state without asking the ledger.
 	require.Empty(t, requested.Apps)
