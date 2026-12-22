@@ -684,6 +684,12 @@ func TestStateOverrideAppValidation(t *testing.T) {
 			override:      simulation.AppOverride{BoxDelta: basics.StateDelta{"": setBytes("")}},
 			expectedError: "box name must not be empty",
 		},
+		{
+			name:          "box too large",
+			aidx:          aidx,
+			override:      simulation.AppOverride{BoxDelta: basics.StateDelta{"a": setBytes(string(make([]byte, bounds.MaxBoxSize+1)))}},
+			expectedError: "size 32769 exceeds maximum 32768",
+		},
 	}
 
 	s := simulation.MakeSimulator(env.Ledger, false)
@@ -693,7 +699,10 @@ func TestStateOverrideAppValidation(t *testing.T) {
 			TxnGroups: [][]transactions.SignedTxn{{txn}},
 			StateOverrides: simulation.StateOverrides{
 				Apps: map[basics.AppIndex]simulation.AppOverride{
-					validAidx: {Creator: creator.Addr, ApprovalProgram: program, ClearStateProgram: program},
+					validAidx: {
+						Creator: creator.Addr, ApprovalProgram: program, ClearStateProgram: program,
+						BoxDelta: basics.StateDelta{"a": setBytes(string(make([]byte, bounds.MaxBoxSize)))},
+					},
 				},
 			},
 		})

@@ -900,6 +900,7 @@ func checkSetAllocBounds(p ConsensusParams) {
 	checkSetMax(p.MaxAssetURLBytes, &bounds.MaxAssetURLBytes)
 	checkSetMax(p.MaxAppBytesValueLen, &bounds.MaxAppBytesValueLen)
 	checkSetMax(p.MaxAppKeyLen, &bounds.MaxAppBytesKeyLen)
+	checkSetMax(int(p.MaxBoxSize), &bounds.MaxBoxSize)
 	checkSetMax(int(p.StateProofTopVoters), &bounds.StateProofTopVoters)
 	checkSetMax(p.MaxTxnBytesPerBlock, &bounds.MaxTxnBytesPerBlock)
 

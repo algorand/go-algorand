@@ -201,7 +201,8 @@ type AppOverride struct {
 
 	// BoxDelta maps box names to their new contents with basics.SetBytesAction, which creates or
 	// replaces the box, or to basics.DeleteAction, which deletes the box. The box must exist to be
-	// deleted. Other existing boxes are left unchanged.
+	// deleted. Other existing boxes are left unchanged. Contents may not be larger than some
+	// supported protocol allows.
 	BoxDelta basics.StateDelta
 }
 
@@ -942,6 +943,10 @@ func (l simulatorLedger) overlayApp(o *stateOverlay, getAccount func(basics.Addr
 		}
 		if vd.Action == basics.SetUintAction {
 			return invalidOverride("app %d box %#x: box values must be bytes", aidx, name)
+		}
+		// An execution trace with state changes copies the whole box for each write to it
+		if len(vd.Bytes) > bounds.MaxBoxSize {
+			return invalidOverride("app %d box %#x size %d exceeds maximum %d", aidx, name, len(vd.Bytes), bounds.MaxBoxSize)
 		}
 		key := apps.MakeBoxKey(uint64(aidx), name)
 		existing, err := l.Ledger.LookupKv(l.start, key)
