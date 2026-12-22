@@ -27,8 +27,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/agreement"
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/merklesignature"
+	"github.com/algorand/go-algorand/data"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/txntest"
@@ -130,6 +132,22 @@ func TestBalanceOverrideLimit(t *testing.T) {
 	require.ErrorContains(t, err, "account balances overflow ledger totals")
 }
 
+func TestMaxOverrideBalance(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.ConsensusParams{RewardsRateRefreshInterval: 10}
+	hdr := func(rate, residue uint64) bookkeeping.BlockHeader {
+		return bookkeeping.BlockHeader{RewardsState: bookkeeping.RewardsState{RewardsRate: rate, RewardsResidue: residue}}
+	}
+	const recalculated = math.MaxUint64 / 10
+	require.Equal(t, uint64(math.MaxUint64-recalculated), maxOverrideBalance(hdr(0, 0), proto))
+	require.Equal(t, uint64(math.MaxUint64-recalculated-7), maxOverrideBalance(hdr(recalculated-1, 7), proto))
+	require.Equal(t, uint64(math.MaxUint64-(recalculated+1)-7), maxOverrideBalance(hdr(recalculated+1, 7), proto))
+	require.Zero(t, maxOverrideBalance(hdr(math.MaxUint64, 7), proto))
+	require.Equal(t, uint64(math.MaxUint64-5-7), maxOverrideBalance(hdr(5, 7), config.ConsensusParams{}))
+}
+
 func TestAppOverrideAllParams(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -143,6 +161,7 @@ func TestAppOverrideAllParams(t *testing.T) {
 		ApprovalProgram:   "#pragma version 8\nint 1",
 		ClearStateProgram: "#pragma version 8\nint 1",
 		GlobalStateSchema: basics.StateSchema{NumUint: 1},
+		ExtraProgramPages: 2,
 	})
 
 	approval := []byte{0x08, 0x81, 0x01}
@@ -193,7 +212,8 @@ func TestAppOverrideAllParams(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, realCreator.TotalAppParams, creatorData.TotalAppParams)
 	require.Equal(t, realCreator.TotalAppSchema.SubSchema(basics.StateSchema{NumUint: 1}), creatorData.TotalAppSchema)
-	require.Equal(t, realCreator.TotalExtraAppPages, creatorData.TotalExtraAppPages)
+	require.Equal(t, uint32(2), realCreator.TotalExtraAppPages)
+	require.Zero(t, creatorData.TotalExtraAppPages)
 
 	sponsorData, _, err := l.LookupWithoutRewards(l.start, sponsor)
 	require.NoError(t, err)
@@ -554,6 +574,15 @@ func TestStatusOverrideSettlesRewards(t *testing.T) {
 	require.NoError(t, overlayAccountFields(&acct, addr, AccountOverride{Status: &offline, Balance: &balance}, rewardUnit, level))
 	require.Equal(t, balance, acct.MicroAlgos)
 	require.Equal(t, uint64(level), acct.RewardsBase)
+
+	// So does one without a status override: the account's pending rewards are forfeited
+	acct = ledgercore.AccountData{AccountBaseData: ledgercore.AccountBaseData{
+		Status: basics.Online, MicroAlgos: basics.MicroAlgos{Raw: 5_000_000}, RewardsBase: 4,
+	}}
+	require.NoError(t, overlayAccountFields(&acct, addr, AccountOverride{Balance: &balance}, rewardUnit, level))
+	require.Equal(t, uint64(level), acct.RewardsBase)
+	moneyAfter, _ = acct.Money(rewardUnit, level)
+	require.Equal(t, balance, moneyAfter)
 }
 
 func TestNotParticipatingOverrideVotingData(t *testing.T) {
@@ -621,6 +650,51 @@ func TestNotParticipatingOverrideVotingData(t *testing.T) {
 		require.NoError(t, err, name)
 		require.Equal(t, basics.VotingData{}, acct.VotingData, name)
 	}
+}
+
+// TestOnlineDataFields checks that onlineData replaces each overridden field, and only those.
+func TestOnlineDataFields(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	original := basics.OnlineAccountData{
+		MicroAlgosWithRewards: basics.MicroAlgos{Raw: 1},
+		VotingData: basics.VotingData{
+			VoteID: crypto.OneTimeSignatureVerifier{2}, SelectionID: crypto.VRFVerifier{3}, StateProofID: merklesignature.Commitment{4},
+			VoteFirstValid: 5, VoteLastValid: 6, VoteKeyDilution: 7,
+		},
+		LastProposed:  8,
+		LastHeartbeat: 9,
+	}
+	expected := basics.OnlineAccountData{
+		MicroAlgosWithRewards: basics.MicroAlgos{Raw: 11},
+		VotingData: basics.VotingData{
+			VoteID: crypto.OneTimeSignatureVerifier{12}, SelectionID: crypto.VRFVerifier{13}, StateProofID: merklesignature.Commitment{14},
+			VoteFirstValid: 15, VoteLastValid: 16, VoteKeyDilution: 17,
+		},
+		IncentiveEligible: true,
+		LastProposed:      18,
+		LastHeartbeat:     19,
+	}
+	// The data of the account at the start round is only used if its status is overridden
+	overridden := basics.OnlineAccountData{MicroAlgosWithRewards: basics.MicroAlgos{Raw: 100}}
+	override := AccountOverride{
+		Balance:           &expected.MicroAlgosWithRewards,
+		VoteID:            &expected.VoteID,
+		SelectionID:       &expected.SelectionID,
+		StateProofID:      &expected.StateProofID,
+		VoteFirstValid:    &expected.VoteFirstValid,
+		VoteLastValid:     &expected.VoteLastValid,
+		VoteKeyDilution:   &expected.VoteKeyDilution,
+		IncentiveEligible: &expected.IncentiveEligible,
+		LastProposed:      &expected.LastProposed,
+		LastHeartbeat:     &expected.LastHeartbeat,
+	}
+	require.Equal(t, original, AccountOverride{}.onlineData(original, overridden))
+	require.Equal(t, expected, override.onlineData(original, overridden))
+	online := basics.Online
+	override.Status = &online
+	require.Equal(t, overridden, override.onlineData(original, overridden))
 }
 
 func TestLastSeenOverrideLimit(t *testing.T) {
@@ -1247,6 +1321,15 @@ func TestUnsettleableLedgerAccount(t *testing.T) {
 	}}, hdr)
 	require.ErrorContains(t, err, "cannot be settled at rewards level")
 	require.NotErrorAs(t, err, &InvalidRequestError{})
+}
+
+func TestSimulateRecoversPanic(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// The simulator dereferences the missing ledger
+	_, err := MakeSimulator(&data.Ledger{}, false).Simulate(Request{})
+	require.EqualError(t, err, "simulation panicked")
 }
 
 func TestRecoverPanic(t *testing.T) {

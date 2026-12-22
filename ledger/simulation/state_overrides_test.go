@@ -17,6 +17,7 @@
 package simulation_test
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"testing"
@@ -968,14 +969,25 @@ func TestStateOverridesDoNotModifyLedger(t *testing.T) {
 	sponsor := env.Accounts[2]
 	proto := env.TxnInfo.CurrentProtocolParams()
 
-	// An existing app with global state and a box on the real ledger
+	// An existing app with global state, local state and a box on the real ledger
 	aidx := env.CreateApp(creator.Addr, simulationtesting.AppParams{
 		ApprovalProgram: `#pragma version 8
 txn ApplicationID
 bz create
+txn OnCompletion
+int OptIn
+==
+bnz optin
 byte "x"
 int 4
 box_create
+return
+optin:
+int 0
+byte "l"
+int 7
+app_local_put
+int 1
 return
 create:
 byte "a"
@@ -984,7 +996,9 @@ app_global_put
 int 1`,
 		ClearStateProgram: "#pragma version 8\nint 1",
 		GlobalStateSchema: basics.StateSchema{NumUint: 1},
+		LocalStateSchema:  basics.StateSchema{NumUint: 1},
 	})
+	env.OptIntoApp(caller.Addr, aidx)
 	env.TransferAlgos(creator.Addr, aidx.Address(), 1_000_000)
 	env.Txn(env.TxnInfo.NewTxn(txntest.Txn{
 		Type:          protocol.ApplicationCallTx,
@@ -1006,9 +1020,26 @@ int 1`,
 		Totals    ledgercore.AccountTotals
 		Accounts  []ledgercore.AccountData
 		App       ledgercore.AppResource
+		Local     ledgercore.AppResource
 		AppExists bool
 		NewExists bool
 		Boxes     [][]byte
+	}
+	// The ledger may return its own maps, slices and pointers, so copy them. Otherwise a snapshot
+	// would change along with the ledger.
+	lookupApp := func(rnd basics.Round, addr basics.Address) ledgercore.AppResource {
+		t.Helper()
+		res, err := env.Ledger.LookupApplication(rnd, addr, aidx)
+		require.NoError(t, err)
+		if res.AppParams != nil {
+			params := res.AppParams.Clone()
+			res.AppParams = &params
+		}
+		if res.AppLocalState != nil {
+			local := res.AppLocalState.Clone()
+			res.AppLocalState = &local
+		}
+		return res
 	}
 	snapshot := func() ledgerSnapshot {
 		t.Helper()
@@ -1022,8 +1053,8 @@ int 1`,
 			require.NoError(t, err)
 			snap.Accounts = append(snap.Accounts, acct)
 		}
-		snap.App, err = env.Ledger.LookupApplication(snap.Latest, creator.Addr, aidx)
-		require.NoError(t, err)
+		snap.App = lookupApp(snap.Latest, creator.Addr)
+		snap.Local = lookupApp(snap.Latest, caller.Addr)
 		_, snap.AppExists, err = env.Ledger.GetCreatorForRound(snap.Latest, basics.CreatableIndex(aidx), basics.AppCreatable)
 		require.NoError(t, err)
 		_, snap.NewExists, err = env.Ledger.GetCreatorForRound(snap.Latest, basics.CreatableIndex(newAidx), basics.AppCreatable)
@@ -1031,23 +1062,33 @@ int 1`,
 		for _, key := range boxKeys {
 			value, err := env.Ledger.LookupKv(snap.Latest, key)
 			require.NoError(t, err)
-			snap.Boxes = append(snap.Boxes, value)
+			snap.Boxes = append(snap.Boxes, bytes.Clone(value))
 		}
 		return snap
 	}
 	before := snapshot()
 	require.True(t, before.AppExists)
 	require.False(t, before.NewExists)
+	require.Equal(t, basics.TealKeyValue{"a": {Type: basics.TealUintType, Uint: 1}}, before.App.AppParams.GlobalState)
+	require.Equal(t, basics.TealKeyValue{"l": {Type: basics.TealUintType, Uint: 7}}, before.Local.AppLocalState.KeyValue)
 
-	// Replace the app's program with one that modifies global state, both boxes, and pays the
-	// caller from the app account
+	// Replace the app's program with one that modifies global state, local state, both boxes, and
+	// pays the caller from the app account
 	mutatingProgram := assemble(t, `#pragma version 8
 byte "a"
 int 99
 app_global_put
+int 0
+byte "l"
+int 98
+app_local_put
 byte "y"
 byte "zzz"
 box_put
+byte "x"
+int 0
+byte "xx"
+box_replace
 byte "x"
 box_del
 assert
@@ -1061,7 +1102,8 @@ itxn_field Amount
 itxn_submit
 int 1`)
 	clear := assemble(t, "#pragma version 8\nint 1")
-	globalSchema := basics.StateSchema{NumUint: 1}
+	newSchema := basics.StateSchema{NumUint: 1}
+	largerSchema := basics.StateSchema{NumUint: 2}
 	version := uint64(3)
 	yes := true
 	balance := func(microAlgos uint64) simulation.AccountOverride {
@@ -1081,8 +1123,11 @@ int 1`)
 		TxnGroups: [][]transactions.SignedTxn{{txn}},
 		StateOverrides: simulation.StateOverrides{
 			Accounts: map[basics.Address]simulation.AccountOverride{
-				creator.Addr:      balance(50_000_000),
-				caller.Addr:       balance(40_000_000),
+				creator.Addr: balance(50_000_000),
+				caller.Addr: {
+					Balance: &basics.MicroAlgos{Raw: 40_000_000},
+					Apps:    map[basics.AppIndex]simulation.AppLocalStateOverride{aidx: {Schema: &largerSchema}},
+				},
 				sponsor.Addr:      balance(30_000_000),
 				aidx.Address():    balance(20_000_000),
 				newAidx.Address(): balance(10_000_000),
@@ -1090,18 +1135,21 @@ int 1`)
 			Apps: map[basics.AppIndex]simulation.AppOverride{
 				aidx: {
 					ApprovalProgram: mutatingProgram,
-					Version:         &version,
-					SizeSponsor:     &sponsor.Addr,
-					ForeignBoxReads: &yes,
-					FamilyBoxAccess: &yes,
-					GlobalDelta:     basics.StateDelta{"a": setUint(5)},
-					BoxDelta:        basics.StateDelta{"y": setBytes("yyy")},
+					// Room for a new key
+					GlobalStateSchema: &largerSchema,
+					Version:           &version,
+					SizeSponsor:       &sponsor.Addr,
+					ForeignBoxReads:   &yes,
+					FamilyBoxAccess:   &yes,
+					GlobalDelta:       basics.StateDelta{"a": setUint(5), "b": setUint(6)},
+					LocalDeltas:       map[basics.Address]basics.StateDelta{caller.Addr: {"l": setUint(8), "m": setUint(9)}},
+					BoxDelta:          basics.StateDelta{"y": setBytes("yyy")},
 				},
 				newAidx: {
 					Creator:           creator.Addr,
 					ApprovalProgram:   clear,
 					ClearStateProgram: clear,
-					GlobalStateSchema: &globalSchema,
+					GlobalStateSchema: &newSchema,
 					BoxDelta:          basics.StateDelta{"n": setBytes("new")},
 				},
 			},

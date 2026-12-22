@@ -34,11 +34,33 @@ import (
 	"github.com/algorand/go-algorand/crypto/merklesignature"
 	"github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
 	"github.com/algorand/go-algorand/data/basics"
+	"github.com/algorand/go-algorand/data/committee"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/ledger/simulation"
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
+
+// requireEveryFieldConverted checks that each field of full affects the result of convert, so that a
+// field added to the API but not to the conversion is caught. Every field of full must be set, except
+// for those excluded.
+func requireEveryFieldConverted[M, S any](t *testing.T, full M, convert func(M) (S, error), excluded ...string) {
+	t.Helper()
+	expected, err := convert(full)
+	require.NoError(t, err)
+	for i := range reflect.TypeFor[M]().NumField() {
+		name := reflect.TypeFor[M]().Field(i).Name
+		if slices.Contains(excluded, name) {
+			continue
+		}
+		require.False(t, reflect.ValueOf(full).Field(i).IsZero(), "%T.%s is not tested", full, name)
+		without := full
+		reflect.ValueOf(&without).Elem().Field(i).SetZero()
+		converted, err := convert(without)
+		require.NoError(t, err)
+		require.NotEqual(t, expected, converted, "%T.%s is not converted", full, name)
+	}
+}
 
 func TestConvertAccountOverride(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -59,7 +81,8 @@ func TestConvertAccountOverride(t *testing.T) {
 	lastProposed, lastHeartbeat := basics.Round(9), basics.Round(10)
 	status := "Online"
 
-	override, err := convertAccountOverride(model.SimulateAccountOverride{
+	holdingAmount, localUints := uint64(11), uint64(12)
+	full := model.SimulateAccountOverride{
 		Balance:                   &balance,
 		AuthAddr:                  &authAddrStr,
 		Status:                    &status,
@@ -72,8 +95,22 @@ func TestConvertAccountOverride(t *testing.T) {
 		IncentiveEligible:         &yes,
 		LastProposed:              &lastProposed,
 		LastHeartbeat:             &lastHeartbeat,
-	})
+		Assets:                    &[]model.SimulateAssetHoldingOverride{{AssetID: 13, Amount: &holdingAmount, IsFrozen: &yes}},
+		Apps: &[]model.SimulateAppLocalStateOverride{
+			{AppID: 14, Schema: &model.ApplicationStateSchema{NumUint: localUints, NumByteSlice: 15}},
+			{AppID: 16, OptOut: &yes},
+		},
+	}
+	override, err := convertAccountOverride(full)
 	require.NoError(t, err)
+	requireEveryFieldConverted(t, full, convertAccountOverride, "Address")
+	requireEveryFieldConverted(t, (*full.Assets)[0], func(holding model.SimulateAssetHoldingOverride) (simulation.AccountOverride, error) {
+		return convertAccountOverride(model.SimulateAccountOverride{Assets: &[]model.SimulateAssetHoldingOverride{holding}})
+	})
+	requireEveryFieldConverted(t, model.SimulateAppLocalStateOverride{AppID: 14, Schema: (*full.Apps)[0].Schema, OptOut: &yes},
+		func(local model.SimulateAppLocalStateOverride) (simulation.AccountOverride, error) {
+			return convertAccountOverride(model.SimulateAccountOverride{Apps: &[]model.SimulateAppLocalStateOverride{local}})
+		})
 	online := basics.Online
 	require.Equal(t, simulation.AccountOverride{
 		Balance:           &basics.MicroAlgos{Raw: balance},
@@ -88,6 +125,11 @@ func TestConvertAccountOverride(t *testing.T) {
 		IncentiveEligible: &yes,
 		LastProposed:      &lastProposed,
 		LastHeartbeat:     &lastHeartbeat,
+		Assets:            map[basics.AssetIndex]simulation.AssetHoldingOverride{13: {Amount: &holdingAmount, Frozen: &yes}},
+		Apps: map[basics.AppIndex]simulation.AppLocalStateOverride{
+			14: {Schema: &basics.StateSchema{NumUint: localUints, NumByteSlice: 15}},
+			16: {OptOut: true},
+		},
 	}, override)
 
 	// Omitted fields are left unset
@@ -125,6 +167,162 @@ func TestConvertAccountOverride(t *testing.T) {
 		_, err = convertAccountOverride(tc.override)
 		require.ErrorContains(t, err, tc.expected, tc.name)
 	}
+}
+
+func TestConvertAppOverride(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	creator, sponsor, local := basics.Address{1}, basics.Address{2}, basics.Address{3}
+	creatorStr, sponsorStr := creator.String(), sponsor.String()
+	approval, clear := []byte{4}, []byte{5}
+	extraPages, version := uint32(6), uint64(7)
+	yes := true
+	number := uint64(8)
+	value := base64.StdEncoding.EncodeToString([]byte("value"))
+	delta := func(key string, value model.EvalDelta) model.StateDelta {
+		return model.StateDelta{{Key: base64.StdEncoding.EncodeToString([]byte(key)), Value: value}}
+	}
+	globalDelta := delta("global", model.EvalDelta{Action: uint64(basics.SetUintAction), Uint: &number})
+	boxDelta := delta("box", model.EvalDelta{Action: uint64(basics.SetBytesAction), Bytes: &value})
+	full := model.SimulateAppOverride{
+		Creator:           &creatorStr,
+		ApprovalProgram:   &approval,
+		ClearStateProgram: &clear,
+		GlobalStateSchema: &model.ApplicationStateSchema{NumUint: 9, NumByteSlice: 10},
+		LocalStateSchema:  &model.ApplicationStateSchema{NumUint: 11, NumByteSlice: 12},
+		ExtraProgramPages: &extraPages,
+		Version:           &version,
+		SizeSponsor:       &sponsorStr,
+		ForeignBoxReads:   &yes,
+		GlobalStateDelta:  &globalDelta,
+		LocalStateDelta: &[]model.AccountStateDelta{{
+			Address: local.String(),
+			Delta:   delta("local", model.EvalDelta{Action: uint64(basics.DeleteAction)}),
+		}},
+		BoxDelta: &boxDelta,
+	}
+	expected := simulation.AppOverride{
+		Creator:           creator,
+		ApprovalProgram:   approval,
+		ClearStateProgram: clear,
+		GlobalStateSchema: &basics.StateSchema{NumUint: 9, NumByteSlice: 10},
+		LocalStateSchema:  &basics.StateSchema{NumUint: 11, NumByteSlice: 12},
+		ExtraProgramPages: &extraPages,
+		Version:           &version,
+		SizeSponsor:       &sponsor,
+		ForeignBoxReads:   &yes,
+		GlobalDelta:       basics.StateDelta{"global": {Action: basics.SetUintAction, Uint: number}},
+		LocalDeltas:       map[basics.Address]basics.StateDelta{local: {"local": {Action: basics.DeleteAction}}},
+		BoxDelta:          basics.StateDelta{"box": {Action: basics.SetBytesAction, Bytes: "value"}},
+	}
+	// FamilyBoxAccess is set separately, to tell it apart from ForeignBoxReads
+	override, err := convertAppOverride(full)
+	require.NoError(t, err)
+	require.Equal(t, expected, override)
+	full.FamilyBoxAccess, expected.FamilyBoxAccess = &yes, &yes
+	override, err = convertAppOverride(full)
+	require.NoError(t, err)
+	require.Equal(t, expected, override)
+	requireEveryFieldConverted(t, full, convertAppOverride, "Id")
+
+	// Omitted fields are left unset, but an empty program is not the same as an omitted one
+	override, err = convertAppOverride(model.SimulateAppOverride{ApprovalProgram: &[]byte{}})
+	require.NoError(t, err)
+	require.Equal(t, simulation.AppOverride{ApprovalProgram: []byte{}}, override)
+}
+
+func TestConvertAssetOverride(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	addrs := []basics.Address{{1}, {2}, {3}, {4}, {5}}
+	strs := make([]string, len(addrs))
+	for i, addr := range addrs {
+		strs[i] = addr.String()
+	}
+	total, decimals, yes := uint64(6), uint32(7), true
+	unitName, name, url := "unit", "name", "url"
+	hash := []byte{31: 8}
+	full := model.SimulateAssetOverride{
+		Creator:       &strs[0],
+		Total:         &total,
+		Decimals:      &decimals,
+		DefaultFrozen: &yes,
+		UnitName:      &unitName,
+		Name:          &name,
+		Url:           &url,
+		MetadataHash:  &hash,
+		Manager:       &strs[1],
+		Reserve:       &strs[2],
+		Freeze:        &strs[3],
+		Clawback:      &strs[4],
+	}
+	expected := simulation.AssetOverride{
+		Creator:       addrs[0],
+		Total:         &total,
+		Decimals:      &decimals,
+		DefaultFrozen: &yes,
+		UnitName:      &unitName,
+		AssetName:     &name,
+		URL:           &url,
+		MetadataHash:  &[32]byte{31: 8},
+		Manager:       &addrs[1],
+		Reserve:       &addrs[2],
+		Freeze:        &addrs[3],
+		Clawback:      &addrs[4],
+	}
+	override, err := convertAssetOverride(full)
+	require.NoError(t, err)
+	require.Equal(t, expected, override)
+	requireEveryFieldConverted(t, full, convertAssetOverride, "Id", "UnitNameB64", "NameB64", "UrlB64")
+
+	unitNameB64, nameB64, urlB64 := []byte(unitName), []byte(name), []byte(url)
+	full.UnitName, full.Name, full.Url = nil, nil, nil
+	full.UnitNameB64, full.NameB64, full.UrlB64 = &unitNameB64, &nameB64, &urlB64
+	override, err = convertAssetOverride(full)
+	require.NoError(t, err)
+	require.Equal(t, expected, override)
+
+	override, err = convertAssetOverride(model.SimulateAssetOverride{})
+	require.NoError(t, err)
+	require.Equal(t, simulation.AssetOverride{}, override)
+}
+
+func TestConvertBlockOverride(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	timestamp := int64(1)
+	seed := []byte{31: 2}
+	proposer, feeSink := basics.Address{3}, basics.Address{4}
+	proposerStr, feeSinkStr := proposer.String(), feeSink.String()
+	fees, bonus, payout := uint64(5), uint64(6), uint64(7)
+	full := model.SimulateBlockOverride{
+		Timestamp:      &timestamp,
+		Seed:           &seed,
+		Proposer:       &proposerStr,
+		FeeSink:        &feeSinkStr,
+		FeesCollected:  &fees,
+		Bonus:          &bonus,
+		ProposerPayout: &payout,
+	}
+	override, err := convertBlockOverride(full)
+	require.NoError(t, err)
+	require.Equal(t, simulation.BlockOverride{
+		TimeStamp:      &timestamp,
+		Seed:           &committee.Seed{31: 2},
+		Proposer:       &proposer,
+		FeeSink:        &feeSink,
+		FeesCollected:  &basics.MicroAlgos{Raw: fees},
+		Bonus:          &basics.MicroAlgos{Raw: bonus},
+		ProposerPayout: &basics.MicroAlgos{Raw: payout},
+	}, override)
+	requireEveryFieldConverted(t, full, convertBlockOverride, "Round")
+
+	override, err = convertBlockOverride(model.SimulateBlockOverride{})
+	require.NoError(t, err)
+	require.Equal(t, simulation.BlockOverride{}, override)
 }
 
 // setZeroValues sets every pointer reachable from v to a zero value. Byte slices are set to be empty,
