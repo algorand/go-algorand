@@ -18,8 +18,11 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,7 +31,9 @@ import (
 
 	"github.com/algorand/go-algorand/daemon/kmd/config"
 	"github.com/algorand/go-algorand/daemon/kmd/session"
+	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/logging"
+	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
@@ -88,6 +93,55 @@ func TestSwaggerEndpoint(t *testing.T) {
 
 	a.Equal(http.StatusOK, rr.Code)
 	a.Equal("application/json", rr.Header().Get("Content-Type"))
+}
+
+// TestSwaggerPartialMultisigNames checks that the spec lists every field of a
+// partial multisig under a name that protocol.NewJSONDecoder accepts. go-swagger
+// names a property after the json tag of its field, or after the Go field, and
+// the decoder refuses the Go field names of these types.
+func TestSwaggerPartialMultisigNames(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	a := require.New(t)
+
+	h := makeTestHandler(t, nil, false, nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/swagger.json", nil))
+	var spec struct {
+		Definitions map[string]struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"definitions"`
+	}
+	a.NoError(json.Unmarshal(rr.Body.Bytes(), &spec))
+
+	// types grows to hold every struct type that a partial multisig reaches.
+	types := []reflect.Type{reflect.TypeFor[transactions.MultisigSig]()}
+	for i := 0; i < len(types); i++ {
+		typ := types[i]
+		properties := spec.Definitions[typ.Name()].Properties
+		for name := range properties {
+			body := strings.NewReader(fmt.Sprintf("{%q:null}", name))
+			a.NoError(protocol.NewJSONDecoder(body).Decode(reflect.New(typ).Interface()), "%s.%s", typ.Name(), name)
+		}
+
+		exported := 0
+		for j := range typ.NumField() {
+			if !typ.Field(j).IsExported() {
+				continue
+			}
+			exported++
+			field := typ.Field(j).Type
+			for field.Kind() == reflect.Slice || field.Kind() == reflect.Array {
+				field = field.Elem()
+			}
+			if field.Kind() == reflect.Struct && !slices.Contains(types, field) {
+				types = append(types, field)
+			}
+		}
+		// The spec leaves no field out.
+		a.Len(properties, exported, typ.Name())
+	}
+	a.Contains(types, reflect.TypeFor[transactions.MultisigSubsig]())
 }
 
 func TestOptionsAnyPath(t *testing.T) {
