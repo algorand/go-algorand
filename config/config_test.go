@@ -387,6 +387,18 @@ func TestLocal_ConfigLatestVersion(t *testing.T) {
 	a.Equal(getLatestConfigVersion(), defaultLocal.Version)
 }
 
+func TestUnsupportedSigCostVersion(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	params := Consensus[protocol.ConsensusFuture]
+	params.SigCostVersion = MaxSigCostVersion + 1
+	require.NoError(t, SaveConfigurableConsensus(dir, ConsensusProtocols{"custom": params}))
+	_, err := PreloadConfigurableConsensusProtocols(dir)
+	require.ErrorContains(t, err, "protocol custom: unsupported SigCostVersion")
+}
+
 func TestConsensusUpgrades(t *testing.T) {
 	partitiontest.PartitionTest(t)
 

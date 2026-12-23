@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
@@ -80,6 +81,29 @@ func TestAuthorizeWithProgram(t *testing.T) {
 	}
 	authorizeWithProgram(&rekeyed, lsig, false)
 	require.Equal(t, salted.SKsig, rekeyed.SKsig)
+}
+
+func TestLogicSigFee(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	var stxn transactions.SignedTxn
+	stxn.Txn.Type = protocol.PaymentTx
+	stxn.Txn.Fee = proto.MinFee()
+	stxn.Lsig.Logic = make([]byte, proto.LogicSigMaxSize+500)
+	stxn.Lsig.SKsig.Scheme = protocol.SigSchemeSecp256k1
+
+	// The delegation adds 13.3 microAlgos and the extra program bytes add 50.
+	require.NoError(t, setLogicSigFee(&stxn, proto, 0))
+	require.Equal(t, uint64(1064), stxn.Txn.Fee.Raw)
+
+	// The pool fee crosses the uint16 boundary, adding two bytes to the fee.
+	const feePerByte = 100
+	before := stxn.GetEncodedLength()
+	require.NoError(t, setLogicSigFee(&stxn, proto, feePerByte))
+	require.Equal(t, before+2, stxn.GetEncodedLength())
+	require.Equal(t, uint64(stxn.GetEncodedLength()*feePerByte), stxn.Txn.Fee.Raw)
 }
 
 func TestDeterminePathToSourceFromSourceMap(t *testing.T) {
