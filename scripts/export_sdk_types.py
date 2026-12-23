@@ -144,6 +144,9 @@ def export_type(name, src, dst, comment=True, package=""):
 def export_var(name, src, dst, comment=True):
     export_thing("var {thing} ", name, src, dst, comment=comment)
 
+def export_const(name, src, dst, comment=True):
+    export_thing("const {thing} ", name, src, dst, comment=comment)
+
 def export_func(name, src, dst, comment=True):
     export_thing("func {thing}(", name, src, dst, comment=comment)
 
@@ -224,6 +227,7 @@ if __name__ == "__main__":
     export_type("BonusPlan", src, dst, package="types.")
     export_type("PaysetCommitType", src, dst, package="types.")
     export_type("ConsensusProtocols", src, dst, package="types.")
+    export_const("MaxSigCostVersion", src, dst)
     export_var("Consensus", src, dst)
     export_func("initConsensusProtocols", src, dst)
     export_func("(cp ConsensusProtocols) DeepCopy", src, dst)
@@ -239,6 +243,9 @@ if __name__ == "__main__":
     export_func("PreloadConfigurableConsensusProtocols", src, dst)
     export_func("LoadConfigurableConsensusProtocols", src, dst)
     # do not export SetConfigurableConsensusProtocols(), since go-algorand sets bounds, SDK does not
+
+    # The SDK has its own import block for these functions.
+    subprocess.run(["go", "run", "golang.org/x/tools/cmd/goimports", "-w", SDK + dst], check=True)
 
     # Common transaction types
     export_type("Header", "data/transactions/transaction.go", "transaction")

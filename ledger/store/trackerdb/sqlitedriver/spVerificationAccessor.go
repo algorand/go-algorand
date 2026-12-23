@@ -159,7 +159,7 @@ func (spa *stateProofVerificationReader) getAllSPContextsInternal(ctx context.Co
 			result = append(result, record)
 		}
 
-		return nil
+		return rows.Err()
 	}
 
 	err := db.Retry(queryFunc)
