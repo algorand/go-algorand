@@ -171,6 +171,9 @@ func checkHybridEncoding(sig []byte, slots []SaltedKeySig) error {
 // Check the policy count before allocating. A fresh slot per member also
 // keeps omitted fields from inheriting values from a previous map.
 func readHybridProof(sig []byte, members int) ([]SaltedKeySig, error) {
+	if len(sig) == 0 {
+		return nil, errors.New("empty hs proof: it must list the selected signers")
+	}
 	if len(sig) > maxHybridSignatureSize {
 		return nil, errSaltedKeySigTooLarge
 	}
@@ -333,11 +336,8 @@ func (p SaltedKeySig) CheckHybridPlan(proto config.ConsensusParams, message cryp
 	if err := checkHybridEncoding(p.Signature, selection.slots); err != nil {
 		return false, err
 	}
-	batch := crypto.MakeBatchVerifier()
-	if err := selection.verifyMembers(message, batch); err != nil {
-		return false, err
-	}
-	if err := batch.Verify(); err != nil {
+	// A failed batch would not tell which slot is invalid.
+	if err := selection.verifyMembers(message, nil); err != nil {
 		return false, err
 	}
 	return true, nil

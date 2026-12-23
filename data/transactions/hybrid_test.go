@@ -713,7 +713,7 @@ func TestHybridPlan(t *testing.T) {
 	proto = ed.proto
 	reject(ed.sksig, ErrSigSchemeNotSupported.Error())
 	reject(SaltedKeySig{Scheme: hs.Scheme}, "invalid hs policy")
-	reject(SaltedKeySig{Scheme: hs.Scheme, PublicKey: hs.PublicKey}, msgp.ErrShortBytes.Error())
+	reject(SaltedKeySig{Scheme: hs.Scheme, PublicKey: hs.PublicKey}, "empty hs proof")
 	reject(makeTestHybrid(t, policy, []SaltedKeySig{{}, {}, pending}), "threshold")
 	reject(makeTestHybrid(t, policy, []SaltedKeySig{ed.sksig, pending}), "proof count")
 	bad := hs
@@ -739,11 +739,13 @@ func TestHybridPlan(t *testing.T) {
 	}
 	bad = makeTestHybrid(t, policy, []SaltedKeySig{{}, falcon, ed2.sksig})
 	planned, err = bad.CheckHybridPlan(proto, msg)
-	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
+	require.ErrorIs(t, err, crypto.ErrSigInvalid)
+	require.ErrorContains(t, err, "hs slot 2")
 	require.False(t, planned)
 	bad = makeTestHybrid(t, policy, []SaltedKeySig{{}, f1.sksig, pending})
 	planned, err = bad.CheckHybridPlan(proto, msg)
 	require.ErrorIs(t, err, crypto.ErrSigInvalid)
+	require.ErrorContains(t, err, "hs slot 1")
 	require.False(t, planned)
 }
 

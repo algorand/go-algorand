@@ -89,13 +89,16 @@ func TestCheckHybridPlan(t *testing.T) {
 		require.Equal(t, 1e6+price, usage)
 
 		changed := txn
+		prefix := "salted-key signature validation failed: hs slot 0"
 		if delegated {
 			changed.Lsig.SKsig.Salt++
+			prefix = "salted-key signature delegation validation failed: hs slot 0"
 		} else {
 			changed.Txn.Amount.Raw++
 		}
 		got, err := checkHybridPlan(proto, &changed)
-		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
+		require.ErrorIs(t, err, crypto.ErrSigInvalid)
+		require.ErrorContains(t, err, prefix)
 		require.Zero(t, got)
 
 		conflict := txn

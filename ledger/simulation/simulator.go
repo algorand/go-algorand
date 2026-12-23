@@ -191,13 +191,19 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 
 	root := sig.Address()
 	var message crypto.Hashable = &txn.Txn
+	kind := "signature"
 	if txn.Lsig.HasProgram() {
 		// FixSigners may correct AuthAddr, but the delegation commits to this root.
 		message = logic.SKsigDelegatedProgram{Addr: root, Program: txn.Lsig.Logic}
+		kind = "signature delegation"
 	}
 	planned, err := sig.CheckHybridPlan(proto, message)
-	if err != nil || !planned {
-		return basics.Address{}, err
+	if err != nil {
+		// Match the prefix that the group verifier uses for a complete proof.
+		return basics.Address{}, fmt.Errorf("salted-key %s validation failed: %w", kind, err)
+	}
+	if !planned {
+		return basics.Address{}, nil
 	}
 	return root, nil
 }

@@ -136,10 +136,17 @@ func TestHybridFees(t *testing.T) {
 		require.Contains(t, result.FailureMessage, "fees is less than")
 		require.Equal(t, basics.Micros(1_206_400), result.GroupUsage)
 
-		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1, 1)} {
-			*proof = invalid
+		for _, invalid := range []struct {
+			proof transactions.SaltedKeySig
+			want  string
+		}{
+			{transactions.SaltedKeySig{Scheme: hs.Scheme}, "invalid hs policy"},
+			{hs, "validation failed: empty hs proof"},
+			{sign(msg, 1, 1), "validation failed: hs weight 1 below threshold 2"},
+		} {
+			*proof = invalid.proof
 			result = simulate(true, stxn)
-			require.NotEmpty(t, result.FailureMessage)
+			require.Contains(t, result.FailureMessage, invalid.want)
 			require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
 			require.Zero(t, result.GroupUsage)
 			require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
@@ -149,7 +156,7 @@ func TestHybridFees(t *testing.T) {
 		// A bad approval or authorizer does not change the price of the selection.
 		*proof = sign(transactions.Transaction{}, 2, 1)
 		result = simulate(true, stxn)
-		require.NotEmpty(t, result.FailureMessage)
+		require.Contains(t, result.FailureMessage, "validation failed: hs slot 0")
 		require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
 		require.Equal(t, basics.Micros(1_110_700), result.GroupUsage)
 		require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
