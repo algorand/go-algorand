@@ -26,6 +26,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
@@ -396,18 +397,9 @@ func runSaltedSignProgramWithOptions(opts saltedSignProgramOptions) error {
 		return err
 	}
 
-	program, err := readFile(opts.program)
+	program, err := readCompiledProgram(opts.program)
 	if err != nil {
-		return fmt.Errorf("cannot read program from %s: %w", opts.program, err)
-	}
-	if len(program) == 0 {
-		return errors.New("program is empty")
-	}
-	if strings.HasSuffix(opts.program, ".teal") {
-		return fmt.Errorf("%s looks like TEAL source; compile it first (e.g. goal clerk compile) and don't use the .teal extension", opts.program)
-	}
-	if looksLikeTealSource(program) {
-		return errors.New("program is not compiled bytecode; compile it first (e.g. goal clerk compile) and don't use the .teal extension")
+		return err
 	}
 	sksig, err := signSalted(hctx, logic.SKsigDelegatedProgram{Addr: hctx.signing.Public.address(), Program: program})
 	if err != nil {
@@ -424,15 +416,32 @@ func runSaltedSignProgramWithOptions(opts saltedSignProgramOptions) error {
 	return nil
 }
 
-// looksLikeTealSource reports whether data is entirely printable ASCII and
-// whitespace, resembling TEAL source rather than compiled bytecode.
+func readCompiledProgram(filename string) ([]byte, error) {
+	program, err := readFile(filename)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read program from %s: %w", filename, err)
+	}
+	if len(program) == 0 {
+		return nil, errors.New("program is empty")
+	}
+	if strings.HasSuffix(filename, ".teal") {
+		return nil, fmt.Errorf("%s looks like TEAL source; compile it first (e.g. goal clerk compile) and don't use the .teal extension", filename)
+	}
+	if looksLikeTealSource(program) {
+		return nil, errors.New("program is not compiled bytecode; compile it first (e.g. goal clerk compile) and don't use the .teal extension")
+	}
+	return program, nil
+}
+
 func looksLikeTealSource(data []byte) bool {
 	for _, b := range data {
 		if (b < ' ' && b != '\t' && b != '\n' && b != '\r') || b > '~' {
 			return false
 		}
 	}
-	return true
+	// A compiled v10 program can start with a newline followed by printable bytes.
+	proto := config.Consensus[protocol.ConsensusFuture]
+	return logic.CheckSignature(data, logic.NewSigEvalParams(nil, &proto, logic.NoHeaderLedger{})) != nil
 }
 
 func runSaltedCheckAddress(address string) error {

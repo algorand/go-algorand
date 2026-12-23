@@ -97,8 +97,8 @@ def replace_between(filename, content, start_pattern, stop_pattern=None):
 SDK="../go-algorand-sdk/"
 
 def sdkize(input, prefix=""):
-    # allocbounds are not used by the SDK. It's confusing to leave them in.
-    input = re.sub(",(allocbound|maxtotalbytes)=.*\"", '"', input)
+    # Keep codec options that follow a bound, such as required on HybridPolicy.Members.
+    input = re.sub(r',(allocbound|maxtotalbytes)=[^,"]+', '', input)
     input = re.sub("^\\s*//msgp:(allocbound|sort|ignore).*\n", '', input, flags=re.MULTILINE)
 
     # protocol.ConsensusVersion and protocolConsensusVxx constants are
@@ -155,6 +155,11 @@ def export_thing(pattern, name, src, dst, comment=True, package=""):
 
     with open(src, 'r', encoding='utf-8') as f:
         src_content = f.read()
+
+    # Extract one variable from a grouped var declaration and export it
+    # as a standalone declaration in the SDK.
+    if pattern == "var {thing} " and start not in src_content:
+        src_content = re.sub(rf"^\t{re.escape(name)} +=", start + "=", src_content, count=1, flags=re.MULTILINE)
 
     line = _find_line(src_content, start)
     if line == "":
@@ -298,8 +303,13 @@ if __name__ == "__main__":
 
     # Signature scheme tag and address salt
     export_type("SigScheme", "protocol/sig_scheme.go", "transaction")
+    export_var("SigSchemeHybrid", "protocol/sig_scheme.go", "transaction")
     export_type("AddressSalt", "data/basics/salted_address.go", "transaction")
 
     # Signature types
     export_type("SaltedKeySig", "data/transactions/sksig.go", "signature")
     export_func("(p SaltedKeySig) Blank", "data/transactions/sksig.go", "signature")
+
+    src = "data/transactions/hybrid.go"
+    export_type("HybridMember", src, "signature")
+    export_type("HybridPolicy", src, "signature")
