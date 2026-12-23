@@ -17,6 +17,7 @@
 package simulation_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -319,5 +320,39 @@ int 1`,
 			require.Equal(t, simulation.TxnPath{i}, g.FailedAt)
 			require.Zero(t, g.Txns[i].FixedSigner)
 		}
+	}
+}
+
+// A program's escrow account can be rekeyed to an account that delegates the
+// same program. The sender is then the address that check substitutes.
+func TestDelegatedPlaceholderEscrowSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	_, _, sign := hybridFixture(t)
+	key := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	sim := simulation.MakeSimulator(env.Ledger, false)
+	for i, placeholder := range []transactions.SaltedKeySig{
+		sign(nil, 2, 0),
+		{Scheme: key.Scheme, Salt: key.Salt, PublicKey: key.PublicKey},
+	} {
+		program := logic.MustAssemble(fmt.Sprintf("#pragma version 2\nint %d", i+1))
+		escrow := basics.Address(logic.HashProgram(program))
+		env.TransferAlgos(env.Accounts[0].Addr, escrow, 1_000_000)
+		payment := txntest.Txn{Type: protocol.PaymentTx, Sender: escrow, Receiver: escrow, RekeyTo: placeholder.Address()}
+		rekey := env.TxnInfo.NewTxn(payment).SignedTxn()
+		rekey.Lsig.Logic = program
+		env.Txn(rekey)
+
+		payment.Fee = 1111
+		stxn := env.TxnInfo.NewTxn(payment).SignedTxn()
+		stxn.AuthAddr = placeholder.Address()
+		stxn.Lsig = transactions.LogicSig{Logic: program, SKsig: placeholder}
+		result, err := sim.Simulate(simulation.Request{
+			TxnGroups: [][]transactions.SignedTxn{{stxn}}, AllowEmptySignatures: true,
+		})
+		require.NoError(t, err)
+		require.Empty(t, result.TxnGroups[0].FailureMessage)
 	}
 }
