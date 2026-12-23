@@ -134,7 +134,6 @@ ALGOD_LEGACY_OVERRIDES = {
     "/definitions/Account/properties/status": {"enum": None},
     # SDK generators skip definitions and responses tagged private.
     "/definitions/DebugSettingsProf": {"tags": ["private"]},
-    "/definitions/NodeConfig": {"tags": ["private"]},
     "/responses/CatchpointAbortResponse": {"tags": ["private"]},
     "/responses/CatchpointStartResponse": {"tags": ["private"]},
     # Integer parameters, by position, that kept their format next to x-go-type (see
@@ -176,7 +175,6 @@ ALGOD_LEGACY_OVERRIDES = {
     "/paths/~1v2~1blocks~1{round}~1transactions~1{txid}~1proof/get/parameters/1": {"x-algorand-format": None},
     "/paths/~1v2~1deltas~1txn~1group~1{id}/get/parameters/0": {"x-algorand-format": None},
     "/paths/~1v2~1transactions~1pending~1{txid}/get/parameters/0": {"x-algorand-format": None},
-    "/definitions/NodeConfig/properties/PriorityPeers": {"x-algorand-key-format": None},
 }
 
 

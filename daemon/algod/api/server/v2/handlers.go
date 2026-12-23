@@ -2250,17 +2250,10 @@ func (v2 *Handlers) TealCompile(ctx echo.Context, params model.TealCompileParams
 	addr := basics.Address(pd)
 
 	// If source map flag is enabled, then return the map.
-	var sourcemap *model.SourceMap
+	var sourcemap *logic.SourceMap
 	if *params.Sourcemap {
 		rawmap := logic.GetSourceMap([]string{"<body>"}, ops.OffsetToSource)
-		sourcemap = &model.SourceMap{
-			Version:    rawmap.Version,
-			File:       omitEmpty(rawmap.File),
-			SourceRoot: omitEmpty(rawmap.SourceRoot),
-			Sources:    rawmap.Sources,
-			Names:      rawmap.Names,
-			Mappings:   rawmap.Mappings,
-		}
+		sourcemap = &rawmap
 	}
 
 	response := model.CompileResponse{

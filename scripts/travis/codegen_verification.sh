@@ -48,7 +48,7 @@ echo "Test OAS 3.1 to 2.0 conversion"
 (cd daemon/algod/api && python3 oas3to2_test.py)
 
 echo "Regenerate REST server"
-touch daemon/algod/api/algod.oas3.yml
+touch daemon/algod/api/algod.rest.oas3.yml
 make -C daemon/algod/api generate
 
 echo "Regenerate msgp files"

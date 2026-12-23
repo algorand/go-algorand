@@ -14,13 +14,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
 
-// Command protocolspec adds or updates the OpenAPI schemas for the Go protocol types that the
-// algod API exposes. It walks the types with reflection, preserving descriptions, hints, enums,
-// and other hand-written schema metadata in algod.oas3.yml.
+// Command protocolspec generates protocol.oas3.yml from Go protocol structs and
+// protocolspec/metadata.json, combines it with the hand-maintained algod.rest.oas3.yml
+// into algod.oas3.yml, and formats OpenAPI spec files as canonical JSON.
 //
-// Run it from daemon/algod/api with:
+// Usage from daemon/algod/api:
 //
-//	go run ./protocolspec -spec algod.oas3.yml
+//	go run ./protocolspec -meta protocolspec/metadata.json -protocol protocol.oas3.yml
+//	go run ./protocolspec -rest algod.rest.oas3.yml -protocol protocol.oas3.yml -out algod.oas3.yml
+//	go run ./protocolspec -fmt algod.rest.oas3.yml
 package main
 
 import (
@@ -32,188 +34,108 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/algorand/go-algorand/agreement"
-	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/crypto/merklearray"
-	"github.com/algorand/go-algorand/crypto/merklesignature"
-	"github.com/algorand/go-algorand/crypto/stateproof"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
-	"github.com/algorand/go-algorand/data/committee"
-	"github.com/algorand/go-algorand/data/stateproofmsg"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
+	"github.com/algorand/go-algorand/protocol"
 )
 
-const schemaRefPrefix = "#/components/schemas/"
+const (
+	schemaRefPrefix = "#/components/schemas/"
+	modulePrefix    = "github.com/algorand/go-algorand/"
+	base64Pattern   = "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+)
 
 var (
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 	microAlgosType    = reflect.TypeFor[basics.MicroAlgos]()
+	addressType       = reflect.TypeFor[basics.Address]()
+	blockHashType     = reflect.TypeFor[bookkeeping.BlockHash]()
+	digestType        = reflect.TypeFor[crypto.Digest]()
+	txidType          = reflect.TypeFor[transactions.Txid]()
+	onCompletionType  = reflect.TypeFor[transactions.OnCompletion]()
+	txTypeType        = reflect.TypeFor[protocol.TxType]()
+	deltaActionType   = reflect.TypeFor[basics.DeltaAction]()
 )
 
 type rootType struct {
-	typ    reflect.Type
-	tagKey string
+	typ       reflect.Type
+	tagKey    string
+	format    string // x-algorand-format on the root schema, if any
+	consensus bool   // x-algorand-consensus: true
 }
 
-// roots are the Go types the algod REST API exposes. Walking their fields finds every protocol
-// struct they reference, including embedded structs.
+// roots are the Go protocol types exposed by the algod REST API.
+// Walking their fields discovers every reachable protocol struct and embedded struct.
 var roots = []rootType{
-	{reflect.TypeFor[transactions.SignedTxn](), "codec"},
-	{reflect.TypeFor[bookkeeping.Genesis](), "codec"},
-	{reflect.TypeFor[bookkeeping.Block](), "codec"},
-	{reflect.TypeFor[bookkeeping.BlockHeader](), "codec"},
-	{reflect.TypeFor[agreement.Certificate](), "codec"},
-	{reflect.TypeFor[ledgercore.StateDelta](), "codec"},
-	{reflect.TypeFor[logic.SourceMap](), "json"},
-	{reflect.TypeFor[config.Local](), "json"},
+	{reflect.TypeFor[transactions.SignedTxn](), "codec", "SignedTransaction", true},
+	{reflect.TypeFor[bookkeeping.Genesis](), "codec", "", false},
+	{reflect.TypeFor[bookkeeping.Block](), "codec", "BlockHeader", true},
+	{reflect.TypeFor[bookkeeping.BlockHeader](), "codec", "", false},
+	{reflect.TypeFor[agreement.Certificate](), "codec", "BlockCertificate", true},
+	{reflect.TypeFor[ledgercore.StateDelta](), "codec", "StateDelta", false},
+	{reflect.TypeFor[logic.SourceMap](), "json", "", false},
 }
 
-// schemaNames maps Go types whose schema is not named after the type to their schema name.
-// Most of these names predate the OpenAPI 3 spec and are kept for SDK compatibility.
-var schemaNames = func() map[string]string {
-	m := map[string]string{
-		"agreement.Certificate":                   "BlockCertificate",
-		"agreement.equivocationVoteAuthenticator": "EquivocationVoteAuthenticator",
-		"agreement.proposalValue":                 "ProposalValue",
-		"agreement.voteAuthenticator":             "VoteAuthenticator",
-		"config.Local":                            "NodeConfig",
-		"crypto/stateproof.Reveal":                "StateProofReveal",
-		"crypto/stateproof.StateProof":            "RawStateProof",
-		"crypto/stateproof.sigslotCommit":         "SigSlotCommit",
-		"data/basics.AppLocalState":               "RawAppLocalState",
-		"data/basics.AppParams":                   "RawAppParams",
-		"data/basics.AssetHolding":                "RawAssetHolding",
-		"data/basics.AssetParams":                 "RawAssetParams",
-		"data/basics.Participant":                 "StateProofParticipant",
-		"data/basics.StateSchema":                 "RawStateSchema",
-		"data/basics.TealValue":                   "RawTealValue",
-		"data/stateproofmsg.Message":              "RawStateProofMessage",
-		"data/transactions.EvalDelta":             "TxnEvalDelta",
-		"data/transactions.Header":                "TransactionHeader",
-		"data/transactions.LogicSig":              "LogicSignature",
-		"data/transactions.MultisigSig":           "MultisigSignature",
-		"data/transactions.SaltedKeySig":          "SaltedKeySignature",
-		"data/transactions.SignedTxn":             "SignedTransaction",
-		"data/transactions.SignedTxnInBlock":      "SignedTransactionInBlock",
-		"data/transactions.SignedTxnWithAD":       "SignedTransactionWithApplyData",
-		"crypto/merklearray.SingleLeafProof":      "MerkleArrayProof",
-		"crypto/merklearray.Proof":                "MerkleArrayProof",
-		"crypto/merklesignature.Signature":        "MerkleSignature",
-		"crypto/merklesignature.Verifier":         "MerkleSignatureVerifier",
-		"ledger/ledgercore.StateDelta":            "LedgerStateDelta",
-	}
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		pkg, name, ok := strings.Cut(k, ".")
-		if !ok {
-			panic("bad type key " + k)
-		}
-		out[pkgPath(pkg)+"."+name] = v
-	}
-	// Types whose schema name is their Go type name.
-	for _, t := range []reflect.Type{
-		reflect.TypeFor[crypto.Falcon1024Verifier](),
-		reflect.TypeFor[crypto.HashFactory](),
-		reflect.TypeFor[crypto.HeartbeatProof](),
-		reflect.TypeFor[crypto.OneTimeSignature](),
-		reflect.TypeFor[basics.StateSchemas](),
-		reflect.TypeFor[basics.ValueDelta](),
-		reflect.TypeFor[basics.VotingData](),
-		reflect.TypeFor[bookkeeping.Block](),
-		reflect.TypeFor[bookkeeping.BlockHeader](),
-		reflect.TypeFor[bookkeeping.Genesis](),
-		reflect.TypeFor[bookkeeping.GenesisAccountData](),
-		reflect.TypeFor[bookkeeping.GenesisAllocation](),
-		reflect.TypeFor[bookkeeping.ParticipationUpdates](),
-		reflect.TypeFor[bookkeeping.RewardsState](),
-		reflect.TypeFor[bookkeeping.StateProofTrackingData](),
-		reflect.TypeFor[bookkeeping.TxnCommitments](),
-		reflect.TypeFor[bookkeeping.UpgradeState](),
-		reflect.TypeFor[bookkeeping.UpgradeVote](),
-		reflect.TypeFor[committee.UnauthenticatedCredential](),
-		reflect.TypeFor[transactions.ApplicationCallTxnFields](),
-		reflect.TypeFor[transactions.ApplyData](),
-		reflect.TypeFor[transactions.AssetConfigTxnFields](),
-		reflect.TypeFor[transactions.AssetFreezeTxnFields](),
-		reflect.TypeFor[transactions.AssetTransferTxnFields](),
-		reflect.TypeFor[transactions.BoxRef](),
-		reflect.TypeFor[transactions.HeartbeatTxnFields](),
-		reflect.TypeFor[transactions.HoldingRef](),
-		reflect.TypeFor[transactions.KeyregTxnFields](),
-		reflect.TypeFor[transactions.LocalsRef](),
-		reflect.TypeFor[transactions.MultisigSubsig](),
-		reflect.TypeFor[transactions.PaymentTxnFields](),
-		reflect.TypeFor[transactions.ResourceRef](),
-		reflect.TypeFor[transactions.StateProofTxnFields](),
-		reflect.TypeFor[transactions.Transaction](),
-		reflect.TypeFor[logic.SourceMap](),
-		reflect.TypeFor[ledgercore.AccountBaseData](),
-		reflect.TypeFor[ledgercore.AccountData](),
-		reflect.TypeFor[ledgercore.AccountDeltas](),
-		reflect.TypeFor[ledgercore.AccountTotals](),
-		reflect.TypeFor[ledgercore.AlgoCount](),
-		reflect.TypeFor[ledgercore.AppLocalStateDelta](),
-		reflect.TypeFor[ledgercore.AppParamsDelta](),
-		reflect.TypeFor[ledgercore.AppResourceRecord](),
-		reflect.TypeFor[ledgercore.AssetHoldingDelta](),
-		reflect.TypeFor[ledgercore.AssetParamsDelta](),
-		reflect.TypeFor[ledgercore.AssetResourceRecord](),
-		reflect.TypeFor[ledgercore.BalanceRecord](),
-		reflect.TypeFor[ledgercore.IncludedTransactions](),
-		reflect.TypeFor[ledgercore.KvValueDelta](),
-		reflect.TypeFor[ledgercore.ModifiedCreatable](),
-	} {
-		out[typeKey(t)] = t.Name()
-	}
-	return out
-}()
+// schemaNames maps Go types whose OpenAPI schema name differs from their Go type name.
+// Any type not listed here uses t.Name().
+var schemaNames = map[string]string{
+	modulePrefix + "agreement.Certificate":                   "BlockCertificate",
+	modulePrefix + "agreement.equivocationVoteAuthenticator": "EquivocationVoteAuthenticator",
+	modulePrefix + "agreement.proposalValue":                 "ProposalValue",
+	modulePrefix + "agreement.voteAuthenticator":             "VoteAuthenticator",
+	modulePrefix + "crypto/merklearray.Proof":                "MerkleArrayProof",
+	modulePrefix + "crypto/merklearray.SingleLeafProof":      "MerkleArrayProof",
+	modulePrefix + "crypto/merklesignature.Signature":        "MerkleSignature",
+	modulePrefix + "crypto/merklesignature.Verifier":         "MerkleSignatureVerifier",
+	modulePrefix + "crypto/stateproof.Reveal":                "StateProofReveal",
+	modulePrefix + "crypto/stateproof.StateProof":            "RawStateProof",
+	modulePrefix + "crypto/stateproof.sigslotCommit":         "SigSlotCommit",
+	modulePrefix + "data/basics.AppLocalState":               "RawAppLocalState",
+	modulePrefix + "data/basics.AppParams":                   "RawAppParams",
+	modulePrefix + "data/basics.AssetHolding":                "RawAssetHolding",
+	modulePrefix + "data/basics.AssetParams":                 "RawAssetParams",
+	modulePrefix + "data/basics.Participant":                 "StateProofParticipant",
+	modulePrefix + "data/basics.StateSchema":                 "RawStateSchema",
+	modulePrefix + "data/basics.TealValue":                   "RawTealValue",
+	modulePrefix + "data/stateproofmsg.Message":              "RawStateProofMessage",
+	modulePrefix + "data/transactions.EvalDelta":             "TxnEvalDelta",
+	modulePrefix + "data/transactions.Header":                "TransactionHeader",
+	modulePrefix + "data/transactions.LogicSig":              "LogicSignature",
+	modulePrefix + "data/transactions.MultisigSig":           "MultisigSignature",
+	modulePrefix + "data/transactions.SaltedKeySig":          "SaltedKeySignature",
+	modulePrefix + "data/transactions.SignedTxn":             "SignedTransaction",
+	modulePrefix + "data/transactions.SignedTxnInBlock":      "SignedTransactionInBlock",
+	modulePrefix + "data/transactions.SignedTxnWithAD":       "SignedTransactionWithApplyData",
+	modulePrefix + "ledger/ledgercore.StateDelta":            "LedgerStateDelta",
+}
 
-// aliases maps Go types that encode identically to another schema's type onto that type.
+// aliases maps Go types that encode identically to another schema's Go type.
 var aliases = map[reflect.Type]reflect.Type{
 	reflect.TypeFor[merklearray.SingleLeafProof](): reflect.TypeFor[merklearray.Proof](),
 }
 
-func pkgPath(pkg string) string {
-	switch pkg {
-	case "agreement":
-		return reflect.TypeFor[agreement.Certificate]().PkgPath()
-	case "config":
-		return reflect.TypeFor[config.Local]().PkgPath()
-	case "crypto":
-		return reflect.TypeFor[crypto.HashFactory]().PkgPath()
-	case "crypto/stateproof":
-		return reflect.TypeFor[stateproof.StateProof]().PkgPath()
-	case "crypto/merklearray":
-		return reflect.TypeFor[merklearray.Proof]().PkgPath()
-	case "crypto/merklesignature":
-		return reflect.TypeFor[merklesignature.Signature]().PkgPath()
-	case "data/basics":
-		return reflect.TypeFor[basics.Address]().PkgPath()
-	case "data/bookkeeping":
-		return reflect.TypeFor[bookkeeping.Block]().PkgPath()
-	case "data/committee":
-		return reflect.TypeFor[committee.Seed]().PkgPath()
-	case "data/stateproofmsg":
-		return reflect.TypeFor[stateproofmsg.Message]().PkgPath()
-	case "data/transactions":
-		return reflect.TypeFor[transactions.Transaction]().PkgPath()
-	case "data/transactions/logic":
-		return reflect.TypeFor[logic.SourceMap]().PkgPath()
-	case "ledger/ledgercore":
-		return reflect.TypeFor[ledgercore.StateDelta]().PkgPath()
-	}
-	return pkg
-}
-
-func typeKey(t reflect.Type) string {
-	return t.PkgPath() + "." + t.Name()
+// schemaMeta holds hand-maintained metadata for a generated protocol schema that
+// Go reflection cannot derive (descriptions, semantic hints, etc.).
+type schemaMeta struct {
+	Description      string                    `json:"description,omitempty"`
+	Title            string                    `json:"title,omitempty"`
+	Required         []string                  `json:"required,omitempty"`
+	LossyJSON        bool                      `json:"x-algorand-lossy-json,omitempty"`
+	Exclusive        map[string]any            `json:"x-algorand-exclusive,omitempty"`
+	Tagged           map[string]any            `json:"x-algorand-tagged,omitempty"`
+	EnumDescriptions []string                  `json:"x-enum-descriptions,omitempty"`
+	AllOfGoNames     map[string]string         `json:"allOf-go-names,omitempty"`
+	Properties       map[string]map[string]any `json:"properties,omitempty"`
 }
 
 func deref(t reflect.Type) reflect.Type {
@@ -240,138 +162,223 @@ func schemaName(t reflect.Type) string {
 	if alias, ok := aliases[t]; ok {
 		t = alias
 	}
-	if name, ok := schemaNames[typeKey(t)]; ok {
+	if name, ok := schemaNames[t.PkgPath()+"."+t.Name()]; ok {
 		return name
 	}
 	return t.Name()
 }
 
+// CanonicalJSON marshals v as canonical JSON (2-space indent, sorted keys, raw UTF-8, trailing newline).
+func CanonicalJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 type generator struct {
-	schemas    map[string]any
-	oldSchemas map[string]any
+	schemas    map[string]map[string]any
+	fieldTypes map[string]map[string]reflect.Type
 	done       map[reflect.Type]bool
 	tagKeys    map[reflect.Type]string
 }
 
-// Generate rewrites the protocol component schemas in specPath and returns the canonical JSON.
-func Generate(specPath string) ([]byte, error) {
-	data, err := os.ReadFile(specPath)
+// GenerateProtocol builds protocol.oas3.yml from the Go protocol types, enums, and metadata file.
+func GenerateProtocol(metaPath string) ([]byte, error) {
+	metaData, err := os.ReadFile(metaPath)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, err
+	var meta map[string]schemaMeta
+	dec := json.NewDecoder(bytes.NewReader(metaData))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&meta); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", metaPath, err)
 	}
-	var oldDoc map[string]any
-	if err := json.Unmarshal(data, &oldDoc); err != nil {
-		return nil, err
-	}
-	components, ok := doc["components"].(map[string]any)
-	if !ok {
-		return nil, errors.New("spec has no components object")
-	}
-	schemas, ok := components["schemas"].(map[string]any)
-	if !ok {
-		return nil, errors.New("spec has no components.schemas object")
-	}
-	oldComponents := oldDoc["components"].(map[string]any)
-	oldSchemas := oldComponents["schemas"].(map[string]any)
+
 	g := &generator{
-		schemas:    schemas,
-		oldSchemas: oldSchemas,
+		schemas:    make(map[string]map[string]any),
+		fieldTypes: make(map[string]map[string]reflect.Type),
 		done:       make(map[reflect.Type]bool),
 		tagKeys:    make(map[reflect.Type]string),
 	}
+
 	for _, r := range roots {
 		t := deref(r.typ)
 		if alias, ok := aliases[t]; ok {
 			t = alias
 		}
-		if err := g.ensureType(t, r.tagKey, nil, nil); err != nil {
+		if err := g.ensureType(t, r.tagKey); err != nil {
 			return nil, err
 		}
+		s := g.schemas[schemaName(t)]
+		if r.format != "" {
+			s["x-algorand-format"] = r.format
+		}
+		if r.consensus {
+			s["x-algorand-consensus"] = true
+		}
 	}
-	var out strings.Builder
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(doc); err != nil {
+
+	if err := g.addEnums(); err != nil {
 		return nil, err
 	}
-	return []byte(out.String()), nil
+
+	if err := g.applyMetadata(meta); err != nil {
+		return nil, err
+	}
+
+	doc := map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":       "Algorand Protocol Schemas",
+			"version":     "1.0.0",
+			"description": "Generated from Go protocol structs by daemon/algod/api/protocolspec. Do not edit by hand; edit protocolspec/metadata.json for descriptions and hints.",
+		},
+		"components": map[string]any{
+			"schemas": g.schemas,
+		},
+	}
+	return CanonicalJSON(doc)
 }
 
-func (g *generator) resolveOldSchema(schema map[string]any) map[string]any {
-	seen := map[string]bool{}
-	for schema != nil {
-		if ref, ok := schema["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, schemaRefPrefix)
-			if seen[name] {
-				return nil
-			}
-			seen[name] = true
-			next, _ := g.oldSchemas[name].(map[string]any)
-			schema = next
+func (g *generator) addEnums() error {
+	// OnCompletion: derived from transactions.OnCompletion constants.
+	var ocValues, ocNames []any
+	for oc := transactions.OnCompletion(0); ; oc++ {
+		name := oc.String()
+		if strings.HasPrefix(name, "OnCompletion(") {
+			break
+		}
+		ocValues = append(ocValues, int(oc))
+		ocNames = append(ocNames, strings.TrimSuffix(name, "OC"))
+	}
+	g.schemas["OnCompletion"] = map[string]any{
+		"type":              "integer",
+		"format":            "uint64",
+		"enum":              ocValues,
+		"x-enum-varnames":   ocNames,
+		"x-algorand-format": "OnCompletion",
+	}
+
+	// TransactionType: derived from protocol.TxType constants and checked against logic.TxnTypeNames.
+	txTypes := []struct {
+		val  protocol.TxType
+		name string
+	}{
+		{protocol.PaymentTx, "Payment"},
+		{protocol.KeyRegistrationTx, "KeyRegistration"},
+		{protocol.AssetConfigTx, "AssetConfig"},
+		{protocol.AssetTransferTx, "AssetTransfer"},
+		{protocol.AssetFreezeTx, "AssetFreeze"},
+		{protocol.ApplicationCallTx, "ApplicationCall"},
+		{protocol.StateProofTx, "StateProof"},
+		{protocol.HeartbeatTx, "Heartbeat"},
+	}
+	var wantTx, gotTx []string
+	for _, name := range logic.TxnTypeNames {
+		if name != string(protocol.UnknownTx) {
+			wantTx = append(wantTx, name)
+		}
+	}
+	var txValues, txNames []any
+	for _, tt := range txTypes {
+		gotTx = append(gotTx, string(tt.val))
+		txValues = append(txValues, string(tt.val))
+		txNames = append(txNames, tt.name)
+	}
+	slices.Sort(wantTx)
+	slices.Sort(gotTx)
+	if !slices.Equal(wantTx, gotTx) {
+		return fmt.Errorf("TransactionType list %v is out of sync with logic.TxnTypeNames %v", gotTx, wantTx)
+	}
+	g.schemas["TransactionType"] = map[string]any{
+		"type":            "string",
+		"enum":            txValues,
+		"x-enum-varnames": txNames,
+	}
+
+	// SigType: signature fields of transactions.SignedTxn.
+	g.schemas["SigType"] = structFieldEnum(
+		reflect.TypeFor[transactions.SignedTxn](),
+		map[string]bool{"txn": true, "sgnr": true},
+		map[string]string{"SKsig": "SaltedKeySig"},
+	)
+
+	// LogicSigDelegationType: delegation signature fields of transactions.LogicSig.
+	g.schemas["LogicSigDelegationType"] = structFieldEnum(
+		reflect.TypeFor[transactions.LogicSig](),
+		map[string]bool{"l": true, "arg": true},
+		map[string]string{"LMsig": "Lmsig", "SKsig": "SaltedKeySig"},
+	)
+
+	// ResourceRefType: fields of transactions.ResourceRef.
+	g.schemas["ResourceRefType"] = structFieldEnum(
+		reflect.TypeFor[transactions.ResourceRef](),
+		nil,
+		nil,
+	)
+
+	// DeltaAction: derived from basics.DeltaAction constants.
+	g.schemas["DeltaAction"] = map[string]any{
+		"type":   "integer",
+		"format": "uint64",
+		"enum": []any{
+			int(basics.SetBytesAction),
+			int(basics.SetUintAction),
+			int(basics.DeleteAction),
+		},
+		"x-enum-varnames": []any{"SetBytes", "SetUint", "Delete"},
+	}
+
+	return nil
+}
+
+func structFieldEnum(t reflect.Type, exclude map[string]bool, varnameOverrides map[string]string) map[string]any {
+	var values, varnames []any
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
 			continue
 		}
-		break
+		tag := strings.Split(f.Tag.Get("codec"), ",")[0]
+		if tag == "" || tag == "-" || exclude[tag] {
+			continue
+		}
+		values = append(values, tag)
+		vname := f.Name
+		if override, ok := varnameOverrides[vname]; ok {
+			vname = override
+		}
+		varnames = append(varnames, vname)
 	}
-	return schema
+	return map[string]any{
+		"type":            "string",
+		"enum":            values,
+		"x-enum-varnames": varnames,
+	}
 }
 
-func (g *generator) oldFlattenedProps(schema map[string]any) map[string]map[string]any {
-	out := map[string]map[string]any{}
-	if schema == nil {
-		return out
+func hasStructOmitempty(t reflect.Type, tagKey string) bool {
+	t = deref(t)
+	if t.Kind() != reflect.Struct {
+		return false
 	}
-	if ref, ok := schema["$ref"].(string); ok {
-		name := strings.TrimPrefix(ref, schemaRefPrefix)
-		target, _ := g.oldSchemas[name].(map[string]any)
-		return g.oldFlattenedProps(target)
-	}
-	if parts, ok := schema["allOf"].([]any); ok {
-		for _, raw := range parts {
-			if part, ok := raw.(map[string]any); ok {
-				for k, v := range g.oldFlattenedProps(part) {
-					out[k] = v
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Name == "_struct" {
+			for _, opt := range strings.Split(f.Tag.Get(tagKey), ",") {
+				if opt == "omitempty" {
+					return true
 				}
 			}
 		}
-	}
-	if props, ok := schema["properties"].(map[string]any); ok {
-		for k, raw := range props {
-			if m, ok := raw.(map[string]any); ok {
-				out[k] = m
-			}
-		}
-	}
-	return out
-}
-
-func schemaAllowsNull(schema map[string]any) bool {
-	if schema == nil {
-		return false
-	}
-	switch v := schema["type"].(type) {
-	case string:
-		return v == "null"
-	case []any:
-		for _, item := range v {
-			if item == "null" {
-				return true
-			}
-		}
-	case []string:
-		for _, item := range v {
-			if item == "null" {
-				return true
-			}
-		}
-	}
-	if branches, ok := schema["anyOf"].([]any); ok {
-		for _, raw := range branches {
-			if branch, ok := raw.(map[string]any); ok && schemaAllowsNull(branch) {
+		if f.Anonymous && f.IsExported() {
+			if hasStructOmitempty(f.Type, tagKey) {
 				return true
 			}
 		}
@@ -379,58 +386,7 @@ func schemaAllowsNull(schema map[string]any) bool {
 	return false
 }
 
-func isMetadataKey(k string) bool {
-	switch k {
-	case "description", "title", "pattern", "format", "enum", "default", "example", "examples",
-		"deprecated", "readOnly", "writeOnly", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
-		"minItems", "maxItems", "minLength", "maxLength":
-		return true
-	}
-	return strings.HasPrefix(k, "x-")
-}
-
-func copyMap(src map[string]any) map[string]any {
-	if src == nil {
-		return nil
-	}
-	out := make(map[string]any, len(src))
-	for k, v := range src {
-		out[k] = copyValue(v)
-	}
-	return out
-}
-
-func copyValue(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		return copyMap(x)
-	case []any:
-		out := make([]any, len(x))
-		for i, item := range x {
-			out[i] = copyValue(item)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func overlayMetadata(dst, old map[string]any) {
-	if old == nil {
-		return
-	}
-	for k, v := range old {
-		if isMetadataKey(k) {
-			dst[k] = copyValue(v)
-		}
-	}
-}
-
-func nullableType(base string) []any {
-	return []any{base, "null"}
-}
-
-func (g *generator) ensureType(t reflect.Type, tagKey string, inheritedOld map[string]any, inheritedProps map[string]map[string]any) error {
+func (g *generator) ensureType(t reflect.Type, tagKey string) error {
 	t = deref(t)
 	if alias, ok := aliases[t]; ok {
 		t = alias
@@ -444,55 +400,13 @@ func (g *generator) ensureType(t reflect.Type, tagKey string, inheritedOld map[s
 	g.tagKeys[t] = tagKey
 	g.done[t] = true
 
-	name := schemaName(t)
-	var old map[string]any
-	if raw, ok := g.oldSchemas[name].(map[string]any); ok {
-		old = raw
-	} else if inheritedOld != nil {
-		old = inheritedOld
-	}
-	var oldProps map[string]map[string]any
-	if old != nil {
-		oldProps = g.oldFlattenedProps(old)
-	}
-	if len(oldProps) == 0 && inheritedProps != nil {
-		oldProps = inheritedProps
-	}
-	if oldProps == nil {
-		oldProps = map[string]map[string]any{}
-	}
-
-	oldAllOf := map[string]map[string]any{}
-	if old != nil {
-		if parts, ok := old["allOf"].([]any); ok {
-			for _, raw := range parts {
-				part, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				if ref, ok := part["$ref"].(string); ok {
-					oldAllOf[ref] = part
-				}
-			}
-		}
-	}
-
-	structOmitempty := false
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if f.Name == "_struct" {
-			tag := f.Tag.Get(tagKey)
-			for _, opt := range strings.Split(tag, ",") {
-				if opt == "omitempty" {
-					structOmitempty = true
-				}
-			}
-		}
-	}
+	structOmitempty := hasStructOmitempty(t, tagKey)
 
 	var allOf []any
 	props := map[string]any{}
-	var explicitRequired []string
+	ftypes := map[string]reflect.Type{}
+	var required []string
+
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {
@@ -513,174 +427,99 @@ func (g *generator) ensureType(t reflect.Type, tagKey string, inheritedOld map[s
 			if alias, ok := aliases[et]; ok {
 				et = alias
 			}
-			if err := g.ensureType(et, tagKey, nil, oldProps); err != nil {
+			if err := g.ensureType(et, tagKey); err != nil {
 				return err
 			}
-			// oapi-codegen resolves a nested allOf only when the referenced schema has no
-			// properties of its own. Move the schema's own properties into an inline allOf part
-			// so a parent can still compose it with allOf.
-			if child, ok := g.schemas[schemaName(ft)].(map[string]any); ok && hasAllOfAndProperties(child) {
-				childProps, _ := child["properties"].(map[string]any)
-				childAllOf, _ := child["allOf"].([]any)
-				childAllOf = append(childAllOf, map[string]any{
-					"properties": childProps,
-					"type":       "object",
-				})
-				child["allOf"] = childAllOf
-				delete(child, "properties")
-			}
-			ref := schemaRefPrefix + schemaName(ft)
-			part := map[string]any{"$ref": ref}
-			if oldPart, ok := oldAllOf[ref]; ok {
-				for k, v := range oldPart {
-					if k != "$ref" {
-						part[k] = copyValue(v)
-					}
-				}
-			} else {
-				part["x-go-name"] = f.Name
-			}
-			allOf = append(allOf, part)
+			allOf = append(allOf, map[string]any{"$ref": schemaRefPrefix + schemaName(ft)})
 			continue
 		}
+
 		wireName := explicitName
 		if wireName == "" {
 			wireName = f.Name
 		}
 		omitempty := structOmitempty
-		required := false
+		isRequired := false
 		if tagVal != "" {
 			for _, opt := range parts[1:] {
 				switch opt {
 				case "omitempty":
 					omitempty = true
 				case "required":
-					required = true
+					isRequired = true
 				}
 			}
 		}
-		if tagKey != "codec" && tagVal != "" {
-			for _, opt := range parts[1:] {
-				if opt == "omitempty" {
-					omitempty = true
-				}
-			}
+		if tagKey == "json" {
+			isRequired = !omitempty
 		}
-		if tagKey == "json" && tagVal == "" {
-			omitempty = false
-		}
-		oldProp := oldProps[wireName]
-		fs, err := g.typeSchema(f.Type, tagKey, oldProp, omitempty)
+
+		fs, err := g.typeSchema(f.Type, tagKey, omitempty)
 		if err != nil {
 			return fmt.Errorf("%v.%s: %w", t, f.Name, err)
 		}
-		if oldProp == nil {
+		if strings.ToLower(f.Name) != strings.ToLower(wireName) {
 			fs["x-go-name"] = f.Name
 		}
 		props[wireName] = fs
-		if required {
-			explicitRequired = append(explicitRequired, wireName)
+		ftypes[wireName] = deref(f.Type)
+		if isRequired {
+			required = append(required, wireName)
 		}
 	}
 
-	out := map[string]any{}
-	if old != nil {
-		for k, v := range old {
-			switch k {
-			case "properties", "allOf", "required", "type", "x-go-name":
-				continue
-			}
-			out[k] = copyValue(v)
-		}
-	}
-	var oldRequired []string
-	if old != nil {
-		if arr, ok := old["required"].([]any); ok {
-			for _, raw := range arr {
-				if s, ok := raw.(string); ok {
-					oldRequired = append(oldRequired, s)
-				}
-			}
-		}
-	}
-	// Keep an existing schema's required list so regenerating does not change the generated
-	// models' pointer fields. New schemas use the required codec tags.
-	required := explicitRequired
-	if old != nil {
-		required = oldRequired
-	}
-	if len(required) > 0 {
-		sort.Strings(required)
-		arr := make([]any, 0, len(required))
-		seen := map[string]bool{}
-		for _, r := range required {
-			if _, ok := props[r]; !ok || seen[r] {
-				continue
-			}
-			seen[r] = true
-			arr = append(arr, r)
-		}
-		if len(arr) > 0 {
-			out["required"] = arr
-		}
+	out := map[string]any{"type": "object"}
+	if len(allOf) > 0 {
+		out["allOf"] = allOf
 	}
 	if len(props) > 0 {
 		out["properties"] = props
 	}
-	if len(allOf) > 0 {
-		out["allOf"] = allOf
+	if len(required) > 0 {
+		sort.Strings(required)
+		req := make([]any, len(required))
+		for i, r := range required {
+			req[i] = r
+		}
+		out["required"] = req
 	}
-	if old == nil || old["type"] != nil || len(props) > 0 {
-		out["type"] = "object"
-	}
-	g.schemas[name] = out
+	g.schemas[schemaName(t)] = out
+	g.fieldTypes[schemaName(t)] = ftypes
 	return nil
 }
 
-func hasAllOfAndProperties(schema map[string]any) bool {
-	allOf, _ := schema["allOf"].([]any)
-	props, _ := schema["properties"].(map[string]any)
-	return len(allOf) > 0 && len(props) > 0
-}
-
-func (g *generator) typeSchema(t reflect.Type, tagKey string, old map[string]any, omitempty bool) (map[string]any, error) {
+func (g *generator) typeSchema(t reflect.Type, tagKey string, omitempty bool) (map[string]any, error) {
 	t0 := deref(t)
-	nullable := isNilable(t) && !omitempty
-	if old != nil {
-		nullable = schemaAllowsNull(old)
-	}
-
-	// Scalar and enum references keep the referenced enum schema (such as TransactionType or
-	// OnCompletion) instead of being replaced by their underlying primitive type.
-	if old != nil && t0.Kind() != reflect.Struct && !isByteSliceOrArray(t0) && t0 != microAlgosType && !isWireTextMarshaler(t0) {
-		if _, ok := old["$ref"]; ok {
-			return copyMap(old), nil
-		}
-		if _, ok := old["anyOf"]; ok {
-			return copyMap(old), nil
-		}
-	}
+	nullable := isNilable(t) && !omitempty && tagKey == "codec"
 
 	var base map[string]any
 	switch {
 	case t0 == microAlgosType:
 		base = map[string]any{"type": "integer", "format": "uint64"}
+	case t0 == onCompletionType:
+		base = map[string]any{"$ref": schemaRefPrefix + "OnCompletion"}
+	case t0 == txTypeType:
+		base = map[string]any{"$ref": schemaRefPrefix + "TransactionType"}
+	case t0 == deltaActionType:
+		base = map[string]any{"$ref": schemaRefPrefix + "DeltaAction"}
 	case isWireTextMarshaler(t0):
 		base = map[string]any{"type": "string"}
-		switch t0.PkgPath() + "." + t0.Name() {
-		case reflect.TypeFor[basics.Address]().PkgPath() + "." + reflect.TypeFor[basics.Address]().Name():
+		switch t0 {
+		case addressType:
 			base["x-algorand-format"] = "Address"
-		case reflect.TypeFor[bookkeeping.BlockHash]().PkgPath() + "." + reflect.TypeFor[bookkeeping.BlockHash]().Name():
+		case blockHashType:
 			base["x-algorand-format"] = "BlockHash"
 		}
 	case isByteSliceOrArray(t0):
 		base = map[string]any{
 			"type":    "string",
 			"format":  "byte",
-			"pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+			"pattern": base64Pattern,
 		}
-		if t0 == reflect.TypeFor[crypto.Digest]() || t0 == reflect.TypeFor[transactions.Txid]() {
+		if t0 == digestType || t0 == txidType {
 			base["x-algorand-format"] = "Digest"
+		} else if t0.Kind() == reflect.Array && t0.Name() == "" {
+			base["x-algorand-byte-length"] = t0.Len()
 		}
 	case t0.Kind() == reflect.Bool:
 		base = map[string]any{"type": "boolean"}
@@ -691,106 +530,284 @@ func (g *generator) typeSchema(t reflect.Type, tagKey string, old map[string]any
 	case t0.Kind() >= reflect.Uint && t0.Kind() <= reflect.Uint64:
 		base = map[string]any{"type": "integer", "format": "uint64"}
 	case t0.Kind() == reflect.Slice || t0.Kind() == reflect.Array:
-		var oldItems map[string]any
-		if old != nil {
-			oldItems, _ = old["items"].(map[string]any)
-		}
-		items, err := g.typeSchema(t0.Elem(), tagKey, oldItems, false)
+		items, err := g.typeSchema(t0.Elem(), tagKey, true)
 		if err != nil {
 			return nil, err
 		}
 		base = map[string]any{"type": "array", "items": items}
-	case t0.Kind() == reflect.Map:
-		var oldAddl map[string]any
-		if old != nil {
-			oldAddl, _ = old["additionalProperties"].(map[string]any)
+		if t0.Kind() == reflect.Array {
+			base["minItems"] = t0.Len()
+			base["maxItems"] = t0.Len()
 		}
-		val, err := g.typeSchema(t0.Elem(), tagKey, oldAddl, false)
+	case t0.Kind() == reflect.Map:
+		val, err := g.typeSchema(t0.Elem(), tagKey, true)
 		if err != nil {
 			return nil, err
 		}
 		base = map[string]any{"type": "object", "additionalProperties": val}
-		if old == nil {
-			switch {
-			case t0.Key().Kind() >= reflect.Uint && t0.Key().Kind() <= reflect.Uint64:
-				base["x-algorand-key-format"] = "uint64"
-			case t0.Key().Kind() == reflect.String:
-				base["x-algorand-key-format"] = "string"
-			case isByteSliceOrArray(t0.Key()):
-				base["x-algorand-key-format"] = "bytes"
-			case deref(t0.Key()).Kind() == reflect.Struct:
-				base["x-algorand-key-format"] = "object"
-			}
+		switch {
+		case t0.Key().Kind() >= reflect.Uint && t0.Key().Kind() <= reflect.Uint64:
+			base["x-algorand-key-format"] = "uint64"
+		case t0.Key().Kind() == reflect.String:
+			base["x-algorand-key-format"] = "string"
+		case isByteSliceOrArray(t0.Key()):
+			base["x-algorand-key-format"] = "bytes"
+		case deref(t0.Key()).Kind() == reflect.Struct:
+			base["x-algorand-key-format"] = "object"
+		default:
+			return nil, fmt.Errorf("unsupported map key type %v", t0.Key())
 		}
 	case t0.Kind() == reflect.Struct:
-		var inheritedOld map[string]any
-		if old != nil && old["properties"] != nil {
-			if _, hasRef := old["$ref"]; !hasRef {
-				if _, hasAny := old["anyOf"]; !hasAny {
-					inheritedOld = old
-				}
-			}
-		}
-		if err := g.ensureType(t0, tagKey, inheritedOld, nil); err != nil {
+		if err := g.ensureType(t0, tagKey); err != nil {
 			return nil, err
 		}
-		if nullable {
-			base = map[string]any{"anyOf": []any{
-				map[string]any{"$ref": schemaRefPrefix + schemaName(t0)},
-				map[string]any{"type": "null"},
-			}}
-		} else {
-			base = map[string]any{"$ref": schemaRefPrefix + schemaName(t0)}
-		}
+		base = map[string]any{"$ref": schemaRefPrefix + schemaName(t0)}
 	default:
 		return nil, fmt.Errorf("unsupported kind %v", t0.Kind())
 	}
 
-	// Apply metadata from the existing property, then adjust nullability. For existing fields the
-	// old schema decides nullability so unrelated spec changes do not adopt nullable types.
-	overlayMetadata(base, old)
 	if nullable {
-		switch {
-		case base["anyOf"] != nil:
-		case base["$ref"] != nil:
-			ref := base["$ref"]
+		if ref, ok := base["$ref"]; ok {
 			delete(base, "$ref")
-			base["anyOf"] = []any{map[string]any{"$ref": ref}, map[string]any{"type": "null"}}
-		default:
-			if typ, ok := base["type"].(string); ok {
-				base["type"] = nullableType(typ)
+			base["anyOf"] = []any{
+				map[string]any{"$ref": ref},
+				map[string]any{"type": "null"},
 			}
-		}
-	} else if old != nil {
-		if typ, ok := base["type"].([]any); ok {
-			var nonNull []any
-			for _, item := range typ {
-				if item != "null" {
-					nonNull = append(nonNull, item)
-				}
-			}
-			if len(nonNull) == 1 {
-				base["type"] = nonNull[0]
-			}
+		} else if typ, ok := base["type"].(string); ok {
+			base["type"] = []any{typ, "null"}
 		}
 	}
 	return base, nil
 }
 
-func main() {
-	spec := flag.String("spec", "algod.oas3.yml", "path to algod.oas3.yml")
-	flag.Parse()
-	out, err := Generate(*spec)
+func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
+	allowedPropKeys := map[string]bool{
+		"description":             true,
+		"x-go-name":               true,
+		"x-algorand-format":       true,
+		"x-algorand-zero-is-none": true,
+		"x-algorand-lossy-json":   true,
+	}
+
+	for name, m := range meta {
+		schema, ok := g.schemas[name]
+		if !ok {
+			return fmt.Errorf("metadata references unknown schema %q", name)
+		}
+		if m.Description != "" {
+			schema["description"] = m.Description
+		}
+		if m.Title != "" {
+			schema["title"] = m.Title
+		}
+		if m.LossyJSON {
+			schema["x-algorand-lossy-json"] = true
+		}
+		if m.Exclusive != nil {
+			schema["x-algorand-exclusive"] = m.Exclusive
+		}
+		if m.Tagged != nil {
+			schema["x-algorand-tagged"] = m.Tagged
+		}
+		if len(m.EnumDescriptions) > 0 {
+			enumVals, ok := schema["enum"].([]any)
+			if !ok {
+				return fmt.Errorf("metadata sets x-enum-descriptions on non-enum schema %q", name)
+			}
+			if len(m.EnumDescriptions) != len(enumVals) {
+				return fmt.Errorf("metadata x-enum-descriptions for %q has %d entries, want %d", name, len(m.EnumDescriptions), len(enumVals))
+			}
+			descs := make([]any, len(m.EnumDescriptions))
+			for i, d := range m.EnumDescriptions {
+				descs[i] = d
+			}
+			schema["x-enum-descriptions"] = descs
+		}
+		if len(m.AllOfGoNames) > 0 {
+			parts, _ := schema["allOf"].([]any)
+			matched := map[string]bool{}
+			for _, raw := range parts {
+				part, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				ref, _ := part["$ref"].(string)
+				target := strings.TrimPrefix(ref, schemaRefPrefix)
+				if goName, ok := m.AllOfGoNames[target]; ok {
+					part["x-go-name"] = goName
+					matched[target] = true
+				}
+			}
+			for target := range m.AllOfGoNames {
+				if !matched[target] {
+					return fmt.Errorf("metadata allOf-go-names references %q, which is not an allOf part of %q", target, name)
+				}
+			}
+		}
+		props, _ := schema["properties"].(map[string]any)
+		if len(m.Required) > 0 {
+			req := make([]any, 0, len(m.Required))
+			sorted := slices.Clone(m.Required)
+			sort.Strings(sorted)
+			for _, r := range sorted {
+				if _, exists := props[r]; !exists {
+					return fmt.Errorf("metadata required property %q does not exist on schema %q", r, name)
+				}
+				req = append(req, r)
+			}
+			schema["required"] = req
+		}
+		for propName, propMeta := range m.Properties {
+			prop, ok := props[propName].(map[string]any)
+			if !ok {
+				return fmt.Errorf("metadata references unknown property %q.%q", name, propName)
+			}
+			for k, v := range propMeta {
+				if !allowedPropKeys[k] {
+					return fmt.Errorf("metadata key %q on %q.%q is not allowed (structural fields are derived from Go)", k, name, propName)
+				}
+				if k == "x-go-name" && v == "" {
+					delete(prop, "x-go-name")
+					continue
+				}
+				if k == "x-algorand-zero-is-none" {
+					if v != true {
+						return fmt.Errorf("%s.%s: x-algorand-zero-is-none must be true", name, propName)
+					}
+					ft := g.fieldTypes[name][propName]
+					if ft == nil || (ft.Kind() != reflect.Array && ft.Kind() != reflect.Uint64) {
+						return fmt.Errorf("%s.%s: x-algorand-zero-is-none is only valid for byte arrays or uint64 integers, not %v", name, propName, ft)
+					}
+				}
+				prop[k] = v
+			}
+		}
+	}
+	return nil
+}
+
+// CombineSpecs merges the generated protocol schemas from protocolPath into the
+// hand-maintained REST spec at restPath and returns canonical JSON.
+// Any schema present in both must be a boundary stub (no properties, allOf, or enum)
+// in restPath, and is replaced by the full schema from protocolPath.
+func CombineSpecs(restPath, protocolPath string) ([]byte, error) {
+	restDoc, err := readJSONObject(restPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-		os.Exit(1)
+		return nil, err
 	}
-	old, err := os.ReadFile(*spec)
-	if err == nil && bytes.Equal(old, out) {
-		return
+	protoDoc, err := readJSONObject(protocolPath)
+	if err != nil {
+		return nil, err
 	}
-	if err := os.WriteFile(*spec, out, 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-		os.Exit(1)
+
+	restComponents, ok := restDoc["components"].(map[string]any)
+	if !ok {
+		return nil, errors.New("REST spec has no components object")
+	}
+	restSchemas, ok := restComponents["schemas"].(map[string]any)
+	if !ok {
+		return nil, errors.New("REST spec has no components.schemas object")
+	}
+	protoComponents, ok := protoDoc["components"].(map[string]any)
+	if !ok {
+		return nil, errors.New("protocol spec has no components object")
+	}
+	protoSchemas, ok := protoComponents["schemas"].(map[string]any)
+	if !ok {
+		return nil, errors.New("protocol spec has no components.schemas object")
+	}
+
+	for name, protoSchema := range protoSchemas {
+		if existing, exists := restSchemas[name]; exists {
+			m, ok := existing.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("REST schema %q is not an object", name)
+			}
+			for _, forbidden := range []string{"properties", "allOf", "enum"} {
+				if _, has := m[forbidden]; has {
+					return nil, fmt.Errorf("REST schema %q collides with protocol schema (has %q); keep only a stub in the REST spec", name, forbidden)
+				}
+			}
+		}
+		restSchemas[name] = protoSchema
+	}
+
+	return CanonicalJSON(restDoc)
+}
+
+func readJSONObject(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	return doc, nil
+}
+
+func writeIfChanged(path string, data []byte) error {
+	old, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func main() {
+	metaPath := flag.String("meta", "protocolspec/metadata.json", "path to protocol schema metadata JSON")
+	protocolPath := flag.String("protocol", "", "path to protocol.oas3.yml (generated if -rest is empty, read if -rest is set)")
+	restPath := flag.String("rest", "", "path to hand-maintained REST spec (algod.rest.oas3.yml)")
+	outPath := flag.String("out", "", "path to combined OpenAPI 3.1 output (algod.oas3.yml)")
+	fmtPath := flag.String("fmt", "", "format a JSON-formatted OpenAPI spec as canonical JSON in place")
+	flag.Parse()
+
+	switch {
+	case *fmtPath != "":
+		doc, err := readJSONObject(*fmtPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+		out, err := CanonicalJSON(doc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*fmtPath, out); err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+
+	case *restPath != "" && *outPath != "":
+		if *protocolPath == "" {
+			fmt.Fprintln(os.Stderr, "protocolspec: -protocol is required when combining -rest and -out")
+			os.Exit(1)
+		}
+		out, err := CombineSpecs(*restPath, *protocolPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*outPath, out); err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+
+	case *protocolPath != "":
+		out, err := GenerateProtocol(*metaPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*protocolPath, out); err != nil {
+			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			os.Exit(1)
+		}
+
+	default:
+		flag.Usage()
+		os.Exit(2)
 	}
 }

@@ -1057,12 +1057,6 @@ func TestPendingTransactionLogsEncoding(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	response := model.PendingTransactionResponse{
-		Txn: model.SignedTransaction{
-			Transaction: model.Transaction{
-				Sender: "SENDER",
-				Type:   model.TransactionTypePayment,
-			},
-		},
 		Logs: &[][]byte{
 			{},
 			[]byte(string("a")),
@@ -1082,12 +1076,7 @@ func TestPendingTransactionLogsEncoding(t *testing.T) {
     "AAEC"
   ],
   "pool-error": "",
-  "txn": {
-    "txn": {
-      "snd": "SENDER",
-      "type": "pay"
-    }
-  }
+  "txn": null
 }`
 
 	for _, handle := range []codec.Handle{protocol.JSONHandle, protocol.JSONStrictHandle} {
@@ -2290,24 +2279,12 @@ func tealCompileTest(t *testing.T, bytesToUse []byte, expectedCode int,
 		require.NoError(t, err, string(data))
 		if expectedSourcemap != nil {
 			require.NotNil(t, response.Sourcemap)
-			require.Equal(t, expectedSourcemap.Version, response.Sourcemap.Version)
-			require.Equal(t, expectedSourcemap.Sources, response.Sourcemap.Sources)
-			require.Equal(t, expectedSourcemap.Names, response.Sourcemap.Names)
-			require.Equal(t, expectedSourcemap.Mappings, response.Sourcemap.Mappings)
-			require.Equal(t, expectedSourcemap.File, optionalString(response.Sourcemap.File))
-			require.Equal(t, expectedSourcemap.SourceRoot, optionalString(response.Sourcemap.SourceRoot))
+			require.Equal(t, *expectedSourcemap, *response.Sourcemap)
 		} else {
 			require.Nil(t, response.Sourcemap)
 		}
 	}
 	return
-}
-
-func optionalString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func TestTealCompile(t *testing.T) {
@@ -2998,9 +2975,9 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(roundResponse.Deltas))
 	require.Equal(t, []string{txn1.ID().String()}, roundResponse.Deltas[0].Ids)
-	require.NotNil(t, roundResponse.Deltas[0].Delta.Header)
-	require.NotNil(t, roundResponse.Deltas[0].Delta.Header.Round)
-	require.Equal(t, delta1.Hdr.Round, *roundResponse.Deltas[0].Delta.Header.Round)
+	hdr, ok := roundResponse.Deltas[0].Delta["Hdr"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, delta1.Hdr.Round, basics.Round(hdr["rnd"].(float64)))
 
 	// Test invalid round parameter
 	c, rec = newReq(t)
@@ -3025,9 +3002,9 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	var groupResponse model.LedgerStateDeltaForTransactionGroupResponse
 	err = json.Unmarshal(rec.Body.Bytes(), &groupResponse)
 	require.NoError(t, err)
-	require.NotNil(t, groupResponse.Header)
-	require.NotNil(t, groupResponse.Header.Round)
-	require.Equal(t, delta2.Hdr.Round, *groupResponse.Header.Round)
+	groupHdr, ok := groupResponse["Hdr"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, delta2.Hdr.Round, basics.Round(groupHdr["rnd"].(float64)))
 
 	// Use Group ID
 	c, rec = newReq(t)
@@ -3039,10 +3016,10 @@ func TestDeltasForTxnGroup(t *testing.T) {
 	require.NoError(t, err)
 	err = json.Unmarshal(rec.Body.Bytes(), &groupResponse)
 	require.NoError(t, err)
-	require.NotNil(t, groupResponse.KVMods)
-	require.NotNil(t, groupResponse.Header)
-	require.NotNil(t, groupResponse.Header.Round)
-	require.Equal(t, delta2.Hdr.Round, *groupResponse.Header.Round)
+	require.NotNil(t, groupResponse["KvMods"])
+	groupHdr, ok = groupResponse["Hdr"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, delta2.Hdr.Round, basics.Round(groupHdr["rnd"].(float64)))
 
 	// Test invalid ID
 	c, rec = newReq(t)

@@ -17,22 +17,61 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestSpecUpToDate(t *testing.T) {
-	spec := filepath.Join("..", "algod.oas3.yml")
-	want, err := Generate(spec)
+	apiDir := ".."
+	metaPath := "metadata.json"
+	restPath := filepath.Join(apiDir, "algod.rest.oas3.yml")
+	protoPath := filepath.Join(apiDir, "protocol.oas3.yml")
+	combinedPath := filepath.Join(apiDir, "algod.oas3.yml")
+
+	// Verify hand-maintained inputs are canonical JSON.
+	for _, path := range []string{restPath, metaPath} {
+		doc, err := readJSONObject(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := CanonicalJSON(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s is not canonical JSON; run `make -C daemon/algod/api fmt-spec`", path)
+		}
+	}
+
+	// Verify protocol.oas3.yml is up to date with Go structs and metadata.json.
+	wantProto, err := GenerateProtocol(metaPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(spec)
+	gotProto, err := os.ReadFile(protoPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(want) {
-		t.Fatalf("%s is stale; run `go run ./protocolspec -spec algod.oas3.yml` in daemon/algod/api", spec)
+	if !bytes.Equal(gotProto, wantProto) {
+		t.Fatalf("%s is stale; run `make -C daemon/algod/api generate`", protoPath)
+	}
+
+	// Verify algod.oas3.yml is up to date with algod.rest.oas3.yml + protocol.oas3.yml.
+	wantCombined, err := CombineSpecs(restPath, protoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCombined, err := os.ReadFile(combinedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotCombined, wantCombined) {
+		t.Fatalf("%s is stale; run `make -C daemon/algod/api generate`", combinedPath)
 	}
 }

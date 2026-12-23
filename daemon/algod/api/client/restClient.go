@@ -767,34 +767,13 @@ func (client RestClient) Compile(program []byte, useSourceMap bool) (compiledPro
 		return
 	}
 
-	// if we want sourcemap, then convert the model.SourceMap into *logic.SourceMap
 	if compileResponse.Sourcemap == nil {
 		return nil, crypto.Digest{}, nil, fmt.Errorf("requesting for sourcemap but get nothing")
 	}
 
-	sourceMap = logicSourceMapFromModel(compileResponse.Sourcemap)
+	sourceMap = compileResponse.Sourcemap
 
 	return
-}
-
-// logicSourceMapFromModel converts the generated API model to the type returned by
-// Compile. It covers every field of logic.SourceMap; a field added to that type must
-// be added here too (TestProtocolModelTypeCompatibility catches the model side, and
-// TestLogicSourceMapFromModelRoundTrip catches this copy).
-func logicSourceMapFromModel(sourcemap *model.SourceMap) *logic.SourceMap {
-	out := &logic.SourceMap{
-		Version:  sourcemap.Version,
-		Sources:  sourcemap.Sources,
-		Names:    sourcemap.Names,
-		Mappings: sourcemap.Mappings,
-	}
-	if sourcemap.File != nil {
-		out.File = *sourcemap.File
-	}
-	if sourcemap.SourceRoot != nil {
-		out.SourceRoot = *sourcemap.SourceRoot
-	}
-	return out
 }
 
 func (client RestClient) doGetWithQuery(ctx context.Context, path string, queryArgs map[string]string) (result string, err error) {

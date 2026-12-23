@@ -1,4 +1,6 @@
 GEN := \
+ protocol.oas3.yml \
+ algod.oas3.yml \
  algod.oas2.json \
  server/v2/generated/nonparticipating/public/routes.go \
  server/v2/generated/nonparticipating/private/routes.go \
@@ -20,34 +22,43 @@ all:	$(GEN)
 generate: protocol-spec
 	$(MAKE) all
 
-# Update the protocol structure schemas in algod.oas3.yml from the Go types by reflection,
-# preserving descriptions and other hand-written schema metadata.
+# Regenerate protocol.oas3.yml from the Go protocol types and protocolspec/metadata.json.
 protocol-spec:
-	go run ./protocolspec -spec algod.oas3.yml
+	go run ./protocolspec -meta protocolspec/metadata.json -protocol protocol.oas3.yml
 
 .DELETE_ON_ERROR:
 
 OAPI := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1
 
-# Pattern rule for all routes.go generation
-%/routes.go: %/routes.yml algod.oas3.yml Makefile
-	$(OAPI) -config $< algod.oas3.yml
+# Generate protocol.oas3.yml from Go protocol structs + hand-written metadata overlay.
+protocol.oas3.yml: protocolspec/main.go protocolspec/metadata.json Makefile
+	go run ./protocolspec -meta protocolspec/metadata.json -protocol $@
 
-# Only one types.go, but it's still more succinct to use a pattern
-%/types.go: %/types.yml algod.oas3.yml Makefile
-	$(OAPI) -config $< algod.oas3.yml
+# Combine the hand-maintained REST spec with the generated protocol schemas into algod.oas3.yml.
+algod.oas3.yml: algod.rest.oas3.yml protocol.oas3.yml protocolspec/main.go Makefile
+	jq < algod.rest.oas3.yml > /dev/null  # fail with a nice explanation if json is malformed
+	! grep '"type": "number"' algod.rest.oas3.yml  # Don't use the number type. Use integer (and format uint64 usually)
+	go run ./protocolspec -rest algod.rest.oas3.yml -protocol protocol.oas3.yml -out $@
 
-# Generate the legacy OpenAPI 2.0 spec locally from the OpenAPI 3.1 source of truth.
+# Pattern rule for all routes.go generation (generated from the REST spec so protocol structs stay out of model/types.go).
+%/routes.go: %/routes.yml algod.rest.oas3.yml Makefile
+	$(OAPI) -config $< algod.rest.oas3.yml
+
+# Only one types.go, but it's still more succinct to use a pattern.
+%/types.go: %/types.yml algod.rest.oas3.yml Makefile
+	$(OAPI) -config $< algod.rest.oas3.yml
+
+# Generate the legacy OpenAPI 2.0 spec locally from the combined OpenAPI 3.1 spec.
 # Makefile is included as a dependency on all generated targets so everything rebuilds when build rules change.
-algod.oas2.json:	algod.oas3.yml oas3to2.py Makefile
+algod.oas2.json: algod.oas3.yml oas3to2.py Makefile
 	jq < $< > /dev/null  # fail with a nice explanation if json is malformed
 	! grep '"type": "number"' $<  # Don't use the number type. Use integer (and format uint64 usually)
 	python3 oas3to2.py < $< > $@
 
-# Reformat algod.oas3.yml as canonical JSON after editing it by hand. TestOpenAPISpecValidity
-# enforces this formatting, since it keeps spec diffs readable.
+# Reformat hand-maintained spec files as canonical JSON after editing them by hand.
 fmt-spec:
-	python3 canonicalize.py algod.oas3.yml
+	go run ./protocolspec -fmt algod.rest.oas3.yml
+	go run ./protocolspec -fmt protocolspec/metadata.json
 
 clean:
 	rm -rf $(GEN)

@@ -1,0 +1,1458 @@
+{
+  "AccountBaseData": {
+    "properties": {
+      "AuthAddr": {
+        "description": "Authorizing address if rekeyed."
+      },
+      "IncentiveEligible": {
+        "description": "Whether the account is eligible for block proposer incentives."
+      },
+      "LastHeartbeat": {
+        "description": "Last round this account sent a heartbeat or went online."
+      },
+      "LastProposed": {
+        "description": "Last round this account proposed a block."
+      },
+      "MicroAlgos": {
+        "description": "Account balance in microAlgos."
+      },
+      "RewardedMicroAlgos": {
+        "description": "Cumulative rewards earned in microAlgos."
+      },
+      "RewardsBase": {
+        "description": "Rewards base for the account."
+      },
+      "Status": {
+        "description": "Account delegation status (0=Offline, 1=Online, 2=NotParticipating)."
+      },
+      "TotalAppLocalStates": {
+        "description": "Total opted-in applications."
+      },
+      "TotalAppParams": {
+        "description": "Total created applications."
+      },
+      "TotalAssetParams": {
+        "description": "Total created assets."
+      },
+      "TotalAssets": {
+        "description": "Total opted-in assets."
+      },
+      "TotalBoxBytes": {
+        "description": "Total box bytes across applications created by this account."
+      },
+      "TotalBoxes": {
+        "description": "Total boxes across applications created by this account."
+      },
+      "TotalExtraAppPages": {
+        "description": "Total extra application program pages."
+      }
+    }
+  },
+  "AccountDeltas": {
+    "description": "Account, application, and asset resource changes in a state delta.",
+    "properties": {
+      "Accts": {
+        "description": "Modified account balance records.",
+        "x-go-name": "Accounts"
+      },
+      "AppResources": {
+        "description": "Modified application parameter and local state records."
+      },
+      "AssetResources": {
+        "description": "Modified asset parameter and holding records."
+      }
+    }
+  },
+  "AccountTotals": {
+    "description": "Aggregate Algo balances across online, offline, and non-participating accounts.",
+    "properties": {
+      "rwdlvl": {
+        "description": "Rewards level."
+      }
+    }
+  },
+  "AlgoCount": {
+    "description": "Aggregate Algo amount and reward units for an account status category.",
+    "properties": {
+      "mon": {
+        "description": "Total microAlgos."
+      },
+      "rwd": {
+        "description": "Total reward units."
+      }
+    }
+  },
+  "AppLocalStateDelta": {
+    "description": "Change to an account's local state for an application.",
+    "properties": {
+      "Deleted": {
+        "description": "True if the local state was deleted."
+      },
+      "LocalState": {
+        "description": "Application local state in canonical wire encoding."
+      }
+    }
+  },
+  "AppParamsDelta": {
+    "description": "Change to an application's parameters.",
+    "properties": {
+      "Deleted": {
+        "description": "True if the application was deleted."
+      },
+      "Params": {
+        "description": "Application parameters in canonical wire encoding."
+      }
+    }
+  },
+  "AppResourceRecord": {
+    "description": "Application resource delta for a specific account and application index.",
+    "properties": {
+      "Addr": {
+        "description": "Account address.",
+        "x-go-name": "Address"
+      },
+      "Aidx": {
+        "description": "Application index.",
+        "x-go-name": "AppID"
+      }
+    }
+  },
+  "ApplicationCallTxnFields": {
+    "description": "The fields of an application call transaction.",
+    "properties": {
+      "al": {
+        "description": "Unified resource access list for the application call."
+      },
+      "apaa": {
+        "description": "Application call arguments."
+      },
+      "apan": {
+        "description": "What the application call does besides running the approval program."
+      },
+      "apap": {
+        "description": "Approval program bytecode."
+      },
+      "apas": {
+        "description": "Foreign assets available to the application."
+      },
+      "apat": {
+        "description": "Foreign accounts available to the application."
+      },
+      "apbx": {
+        "description": "Box references available to the application."
+      },
+      "apep": {
+        "description": "Number of additional program pages requested."
+      },
+      "apfa": {
+        "description": "Foreign applications available to the application."
+      },
+      "apid": {
+        "description": "Application index being called (0 for creation)."
+      },
+      "aprv": {
+        "description": "Reject application call if current app version is greater than or equal to this value.",
+        "x-algorand-zero-is-none": true
+      },
+      "apsu": {
+        "description": "Clear state program bytecode."
+      }
+    }
+  },
+  "ApplyData": {
+    "description": "Results of applying a transaction to the ledger, such as rewards and closing amounts.",
+    "properties": {
+      "aca": {
+        "description": "Asset closing amount sent to the asset-close-to account."
+      },
+      "apid": {
+        "description": "Application index created by this transaction.",
+        "x-algorand-zero-is-none": true,
+        "x-go-name": "ApplicationIndex"
+      },
+      "ca": {
+        "description": "Closing amount in microAlgos sent to the close-remainder-to account."
+      },
+      "caid": {
+        "description": "Asset index created by this transaction.",
+        "x-algorand-zero-is-none": true
+      },
+      "rc": {
+        "description": "Rewards applied to the close-remainder-to account, in microAlgos."
+      },
+      "rr": {
+        "description": "Rewards applied to the receiver account, in microAlgos."
+      },
+      "rs": {
+        "description": "Rewards applied to the sender account, in microAlgos."
+      }
+    }
+  },
+  "AssetConfigTxnFields": {
+    "description": "The fields of an asset configuration transaction, which creates, reconfigures, or destroys an asset.",
+    "properties": {
+      "caid": {
+        "description": "Asset index being configured or destroyed."
+      }
+    }
+  },
+  "AssetFreezeTxnFields": {
+    "description": "The fields of an asset freeze transaction.",
+    "properties": {
+      "afrz": {
+        "description": "New freeze status for the asset holding."
+      },
+      "fadd": {
+        "description": "Address whose asset holding is frozen or unfrozen."
+      },
+      "faid": {
+        "description": "Asset index being frozen or unfrozen."
+      }
+    }
+  },
+  "AssetHoldingDelta": {
+    "description": "Change to an account's asset holding.",
+    "properties": {
+      "Deleted": {
+        "description": "True if the asset holding was deleted."
+      },
+      "Holding": {
+        "description": "Asset holding in canonical wire encoding."
+      }
+    }
+  },
+  "AssetParamsDelta": {
+    "description": "Change to an asset's parameters.",
+    "properties": {
+      "Deleted": {
+        "description": "True if the asset was destroyed."
+      },
+      "Params": {
+        "description": "Asset parameters in canonical wire encoding."
+      }
+    }
+  },
+  "AssetResourceRecord": {
+    "description": "Asset resource delta for a specific account and asset index.",
+    "properties": {
+      "Addr": {
+        "description": "Account address.",
+        "x-go-name": "Address"
+      },
+      "Aidx": {
+        "description": "Asset index.",
+        "x-go-name": "AssetID"
+      }
+    }
+  },
+  "AssetTransferTxnFields": {
+    "description": "The fields of an asset transfer transaction.",
+    "properties": {
+      "aamt": {
+        "description": "Asset amount transferred."
+      },
+      "aclose": {
+        "description": "Asset close-to account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "arcv": {
+        "description": "Asset receiver account address."
+      },
+      "asnd": {
+        "description": "Asset sender account address for clawback transfers.",
+        "x-algorand-zero-is-none": true
+      },
+      "xaid": {
+        "description": "Asset index being transferred."
+      }
+    }
+  },
+  "BalanceRecord": {
+    "description": "Account balance and participation state in a ledger state delta.",
+    "properties": {
+      "Addr": {
+        "description": "Account address.",
+        "x-go-name": "Address"
+      }
+    }
+  },
+  "Block": {
+    "description": "Block header data and optional payset of transactions.",
+    "properties": {
+      "txns": {
+        "description": "Transactions included in this block. Omitted when header-only is true.",
+        "x-go-name": "Transactions"
+      }
+    }
+  },
+  "BlockCertificate": {
+    "description": "Cryptographic certificate proving agreement was reached on a block. Only included when format is msgpack.",
+    "properties": {
+      "eqv": {
+        "description": "Equivocation votes, if any."
+      },
+      "per": {
+        "description": "Agreement period."
+      },
+      "rnd": {
+        "description": "Round number."
+      },
+      "step": {
+        "description": "Agreement step."
+      },
+      "vote": {
+        "description": "Votes certifying the block."
+      }
+    },
+    "x-algorand-lossy-json": true
+  },
+  "BlockHeader": {
+    "description": "Block header metadata and state commitments.",
+    "properties": {
+      "bi": {
+        "description": "Bonus incentive for proposing this block, in microAlgos."
+      },
+      "ct": {
+        "description": "Congestion tax fee required beyond MinFee for normal transactions in this block."
+      },
+      "fc": {
+        "description": "Sum of all fees paid by transactions in this block, in microAlgos."
+      },
+      "gen": {
+        "description": "Genesis ID to which this block belongs."
+      },
+      "gh": {
+        "description": "Genesis hash to which this block belongs."
+      },
+      "ld": {
+        "description": "Block load expressed as a fixed-point integer with 6 digits of precision (1,000,000 = full)."
+      },
+      "pp": {
+        "description": "Proposer payout moved from the FeeSink to the Proposer, in microAlgos."
+      },
+      "prev": {
+        "description": "Previous block hash.",
+        "x-go-name": "PreviousBlockHash"
+      },
+      "prev512": {
+        "description": "Previous block hash using SHA-512.",
+        "x-go-name": "PreviousBlockHash512"
+      },
+      "prp": {
+        "description": "Address of the block proposer.",
+        "x-algorand-zero-is-none": true
+      },
+      "rnd": {
+        "description": "Round number."
+      },
+      "seed": {
+        "description": "Sortition seed."
+      },
+      "spt": {
+        "description": "State proof tracking data keyed by state proof type."
+      },
+      "tc": {
+        "description": "Number of the next transaction that will be committed after this block."
+      },
+      "ts": {
+        "description": "Block creation timestamp in seconds since epoch.",
+        "x-go-name": "Timestamp"
+      }
+    }
+  },
+  "BoxRef": {
+    "description": "Reference to an application box in canonical wire encoding.",
+    "properties": {
+      "i": {
+        "description": "Application index (or 1-based foreign app index in apbx)."
+      },
+      "n": {
+        "description": "Box name bytes."
+      }
+    }
+  },
+  "DeltaAction": {
+    "description": "The action that a delta performs on a key in a key/value store.",
+    "x-enum-descriptions": [
+      "Stores a byte slice at the key.",
+      "Stores a uint at the key.",
+      "Deletes the key."
+    ]
+  },
+  "EquivocationVoteAuthenticator": {
+    "description": "Equivocation vote proof in an agreement certificate.",
+    "properties": {
+      "cred": {
+        "x-go-name": "Credential"
+      },
+      "props": {
+        "description": "Pair of conflicting proposal values."
+      },
+      "sig": {
+        "description": "Pair of conflicting one-time signatures.",
+        "x-go-name": "Signatures"
+      },
+      "snd": {
+        "description": "Voter account address."
+      }
+    }
+  },
+  "Falcon1024Verifier": {
+    "description": "Falcon-1024 verifying key.",
+    "properties": {
+      "k": {
+        "description": "Falcon-1024 public key bytes."
+      }
+    }
+  },
+  "Genesis": {
+    "properties": {
+      "alloc": {
+        "x-go-name": "Allocations"
+      },
+      "id": {
+        "x-go-name": ""
+      },
+      "proto": {
+        "x-go-name": "Protocol"
+      }
+    },
+    "required": [
+      "alloc",
+      "fees",
+      "id",
+      "network",
+      "proto",
+      "rwd",
+      "timestamp"
+    ],
+    "title": "Genesis File in JSON"
+  },
+  "GenesisAccountData": {
+    "properties": {
+      "sel": {
+        "x-go-name": "SelectionPK"
+      },
+      "stprf": {
+        "x-go-name": "StateProofPK"
+      },
+      "vote": {
+        "x-go-name": "VotePK"
+      }
+    },
+    "required": [
+      "algo",
+      "onl"
+    ]
+  },
+  "GenesisAllocation": {
+    "properties": {
+      "addr": {
+        "x-algorand-format": "Address"
+      }
+    },
+    "required": [
+      "addr",
+      "comment",
+      "state"
+    ],
+    "title": "Allocations for Genesis File"
+  },
+  "HashFactory": {
+    "description": "Hash function selector for Merkle proofs.",
+    "properties": {
+      "t": {
+        "description": "Hash type identifier."
+      }
+    }
+  },
+  "HeartbeatProof": {
+    "description": "Cryptographic proof for a heartbeat transaction.",
+    "properties": {
+      "p": {
+        "description": "First-level ephemeral Ed25519 public key."
+      },
+      "p1s": {
+        "description": "Signature authenticating the first-level public key."
+      },
+      "p2": {
+        "description": "Second-level ephemeral Ed25519 public key."
+      },
+      "p2s": {
+        "description": "Signature authenticating the second-level public key."
+      },
+      "s": {
+        "description": "Ed25519 signature."
+      }
+    }
+  },
+  "HeartbeatTxnFields": {
+    "description": "Fields for a heartbeat transaction.",
+    "properties": {
+      "a": {
+        "description": "Participating account address this heartbeat is proving liveness for.",
+        "x-go-name": "Address"
+      },
+      "c": {
+        "description": "True if this heartbeat is eligible for the challenge discount.",
+        "x-go-name": "ChallengeDiscount"
+      },
+      "kd": {
+        "description": "Vote key dilution of the account.",
+        "x-go-name": "KeyDilution"
+      },
+      "prf": {
+        "x-go-name": "Proof"
+      },
+      "sd": {
+        "description": "Block seed for the round.",
+        "x-go-name": "Seed"
+      },
+      "vid": {
+        "description": "Vote participation public key of the account.",
+        "x-go-name": "VoteID"
+      }
+    }
+  },
+  "HoldingRef": {
+    "description": "Reference to an account's asset holding by access-list indices.",
+    "properties": {
+      "d": {
+        "description": "Index of the account in the access list."
+      },
+      "s": {
+        "description": "Index of the asset in the access list."
+      }
+    }
+  },
+  "IncludedTransactions": {
+    "description": "Metadata for a transaction included in a block.",
+    "properties": {
+      "Intra": {
+        "description": "Intra-round index of the transaction in the block."
+      },
+      "LastValid": {
+        "description": "Last valid round of the transaction."
+      }
+    }
+  },
+  "KeyregTxnFields": {
+    "description": "The fields of a key registration transaction.",
+    "properties": {
+      "nonpart": {
+        "description": "If true, permanently marks the account as non-participating."
+      },
+      "selkey": {
+        "description": "VRF selection public key."
+      },
+      "sprfkey": {
+        "description": "State proof public key."
+      },
+      "votefst": {
+        "description": "First round the participation key is valid."
+      },
+      "votekd": {
+        "description": "Key dilution for two-level participation keys."
+      },
+      "votekey": {
+        "description": "Root participation public key."
+      },
+      "votelst": {
+        "description": "Last round the participation key is valid."
+      }
+    }
+  },
+  "KvValueDelta": {
+    "description": "Change to a key/value entry in the ledger KV store (such as application boxes).",
+    "properties": {
+      "Data": {
+        "description": "New value bytes (null/omitted if deleted)."
+      },
+      "OldData": {
+        "description": "Previous value bytes (null/omitted if newly created)."
+      }
+    }
+  },
+  "LedgerStateDelta": {
+    "description": "Ledger StateDelta object describing the state changes for a round or transaction group.",
+    "properties": {
+      "Accts": {
+        "x-go-name": "Accounts"
+      },
+      "Creatables": {
+        "description": "Created or deleted assets and applications keyed by creatable index."
+      },
+      "Hdr": {
+        "description": "Block header metadata and state commitments.",
+        "x-go-name": "Header"
+      },
+      "KvMods": {
+        "description": "Modified key/value pairs in the ledger KV store. Lossy in JSON: keys are raw binary box keys (8-byte big-endian app ID plus box name) whose non-UTF-8 bytes are replaced with U+FFFD, which corrupts keys for most app IDs and can cause distinct keys to collide. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true,
+        "x-go-name": "KVMods"
+      },
+      "PrevTimestamp": {
+        "description": "Timestamp of the previous block in seconds since epoch."
+      },
+      "StateProofNext": {
+        "description": "Next round for which a state proof is expected, if updated by this delta."
+      },
+      "Txids": {
+        "description": "Transactions included in the block, keyed by transaction ID."
+      },
+      "Txleases": {
+        "description": "Transaction leases added in this delta mapped to expiration round. Only populated in msgpack format; null in JSON.",
+        "x-algorand-lossy-json": true
+      }
+    }
+  },
+  "LocalsRef": {
+    "description": "Reference to an account's local state for an application by access-list indices.",
+    "properties": {
+      "d": {
+        "description": "Index of the account in the access list."
+      },
+      "p": {
+        "description": "Index of the application in the access list."
+      }
+    }
+  },
+  "LogicSigDelegationType": {
+    "description": "The kind of signature that delegates an account's authority to a LogicSig program.",
+    "x-enum-descriptions": [
+      "An Ed25519 signature of the program.",
+      "A multisignature of the program. Consensus no longer accepts it; lmsig replaces it.",
+      "A multisignature of the program and the multisig address, so that it cannot delegate another address with the same members.",
+      "A salted-key signature of the program and the delegating address."
+    ]
+  },
+  "LogicSignature": {
+    "description": "LogicSig program and optional delegation signature.",
+    "properties": {
+      "arg": {
+        "description": "Arguments passed to the LogicSig program."
+      },
+      "l": {
+        "description": "TEAL program bytecode."
+      },
+      "lmsig": {
+        "x-go-name": "LogicMultisig"
+      },
+      "msig": {
+        "x-go-name": "Multisig"
+      },
+      "pqsig": {
+        "x-go-name": "SaltedKeySig"
+      },
+      "sig": {
+        "description": "Ed25519 signature delegating authority to the program.",
+        "x-go-name": "Signature"
+      }
+    },
+    "x-algorand-exclusive": {
+      "description": "The signature that delegates the authority of the account that signed it to the program, if any. A LogicSig carries at most one; without one, the program is the account, whose address is the program's hash.",
+      "kinds": {
+        "$ref": "#/components/schemas/LogicSigDelegationType"
+      },
+      "name": "Delegation"
+    }
+  },
+  "MerkleArrayProof": {
+    "description": "Merkle array proof structure.",
+    "properties": {
+      "pth": {
+        "description": "Hashes along the Merkle proof path."
+      },
+      "td": {
+        "description": "Tree depth."
+      }
+    }
+  },
+  "MerkleSignature": {
+    "description": "Merkle signature with verifying key and single-leaf proof.",
+    "properties": {
+      "idx": {
+        "description": "Index in the vector commitment."
+      },
+      "sig": {
+        "description": "Falcon-1024 signature bytes."
+      }
+    }
+  },
+  "MerkleSignatureVerifier": {
+    "description": "Merkle signature verifier commitment and lifetime.",
+    "properties": {
+      "cmt": {
+        "description": "Commitment root of the participant's Merkle signature tree."
+      },
+      "lf": {
+        "description": "Key lifetime in rounds."
+      }
+    }
+  },
+  "ModifiedCreatable": {
+    "description": "Creation or deletion record for an application or asset.",
+    "properties": {
+      "Created": {
+        "description": "True if created, false if deleted."
+      },
+      "Creator": {
+        "description": "Creator account address."
+      },
+      "Ctype": {
+        "description": "Creatable type (0=Asset, 1=Application)."
+      },
+      "Ndeltas": {
+        "description": "Number of deltas referencing this creatable."
+      }
+    }
+  },
+  "MultisigSignature": {
+    "description": "Multisig signature structure.",
+    "properties": {
+      "subsig": {
+        "description": "Ordered list of multisig subsignatures.",
+        "x-go-name": "Subsignatures"
+      },
+      "thr": {
+        "description": "Multisig threshold."
+      },
+      "v": {
+        "description": "Multisig version."
+      }
+    }
+  },
+  "MultisigSubsig": {
+    "description": "A single public key and optional signature in a multisig.",
+    "properties": {
+      "pk": {
+        "description": "Ed25519 public key.",
+        "x-go-name": "PublicKey"
+      },
+      "s": {
+        "description": "Ed25519 signature.",
+        "x-go-name": "Signature"
+      }
+    }
+  },
+  "OnCompletion": {
+    "description": "What an application call does besides running the approval program.",
+    "x-enum-descriptions": [
+      "Only run the approval program.",
+      "Opt the sender in to the application, allocating its local state.",
+      "Opt the sender out of the application, deleting its local state.",
+      "Run the clear state program instead, and delete the sender's local state whatever it returns.",
+      "Replace the application's programs with the transaction's.",
+      "Delete the application."
+    ]
+  },
+  "OneTimeSignature": {
+    "description": "Two-level ephemeral one-time signature used in consensus votes.",
+    "properties": {
+      "p": {
+        "description": "First-level ephemeral Ed25519 public key."
+      },
+      "p1s": {
+        "description": "Signature authenticating the first-level public key."
+      },
+      "p2": {
+        "description": "Second-level ephemeral Ed25519 public key."
+      },
+      "p2s": {
+        "description": "Signature authenticating the second-level public key."
+      },
+      "ps": {
+        "description": "Legacy single-level signature."
+      },
+      "s": {
+        "description": "Ed25519 signature over the vote."
+      }
+    }
+  },
+  "ParticipationUpdates": {
+    "properties": {
+      "partupdabs": {
+        "description": "Online accounts converted to offline because they were absent from proposing."
+      },
+      "partupdrmv": {
+        "description": "Online accounts converted to offline because their participation keys expired."
+      }
+    }
+  },
+  "PaymentTxnFields": {
+    "description": "The fields of a payment transaction.",
+    "properties": {
+      "amt": {
+        "description": "Payment amount in microAlgos."
+      },
+      "close": {
+        "description": "Close-remainder-to account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "rcv": {
+        "description": "Receiver account address."
+      }
+    }
+  },
+  "ProposalValue": {
+    "description": "Proposed block value in an agreement certificate.",
+    "properties": {
+      "dig": {
+        "description": "Block header digest."
+      },
+      "encdig": {
+        "description": "Block encoding digest."
+      },
+      "oper": {
+        "description": "Original period in which the value was proposed."
+      },
+      "oprop": {
+        "description": "Address of the original proposer."
+      }
+    }
+  },
+  "RawAppLocalState": {
+    "description": "Application local state in canonical wire encoding.",
+    "properties": {
+      "tkv": {
+        "description": "Local state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      }
+    }
+  },
+  "RawAppParams": {
+    "description": "Application parameters in canonical wire encoding.",
+    "properties": {
+      "approv": {
+        "description": "Approval program bytecode."
+      },
+      "clearp": {
+        "description": "Clear state program bytecode."
+      },
+      "epp": {
+        "description": "Extra program pages."
+      },
+      "fba": {
+        "description": "If true, apps created by the same creator may access this app's boxes."
+      },
+      "fbr": {
+        "description": "If true, any app may read this app's boxes."
+      },
+      "gs": {
+        "description": "Global state key/value map. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "ss": {
+        "description": "Size sponsor account address."
+      },
+      "v": {
+        "description": "Application version."
+      }
+    }
+  },
+  "RawAssetHolding": {
+    "description": "Asset holding in canonical wire encoding.",
+    "properties": {
+      "a": {
+        "description": "Amount of asset units held."
+      },
+      "f": {
+        "description": "Whether the holding is frozen."
+      }
+    }
+  },
+  "RawAssetParams": {
+    "description": "Asset parameters in canonical wire encoding.",
+    "properties": {
+      "am": {
+        "description": "32-byte metadata hash commitment.",
+        "x-algorand-zero-is-none": true
+      },
+      "an": {
+        "description": "Name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "au": {
+        "description": "URL for additional asset information. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "c": {
+        "description": "Clawback account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "dc": {
+        "description": "Number of digits to use after the decimal point."
+      },
+      "df": {
+        "description": "Whether holdings of this asset are frozen by default."
+      },
+      "f": {
+        "description": "Freeze account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "m": {
+        "description": "Manager account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "r": {
+        "description": "Reserve account address.",
+        "x-algorand-zero-is-none": true
+      },
+      "t": {
+        "description": "Total number of base units of the asset."
+      },
+      "un": {
+        "description": "Unit name of the asset. Lossy in JSON: consensus allows arbitrary bytes and non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      }
+    }
+  },
+  "RawStateProof": {
+    "description": "State proof cryptographic payload in canonical wire encoding.",
+    "properties": {
+      "c": {
+        "description": "Vector commitment root of signatures."
+      },
+      "pr": {
+        "description": "List of positions revealed."
+      },
+      "r": {
+        "description": "Revealed signatures and participants keyed by position."
+      },
+      "v": {
+        "description": "Merkle signature salt version."
+      },
+      "w": {
+        "description": "Total signed weight."
+      }
+    }
+  },
+  "RawStateProofMessage": {
+    "description": "Message attested to by a state proof in canonical wire encoding.",
+    "properties": {
+      "P": {
+        "description": "Integer encoding of the natural log of proven weight."
+      },
+      "b": {
+        "description": "Vector commitment root of light block headers."
+      },
+      "f": {
+        "description": "First round attested to by this state proof."
+      },
+      "l": {
+        "description": "Last round attested to by this state proof."
+      },
+      "v": {
+        "description": "Vector commitment root of top N voters for the next state proof."
+      }
+    }
+  },
+  "RawStateSchema": {
+    "description": "Application state schema in canonical wire encoding.",
+    "properties": {
+      "nbs": {
+        "description": "Maximum number of byte-slice values."
+      },
+      "nui": {
+        "description": "Maximum number of uint values."
+      }
+    }
+  },
+  "RawTealValue": {
+    "description": "TEAL key/value entry in canonical wire encoding.",
+    "properties": {
+      "tb": {
+        "description": "Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "tt": {
+        "description": "Value type (1=bytes, 2=uint)."
+      },
+      "ui": {
+        "description": "Uint value."
+      }
+    }
+  },
+  "ResourceRef": {
+    "description": "A resource reference in an application call access list.",
+    "properties": {
+      "d": {
+        "description": "Account address."
+      },
+      "p": {
+        "description": "Application index."
+      },
+      "s": {
+        "description": "Asset index."
+      }
+    },
+    "x-algorand-exclusive": {
+      "description": "The resource that the entry references. An entry references at most one; an empty entry adds box quota.",
+      "kinds": {
+        "$ref": "#/components/schemas/ResourceRefType"
+      },
+      "name": "Resource"
+    }
+  },
+  "ResourceRefType": {
+    "description": "The kind of resource that an access list entry references.",
+    "x-enum-descriptions": [
+      "An account.",
+      "An asset.",
+      "An application.",
+      "An account's holding of an asset.",
+      "An account's local state in an application.",
+      "An application's box."
+    ]
+  },
+  "RewardsState": {
+    "properties": {
+      "earn": {
+        "description": "Rewards level specifying how many microAlgos of rewards have been distributed per reward unit since genesis."
+      },
+      "fees": {
+        "description": "Address of the FeeSink account."
+      },
+      "frac": {
+        "description": "Number of leftover microAlgos after distributing rewards in the next round."
+      },
+      "rate": {
+        "description": "Number of new microAlgos added to participation stake from rewards at the next round."
+      },
+      "rwcalr": {
+        "description": "Round at which the rewards rate will be recalculated."
+      },
+      "rwd": {
+        "description": "Address of the RewardsPool account."
+      }
+    }
+  },
+  "SaltedKeySignature": {
+    "description": "Salted-key (post-quantum or hashed-key) signature structure.",
+    "properties": {
+      "pk": {
+        "description": "Public key bytes for the signature scheme."
+      },
+      "sch": {
+        "description": "Signature scheme identifier."
+      },
+      "sig": {
+        "description": "Signature bytes produced by the signature scheme."
+      },
+      "slt": {
+        "description": "Address salt value."
+      }
+    }
+  },
+  "SigSlotCommit": {
+    "description": "Committed signature slot in a state proof.",
+    "properties": {
+      "l": {
+        "description": "Lowest weight coin index signed by this slot.",
+        "x-go-name": "LowerSigWeight"
+      },
+      "s": {
+        "x-go-name": "Signature"
+      }
+    }
+  },
+  "SigType": {
+    "description": "The kind of signature that authorizes an account's transactions.",
+    "x-enum-descriptions": [
+      "An Ed25519 signature.",
+      "A multisignature.",
+      "A logic signature.",
+      "A salted-key signature, which is tagged with its signature scheme."
+    ]
+  },
+  "SignedTransaction": {
+    "description": "A signed transaction.",
+    "properties": {
+      "lsig": {
+        "x-go-name": "LogicSig"
+      },
+      "msig": {
+        "x-go-name": "Multisig"
+      },
+      "pqsig": {
+        "x-go-name": "SaltedKeySig"
+      },
+      "sgnr": {
+        "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
+        "x-algorand-zero-is-none": true
+      },
+      "sig": {
+        "description": "Ed25519 signature.",
+        "x-go-name": "Signature"
+      },
+      "txn": {
+        "x-go-name": "Transaction"
+      }
+    },
+    "x-algorand-exclusive": {
+      "description": "The signature that authorizes the transaction. A transaction carries at most one; only a state proof transaction is valid without one.",
+      "kinds": {
+        "$ref": "#/components/schemas/SigType"
+      },
+      "name": "Signature"
+    }
+  },
+  "SignedTransactionInBlock": {
+    "description": "A signed transaction with apply data as encoded in a block.",
+    "properties": {
+      "hgh": {
+        "description": "True if the block omits the transaction's genesis hash, which matched the block's, and the block's consensus version does not require one. Under versions that require a genesis hash, the block omits every transaction's genesis hash without setting this flag."
+      },
+      "hgi": {
+        "description": "True if the block omits the transaction's genesis ID, which matched the block's."
+      }
+    }
+  },
+  "SignedTransactionWithApplyData": {
+    "description": "A signed transaction with associated apply data (used for inner transactions)."
+  },
+  "SourceMap": {
+    "description": "Source map for a compiled TEAL program following Source Map Revision 3.",
+    "properties": {
+      "file": {
+        "description": "Optional name of the generated code associated with this source map."
+      },
+      "mappings": {
+        "description": "VLQ-encoded mapping string between bytecode offsets and source positions."
+      },
+      "names": {
+        "description": "List of symbol names used by the mappings."
+      },
+      "sourceRoot": {
+        "description": "Optional source root prefix for source paths."
+      },
+      "sources": {
+        "description": "List of original source names used by the mappings."
+      },
+      "version": {
+        "description": "Source map specification version (currently 3)."
+      }
+    }
+  },
+  "StateProofParticipant": {
+    "description": "Participant entry in a state proof.",
+    "properties": {
+      "p": {
+        "x-go-name": "Verifier"
+      },
+      "w": {
+        "description": "Participant weight."
+      }
+    }
+  },
+  "StateProofReveal": {
+    "description": "Revealed signature slot and participant entry in a state proof.",
+    "properties": {
+      "p": {
+        "x-go-name": "Participant"
+      }
+    },
+    "required": [
+      "p"
+    ]
+  },
+  "StateProofTrackingData": {
+    "description": "State proof tracking status stored in a block header.",
+    "properties": {
+      "n": {
+        "description": "Next round for which a state proof transaction will be accepted.",
+        "x-go-name": "NextRound"
+      },
+      "t": {
+        "description": "Total online weight in microAlgos for state proof voters.",
+        "x-go-name": "OnlineTotalWeight"
+      },
+      "v": {
+        "description": "State proof voters commitment root.",
+        "x-go-name": "VotersCommitment"
+      }
+    }
+  },
+  "StateProofTxnFields": {
+    "description": "The fields of a state proof transaction.",
+    "properties": {
+      "spmsg": {
+        "x-go-name": "StateProofMessage"
+      },
+      "sptype": {
+        "description": "Type of state proof."
+      }
+    }
+  },
+  "Transaction": {
+    "allOf-go-names": {
+      "TransactionHeader": "Header"
+    },
+    "description": "An Algorand transaction in canonical wire encoding.",
+    "properties": {
+      "hb": {
+        "x-go-name": "Heartbeat"
+      },
+      "type": {
+        "description": "Transaction type."
+      }
+    },
+    "x-algorand-tagged": {
+      "description": "The fields of the transaction's type. A node rejects a transaction with fields of another type.",
+      "field": "Fields",
+      "name": "TransactionFields",
+      "tag": "type",
+      "variants": [
+        {
+          "schema": {
+            "$ref": "#/components/schemas/PaymentTxnFields"
+          },
+          "value": "pay"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/KeyregTxnFields"
+          },
+          "value": "keyreg"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/AssetConfigTxnFields"
+          },
+          "value": "acfg"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/AssetTransferTxnFields"
+          },
+          "value": "axfer"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/AssetFreezeTxnFields"
+          },
+          "value": "afrz"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/ApplicationCallTxnFields"
+          },
+          "value": "appl"
+        },
+        {
+          "schema": {
+            "$ref": "#/components/schemas/StateProofTxnFields"
+          },
+          "value": "stpf"
+        },
+        {
+          "properties": [
+            "hb"
+          ],
+          "value": "hb"
+        }
+      ]
+    }
+  },
+  "TransactionHeader": {
+    "description": "The fields common to every transaction type.",
+    "properties": {
+      "fee": {
+        "description": "Transaction fee in microAlgos."
+      },
+      "fv": {
+        "description": "First valid round."
+      },
+      "gen": {
+        "description": "Genesis ID."
+      },
+      "gh": {
+        "description": "Genesis hash."
+      },
+      "grp": {
+        "description": "Atomic transaction group ID.",
+        "x-algorand-zero-is-none": true
+      },
+      "lv": {
+        "description": "Last valid round."
+      },
+      "lx": {
+        "description": "32-byte transaction lease.",
+        "x-algorand-zero-is-none": true
+      },
+      "note": {
+        "description": "Free-form note bytes."
+      },
+      "rekey": {
+        "description": "Address to rekey the sender account to.",
+        "x-algorand-zero-is-none": true
+      },
+      "snd": {
+        "description": "Sender account address."
+      }
+    }
+  },
+  "TransactionType": {
+    "description": "The type of a transaction, which decides its other fields.",
+    "x-enum-descriptions": [
+      "Payment: sends MicroAlgos.",
+      "Key registration: registers participation keys, or marks the account offline or nonparticipating.",
+      "Asset configuration: creates, reconfigures, or destroys an asset.",
+      "Asset transfer: sends an asset, opts in to or out of it, or claws it back.",
+      "Asset freeze: freezes or unfreezes an account's holding of an asset.",
+      "Application call: creates, calls, updates, or deletes an application.",
+      "State proof: records a state proof of past rounds.",
+      "Heartbeat: shows that an online account's participation keys are in use."
+    ]
+  },
+  "TxnCommitments": {
+    "properties": {
+      "txn": {
+        "description": "Root of transaction Merkle tree using SHA-512/256.",
+        "x-go-name": "TransactionsRoot"
+      },
+      "txn256": {
+        "description": "Root of transaction vector commitment Merkle tree using SHA-256.",
+        "x-go-name": "TransactionsRootSHA256"
+      },
+      "txn512": {
+        "description": "Root of transaction vector commitment Merkle tree using SHA-512.",
+        "x-go-name": "TransactionsRootSHA512"
+      }
+    }
+  },
+  "TxnEvalDelta": {
+    "description": "Application evaluation delta stored in transaction apply data.",
+    "properties": {
+      "gd": {
+        "description": "Global state deltas keyed by state key. Lossy in JSON: keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "itx": {
+        "description": "Inner transactions generated during application execution."
+      },
+      "ld": {
+        "description": "Local state deltas keyed by account offset. Lossy in JSON: inner state keys are raw byte strings whose non-UTF-8 bytes are replaced with U+FFFD, which can also cause distinct binary keys to collide. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "lg": {
+        "description": "Log messages emitted during application execution. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack (or GET /v2/blocks/{round}/logs) for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "sa": {
+        "description": "Shared accounts referenced by inner transactions.",
+        "x-go-name": "SharedAccounts"
+      }
+    }
+  },
+  "UnauthenticatedCredential": {
+    "description": "VRF sortition credential for an agreement vote.",
+    "properties": {
+      "pf": {
+        "description": "VRF proof bytes."
+      }
+    }
+  },
+  "UpgradeState": {
+    "properties": {
+      "nextbefore": {
+        "description": "Last voting round for the next protocol proposal."
+      },
+      "nextproto": {
+        "description": "Next consensus protocol version, if an upgrade is proposed."
+      },
+      "nextswitch": {
+        "description": "Round at which the next protocol version takes effect."
+      },
+      "nextyes": {
+        "description": "Number of approvals for the next protocol proposal."
+      },
+      "proto": {
+        "description": "Current consensus protocol version."
+      }
+    }
+  },
+  "UpgradeVote": {
+    "properties": {
+      "upgradedelay": {
+        "description": "Delay in rounds between upgrade acceptance and execution.",
+        "x-go-name": "UpgradeDelay"
+      },
+      "upgradeprop": {
+        "description": "Proposed consensus protocol upgrade version."
+      },
+      "upgradeyes": {
+        "description": "Indicates a yes vote for the current protocol upgrade proposal."
+      }
+    }
+  },
+  "ValueDelta": {
+    "description": "A single key/value state change in canonical wire encoding.",
+    "properties": {
+      "bs": {
+        "description": "Byte-slice value. Lossy in JSON: non-UTF-8 bytes are replaced with U+FFFD. Use format=msgpack for lossless encoding.",
+        "x-algorand-lossy-json": true
+      },
+      "ui": {
+        "description": "Uint value."
+      }
+    },
+    "x-algorand-tagged": {
+      "tag": "at",
+      "variants": [
+        {
+          "properties": [
+            "bs"
+          ],
+          "value": 1
+        },
+        {
+          "properties": [
+            "ui"
+          ],
+          "value": 2
+        },
+        {
+          "properties": [],
+          "value": 3
+        }
+      ]
+    }
+  },
+  "VoteAuthenticator": {
+    "description": "Authenticated vote in an agreement certificate.",
+    "properties": {
+      "cred": {
+        "x-go-name": "Credential"
+      },
+      "sig": {
+        "x-go-name": "Signature"
+      },
+      "snd": {
+        "description": "Voter account address."
+      }
+    }
+  },
+  "VotingData": {
+    "properties": {
+      "SelectionID": {
+        "description": "VRF selection public key."
+      },
+      "StateProofID": {
+        "description": "State proof public key."
+      },
+      "VoteFirstValid": {
+        "description": "First valid round for participation key."
+      },
+      "VoteID": {
+        "description": "Root participation public key."
+      },
+      "VoteKeyDilution": {
+        "description": "Key dilution for participation key."
+      },
+      "VoteLastValid": {
+        "description": "Last valid round for participation key."
+      }
+    }
+  }
+}
