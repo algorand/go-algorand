@@ -18,6 +18,7 @@ package pools
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/algorand/go-algorand/data/committee"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
+	"github.com/algorand/go-algorand/ledger/ledgercore"
 	"github.com/algorand/go-algorand/logging"
 	"github.com/algorand/go-algorand/logging/telemetryspec"
 	"github.com/algorand/go-algorand/protocol"
@@ -124,6 +126,13 @@ func TestPoolBlockGeneration(t *testing.T) {
 				require.ElementsMatch(t, before, pool.PendingTxIDs())
 				require.Equal(t, fee, pool.FeePerByte())
 				require.Equal(t, tc.count, pool.pendingBlockEvaluator.PaySetSize())
+				if supplier != "noKeys" {
+					// A block that is neither full nor timed out stays open until
+					// it is asked for. A deadline of now generates it at once.
+					require.Equal(t, tc.reason == telemetryspec.AssembleBlockEmpty, pool.assemblyResults.open)
+					_, err := pool.AssembleBlock(1, time.Now())
+					require.NoError(t, err)
+				}
 				if tc.name == "full" {
 					require.Positive(t, pool.numPendingWholeBlocks)
 				}
@@ -187,6 +196,8 @@ func TestPoolParticipationChanges(t *testing.T) {
 	require.NoError(t, pool.ledger.AddBlock(block, agreement.Certificate{}))
 	pool.OnNewBlock(block, committed.UnfinishedDeltas())
 	require.Len(t, pool.PendingTxGroups(), 2)
+	_, err = pool.AssembleBlock(2, time.Now())
+	require.NoError(t, err)
 	require.Equal(t, 1, tracer.generated)
 	require.False(t, pool.assemblyResults.skipped)
 	require.Len(t, pool.assemblyResults.blk.UnfinishedBlock().Payset, 2)
@@ -285,6 +296,253 @@ func TestPoolAssemblyTimeoutClearsDeadline(t *testing.T) {
 	require.Len(t, blk.UnfinishedBlock().Payset, 3)
 }
 
+// makeOpenTestPool returns a pool with count pending payments whose block for
+// round 1 is open, and a function that makes more payments.
+func makeOpenTestPool(t *testing.T, version protocol.ConsensusVersion, count int) (*TransactionPool, func(note string) []transactions.SignedTxn) {
+	secrets, addresses := generateAccounts(2)
+	l := mockLedger(t, initAccFixed(addresses, 1<<50), version)
+	t.Cleanup(l.Close)
+	pool := MakeTransactionPool(l, config.GetDefaultLocal(), logging.TestingLog(t), nil)
+	pay := func(note string) []transactions.SignedTxn {
+		tx := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender: addresses[0], Fee: basics.MicroAlgos{Raw: 20000},
+				LastValid: 1000, GenesisHash: l.GenesisHash(), Note: []byte(note),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{Receiver: addresses[1], Amount: basics.MicroAlgos{Raw: 1}},
+		}
+		return []transactions.SignedTxn{tx.Sign(secrets[0])}
+	}
+	for i := range count {
+		require.NoError(t, pool.Remember(pay(fmt.Sprintf("pending %d", i))))
+	}
+	pool.mu.Lock()
+	pool.recomputeBlockEvaluator(nil, 0, false)
+	pool.mu.Unlock()
+	require.True(t, pool.assemblyResults.open)
+	return pool, pay
+}
+
+// waitForAssembleBlock waits until AssembleBlock has asked for the block of round.
+func waitForAssembleBlock(t *testing.T, pool *TransactionPool, round basics.Round) {
+	require.Eventually(t, func() bool {
+		pool.assemblyMu.Lock()
+		defer pool.assemblyMu.Unlock()
+		return pool.assemblyRound == round && !pool.assemblyDeadline.IsZero()
+	}, 5*time.Second, time.Millisecond)
+}
+
+type assembleResult struct {
+	blk     *ledgercore.UnfinishedBlock
+	err     error
+	elapsed time.Duration
+}
+
+func assembleAsync(pool *TransactionPool, round basics.Round, timeout time.Duration) <-chan assembleResult {
+	done := make(chan assembleResult, 1)
+	go func() {
+		start := time.Now()
+		blk, err := pool.AssembleBlock(round, start.Add(timeout))
+		done <- assembleResult{blk, err, time.Since(start)}
+	}()
+	return done
+}
+
+// TestPoolProposalAdmitsLateGroups checks that a group that arrives while
+// AssembleBlock waits gets into the block, behind the pending groups, and that
+// AssembleBlock returns about halfway to its deadline.
+func TestPoolProposalAdmitsLateGroups(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	pool, pay := makeOpenTestPool(t, protocol.ConsensusCurrentVersion, 2)
+
+	const timeout = 4 * time.Second
+	done := assembleAsync(pool, 1, timeout)
+	waitForAssembleBlock(t, pool, 1)
+	late := pay("late")
+	require.NoError(t, pool.Remember(late))
+
+	res := <-done
+	require.NoError(t, res.err)
+	payset := res.blk.UnfinishedBlock().Payset
+	require.Len(t, payset, 3)
+	require.Equal(t, []byte("late"), payset[2].Txn.Note)
+	require.Greater(t, res.elapsed, timeout/4)
+	require.Less(t, res.elapsed, timeout*3/4)
+
+	// The pool keeps accepting groups, for the next block.
+	require.NoError(t, pool.Remember(pay("too late")))
+	require.Len(t, pool.assemblyResults.blk.UnfinishedBlock().Payset, 3)
+	require.Len(t, pool.PendingTxGroups(), 4)
+}
+
+// arrivalTracer calls arrive while the pool evaluates the first pending group,
+// which is when recomputeBlockEvaluator holds pool.mu.
+type arrivalTracer struct {
+	logic.NullEvalTracer
+	once   sync.Once
+	arrive func()
+}
+
+func (a *arrivalTracer) BeforeTxnGroup(*logic.EvalParams) {
+	a.once.Do(a.arrive)
+}
+
+// TestPoolProposalAdmitsArrivalsDuringRecompute checks that a group that arrives
+// while recomputeBlockEvaluator runs gets into the block it is preparing, when
+// AssembleBlock is already waiting for that block.
+func TestPoolProposalAdmitsArrivalsDuringRecompute(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	pool, pay := makeOpenTestPool(t, protocol.ConsensusCurrentVersion, 2)
+
+	eval := newBlockEvaluator(t, pool.ledger)
+	committed, err := eval.GenerateBlock(nil)
+	require.NoError(t, err)
+	block := committed.FinishBlock(committee.Seed{}, basics.Address{}, false)
+	require.NoError(t, pool.ledger.AddBlock(block, agreement.Certificate{}))
+
+	remembered := make(chan error, 1)
+	late := pay("during")
+	pool.evalTracer = &arrivalTracer{arrive: func() {
+		go func() { remembered <- pool.Remember(late) }()
+		// Let Remember() get to pool.mu before the recompute ends.
+		time.Sleep(50 * time.Millisecond)
+	}}
+
+	done := assembleAsync(pool, 2, 4*time.Second)
+	waitForAssembleBlock(t, pool, 2)
+	pool.OnNewBlock(block, committed.UnfinishedDeltas())
+	require.NoError(t, <-remembered)
+	res := <-done
+	require.NoError(t, res.err)
+	require.Equal(t, basics.Round(2), res.blk.Round())
+	payset := res.blk.UnfinishedBlock().Payset
+	require.Len(t, payset, 3)
+	require.Equal(t, []byte("during"), payset[2].Txn.Note)
+}
+
+// slowTracer makes the evaluation of the first slow groups take delay each.
+type slowTracer struct {
+	logic.NullEvalTracer
+	slow  int
+	delay time.Duration
+}
+
+func (s *slowTracer) BeforeTxnGroup(*logic.EvalParams) {
+	if s.slow > 0 {
+		s.slow--
+		time.Sleep(s.delay)
+	}
+}
+
+// TestPoolProposalOpenWithDeferredGroups checks that the block stays open when
+// application calls were deferred for being over their share of
+// ProposalAssemblyTime, and that it then admits a group even from the sender of
+// a deferred one.
+func TestPoolProposalOpenWithDeferredGroups(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	secrets, addresses := generateAccounts(2)
+	l := mockLedger(t, initAccFixed(addresses, 1<<50), protocol.ConsensusCurrentVersion)
+	t.Cleanup(l.Close)
+	cfg := config.GetDefaultLocal()
+	cfg.ProposalAssemblyTime = 3 * time.Second
+	pool := MakeTransactionPool(l, cfg, logging.TestingLog(t), nil)
+
+	ops, err := logic.AssembleString("#pragma version 8\nint 1")
+	require.NoError(t, err)
+	header := func(note string) transactions.Header {
+		return transactions.Header{
+			Sender: addresses[0], Fee: basics.MicroAlgos{Raw: 20000},
+			LastValid: 1000, GenesisHash: l.GenesisHash(), Note: []byte(note),
+		}
+	}
+	for i := range 3 {
+		tx := transactions.Transaction{
+			Type:   protocol.ApplicationCallTx,
+			Header: header(fmt.Sprintf("app %d", i)),
+			ApplicationCallTxnFields: transactions.ApplicationCallTxnFields{
+				ApprovalProgram: ops.Program, ClearStateProgram: ops.Program,
+			},
+		}
+		require.NoError(t, pool.rememberOne(tx.Sign(secrets[0])))
+	}
+
+	// Two calls use up the two seconds that application calls get, so the third
+	// is deferred with time left.
+	pool.evalTracer = &slowTracer{slow: 2, delay: 1100 * time.Millisecond}
+	pool.mu.Lock()
+	pool.recomputeBlockEvaluator(nil, 0, false)
+	pool.mu.Unlock()
+	require.Positive(t, pool.deferredBytes)
+	require.True(t, pool.assemblyResults.open)
+
+	pay := transactions.Transaction{
+		Type:             protocol.PaymentTx,
+		Header:           header("late"),
+		PaymentTxnFields: transactions.PaymentTxnFields{Receiver: addresses[1], Amount: basics.MicroAlgos{Raw: 1}},
+	}
+	require.NoError(t, pool.rememberOne(pay.Sign(secrets[0])))
+	blk, err := pool.AssembleBlock(1, time.Now())
+	require.NoError(t, err)
+	payset := blk.UnfinishedBlock().Payset
+	require.Len(t, payset, 3)
+	require.Equal(t, []byte("app 1"), payset[1].Txn.Note)
+	require.Equal(t, []byte("late"), payset[2].Txn.Note)
+
+	// The deferred call is still pending, in its place.
+	pending := pool.PendingTxGroups()
+	require.Len(t, pending, 4)
+	require.Equal(t, []byte("app 2"), pending[2][0].Txn.Note)
+}
+
+// TestPoolProposalClosesWhenFull checks that AssembleBlock returns as soon as
+// late groups fill the block, and that the group that did not fit stays pending.
+func TestPoolProposalClosesWhenFull(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	// No t.Parallel: config.Consensus is modified.
+	version := protocol.ConsensusVersion(t.Name())
+	params := proto
+	params.MaxTxnBytesPerBlock = 1500
+	config.Consensus[version] = params
+	t.Cleanup(func() { delete(config.Consensus, version) })
+	pool, pay := makeOpenTestPool(t, version, 1)
+
+	const timeout = 20 * time.Second
+	done := assembleAsync(pool, 1, timeout)
+	waitForAssembleBlock(t, pool, 1)
+	added := 1
+	for pool.numPendingWholeBlocks == 0 {
+		require.NoError(t, pool.Remember(pay(fmt.Sprintf("late %d", added))))
+		added++
+	}
+	res := <-done
+	require.NoError(t, res.err)
+	require.Less(t, res.elapsed, timeout/4)
+	require.Len(t, res.blk.UnfinishedBlock().Payset, added-1)
+	require.NotZero(t, res.blk.UnfinishedBlock().Load)
+	require.Len(t, pool.PendingTxGroups(), added)
+	require.Equal(t, telemetryspec.AssembleBlockFull, pool.assemblyResults.stats.StopReason)
+}
+
+// TestPoolRememberClosesDueProposal checks that a Remember() call that gets
+// pool.mu after closeTime generates the block, without its own group in it.
+func TestPoolRememberClosesDueProposal(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+	pool, pay := makeOpenTestPool(t, protocol.ConsensusCurrentVersion, 2)
+	pool.assemblyMu.Lock()
+	pool.assemblyResults.closeTime = time.Now()
+	pool.assemblyMu.Unlock()
+	require.NoError(t, pool.Remember(pay("late")))
+	require.False(t, pool.assemblyResults.open)
+	require.True(t, pool.assemblyResults.ok)
+	require.Len(t, pool.assemblyResults.blk.UnfinishedBlock().Payset, 2)
+	require.Len(t, pool.PendingTxGroups(), 3)
+}
+
 // BenchmarkPoolBlockGeneration compares pool recomputation with and without
 // calling GenerateBlock. Transactions are evaluated in both cases.
 func BenchmarkPoolBlockGeneration(b *testing.B) {
@@ -299,6 +557,9 @@ func BenchmarkPoolBlockGeneration(b *testing.B) {
 				for b.Loop() {
 					pool.mu.Lock()
 					pool.recomputeBlockEvaluator(nil, 0, false)
+					pool.assemblyMu.Lock()
+					pool.closeProposal(telemetryspec.AssembleBlockEmpty)
+					pool.assemblyMu.Unlock()
 					pool.mu.Unlock()
 				}
 				require.Equal(b, count, pool.PendingCount())
