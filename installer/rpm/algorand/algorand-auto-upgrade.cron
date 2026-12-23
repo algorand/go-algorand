@@ -1,0 +1,23 @@
+#!/bin/bash
+# Hourly auto-update for the Algorand node software.
+#
+# Repository setup is the operator's responsibility: this script upgrades
+# from whatever Algorand repository has been configured under the normal
+# /etc/yum.repos.d location. If no such repository is configured, dnf simply
+# finds no update and exits without doing anything.
+
+# Upgrade only the installed Algorand node package (algorand or
+# algorand-<channel>). Naming the package explicitly keeps the update radius
+# constrained to Algorand rather than every package enabled on the system.
+pkg=$(rpm -qa --queryformat '%{NAME}\n' algorand algorand-beta algorand-nightly algorand-dev | head -n1)
+[ -n "$pkg" ] || exit 0
+
+# cron.hourly starts in the same minute on every host, so wait a random part of
+# the hour first: otherwise every RPM node would fetch a new release and
+# restart algod together. The wait runs in the background with its output sent
+# to syslog, because run-parts runs the cron.hourly scripts one at a time and
+# reads each script's output until the last process holding it exits.
+(
+    sleep $((RANDOM % 3300))
+    exec /usr/bin/dnf -y --refresh upgrade "$pkg"
+) </dev/null 2>&1 | logger -t algorand-auto-upgrade >/dev/null 2>&1 &
