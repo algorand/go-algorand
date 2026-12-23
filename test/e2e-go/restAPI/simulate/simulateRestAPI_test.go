@@ -17,10 +17,12 @@
 package simulate
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,7 @@ import (
 	v2 "github.com/algorand/go-algorand/daemon/algod/api/server/v2"
 	"github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
 	"github.com/algorand/go-algorand/ledger/simulation"
@@ -443,6 +446,99 @@ func TestSimulateWithOptionalSignatures(t *testing.T) {
 		},
 	}
 	a.Equal(expectedResult, result)
+}
+
+func TestSimulateHybridPlan(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	a := require.New(fixtures.SynchronizedTest(t))
+	var localFixture fixtures.RestClientFixture
+	localFixture.Setup(t, filepath.Join("nettemplates", "OneNodeFuture.json"))
+	defer localFixture.Shutdown()
+	client := localFixture.LibGoalClient
+	_, err := client.WaitForRound(1)
+	a.NoError(err)
+	wh, err := client.GetUnencryptedWalletHandle()
+	a.NoError(err)
+	addresses, err := client.ListAddresses(wh)
+	a.NoError(err)
+	_, sender := helper.GetMaxBalAddr(t, client, addresses)
+
+	// Either Ed25519 plus ML-DSA-44, or Falcon-1024 alone, meets the threshold.
+	keys := []basics_testing.SaltedKeySigTestAccount{
+		basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519),
+		basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeMLDSA44),
+		basics_testing.MakeSaltedKeySigTestAccount(t, 3, protocol.SigSchemeFalcon1024),
+	}
+	slices.SortFunc(keys, func(a, b basics_testing.SaltedKeySigTestAccount) int {
+		return bytes.Compare(a.Address[:], b.Address[:])
+	})
+	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
+	for i, k := range keys {
+		policy.Members[i].Address = k.Address
+		if k.Scheme == protocol.SigSchemeFalcon1024 {
+			policy.Members[i].ExtraWeight = 1
+		}
+	}
+	pk, err := policy.Encode()
+	a.NoError(err)
+	salt, root, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, pk)
+	a.NoError(err)
+	fund, err := client.SendPaymentFromUnencryptedWallet(sender, root.String(), 0, 1_000_000, nil)
+	a.NoError(err)
+	_, err = client.WaitForConfirmedTxn(fund.LastValid, fund.ID().String())
+	a.NoError(err)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	for _, falcon := range []bool{false, true} {
+		slots := make([]transactions.SaltedKeySig, len(keys))
+		schemes := make([]protocol.SigScheme, len(keys))
+		var selected []int
+		for i, k := range keys {
+			if (k.Scheme == protocol.SigSchemeFalcon1024) == falcon {
+				slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey}
+				schemes[i] = k.Scheme
+				selected = append(selected, i)
+			}
+		}
+		cost, err := transactions.HybridPlanCost(proto, pk, schemes)
+		a.NoError(err)
+		usage := 1_000_000 + transactions.SigCostFeeContribution(proto, cost)
+		fee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
+		a.False(overflow)
+		txn, err := client.ConstructPayment(root.String(), sender, fee.Raw, 1, nil, "", [32]byte{}, 0, 0)
+		a.NoError(err)
+		stxn := transactions.SignedTxn{Txn: txn, SKsig: transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: salt, PublicKey: pk}}
+		for {
+			stxn.SKsig.Signature, err = transactions.EncodeHybridProof(slots)
+			a.NoError(err)
+			result, err := client.SimulateTransactions(v2.PreEncodedSimulateRequest{
+				TxnGroups:            []v2.PreEncodedSimulateRequestTransactionGroup{{Txns: []transactions.SignedTxn{stxn}}},
+				AllowEmptySignatures: true,
+			})
+			a.NoError(err)
+			g := result.TxnGroups[0]
+			a.Nil(g.FailureMessage)
+			a.NotNil(g.GroupUsage)
+			a.EqualValues(usage, *g.GroupUsage)
+			a.Equal(&fee.Raw, g.GroupFeesPaid)
+			a.Equal(stxn, g.Txns[0].Txn.Txn)
+
+			id, err := client.BroadcastTransaction(stxn)
+			if len(selected) == 0 {
+				a.NoError(err)
+				_, err = client.WaitForConfirmedTxn(txn.LastValid, id)
+				a.NoError(err)
+				break
+			}
+			a.ErrorContains(err, "salted-key signature is empty")
+			i := selected[0]
+			selected = selected[1:]
+			slots[i].Signature, err = keys[i].Signer.Sign(txn)
+			a.NoError(err)
+		}
+	}
 }
 
 func TestSimulateWithUnlimitedLog(t *testing.T) {

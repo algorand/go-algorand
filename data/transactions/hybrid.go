@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/algorand/msgp/msgp"
 
@@ -170,6 +171,9 @@ func checkHybridEncoding(sig []byte, slots []SaltedKeySig) error {
 // Check the policy count before allocating. A fresh slot per member also
 // keeps omitted fields from inheriting values from a previous map.
 func readHybridProof(sig []byte, members int) ([]SaltedKeySig, error) {
+	if len(sig) == 0 {
+		return nil, errors.New("empty hs proof: it must list the selected signers")
+	}
 	if len(sig) > maxHybridSignatureSize {
 		return nil, errSaltedKeySigTooLarge
 	}
@@ -226,8 +230,16 @@ type hybridSelection struct {
 	slots  []SaltedKeySig
 }
 
-// checkHybrid checks the selection and computes its cost. Verification
-// must still check proof canonicality, address bindings and signatures.
+// pendingSlot returns the first selected slot without a signature, or -1.
+func (selection hybridSelection) pendingSlot() int {
+	return slices.IndexFunc(selection.slots, func(slot SaltedKeySig) bool {
+		return !slot.Blank() && len(slot.Signature) == 0
+	})
+}
+
+// checkHybrid checks the selection and computes its cost, which is the same
+// before and after signing. Verification must still refuse missing signatures
+// and check proof canonicality, address bindings and signatures.
 func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) (hybridSelection, SigCost, error) {
 	policy, err := checkHybridPolicy(proto, p.PublicKey)
 	if err != nil {
@@ -249,14 +261,14 @@ func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) (hybridSelection
 		if len(slot.PublicKey) != s.maxPublicKeySize() {
 			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: invalid %s public key size %d", i, slot.Scheme, len(slot.PublicKey))
 		}
+		schemes[i] = slot.Scheme
 		if len(slot.Signature) == 0 {
-			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
+			continue
 		}
 		maxSig := s.maxSignatureSize()
 		if size := len(slot.Signature); size > maxSig || (!s.variableSigSize && size != maxSig) {
 			return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: invalid %s signature size %d", i, slot.Scheme, size)
 		}
-		schemes[i] = slot.Scheme
 	}
 	cost, err := policy.cost(proto, len(p.PublicKey), schemes[:len(slots)])
 	if err != nil {
@@ -297,16 +309,44 @@ func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.
 	if err != nil {
 		return err
 	}
-	slots := selection.slots
-	if err := checkHybridEncoding(p.Signature, slots); err != nil {
+	if i := selection.pendingSlot(); i >= 0 {
+		return fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
+	}
+	if err := checkHybridEncoding(p.Signature, selection.slots); err != nil {
 		return err
 	}
 	if err := p.checkAuthorizer(authorizer); err != nil {
 		return err
 	}
+	return selection.verifyMembers(message, batch)
+}
 
+// CheckHybridPlan reports whether p is an incomplete hs proof, for simulation,
+// after binding every selected key and verifying all supplied signatures.
+// If planned is false and err is nil, the caller must verify the complete proof
+// normally. For a plan the simulator must match p.Address() to the final authorizer.
+func (p SaltedKeySig) CheckHybridPlan(proto config.ConsensusParams, message crypto.Hashable) (planned bool, err error) {
+	if p.Scheme != protocol.SigSchemeHybrid {
+		return false, ErrSigSchemeNotSupported
+	}
+	selection, _, err := p.checkHybrid(proto)
+	if err != nil || selection.pendingSlot() < 0 {
+		return false, err
+	}
+	if err := checkHybridEncoding(p.Signature, selection.slots); err != nil {
+		return false, err
+	}
+	// A failed batch would not tell which slot is invalid.
+	if err := selection.verifyMembers(message, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// verifyMembers skips missing signatures, which verifyHybrid refuses first.
+func (selection hybridSelection) verifyMembers(message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	// Bind every selected key before verifying or enqueueing any signature.
-	for i, slot := range slots {
+	for i, slot := range selection.slots {
 		if slot.Blank() {
 			continue
 		}
@@ -315,8 +355,8 @@ func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.
 			return fmt.Errorf("hs slot %d: %w", i, err)
 		}
 	}
-	for i, slot := range slots {
-		if slot.Blank() {
+	for i, slot := range selection.slots {
+		if len(slot.Signature) == 0 {
 			continue
 		}
 		verifier := sigSchemes[slot.Scheme].verifier

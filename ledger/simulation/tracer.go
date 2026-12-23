@@ -99,7 +99,8 @@ type evalTracer struct {
 	// NOTE: this field scratchSlots is used only for scratch change exposure.
 	scratchSlots []int
 
-	groups [][]transactions.SignedTxnWithAD
+	groups      [][]transactions.SignedTxnWithAD
+	hybridRoots map[int]basics.Address
 }
 
 func makeEvalTracer(lastRound basics.Round, group []transactions.SignedTxnWithAD, request Request, developerAPI bool) (*evalTracer, error) {
@@ -554,7 +555,7 @@ func (tracer *evalTracer) AfterProgram(cx *logic.EvalContext, pass bool, evalErr
 			}
 
 			// Fix the current auth addr if this txn doesn't have a signature
-			if txnNeedsSyntheticSignature(stxn.SignedTxn) {
+			if !tracer.hybridRoots[i].IsZero() || txnNeedsSyntheticSignature(stxn.SignedTxn) {
 				stxn.AuthAddr = knownAuthAddrs[sender]
 				if stxn.AuthAddr == sender {
 					stxn.AuthAddr = basics.Address{}
