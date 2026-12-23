@@ -51,6 +51,13 @@ func TestTxnNeedsSyntheticSignatureLogicSigContent(t *testing.T) {
 	require.False(t, txnNeedsSyntheticSignature(transactions.SignedTxn{
 		Lsig: transactions.LogicSig{Sig: nonblankSig},
 	}))
+	for _, pk := range [][]byte{nil, {1}} {
+		hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
+		require.False(t, txnNeedsSyntheticSignature(transactions.SignedTxn{SKsig: hs}))
+		require.False(t, txnNeedsSyntheticSignature(transactions.SignedTxn{
+			Lsig: transactions.LogicSig{Logic: []byte{1}, SKsig: hs},
+		}))
+	}
 }
 
 // We want to be careful that the Algod ledger does not move on to another round

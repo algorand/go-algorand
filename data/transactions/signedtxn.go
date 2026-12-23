@@ -183,15 +183,36 @@ func (s SignedTxn) HasSignature() bool {
 	return !s.Sig.Blank() || !s.Msig.Blank() || !s.Lsig.Blank() || !s.SKsig.Blank()
 }
 
+// WellFormed checks the signed transaction's wire limits and the underlying
+// transaction. Signature verification is separate.
+func (s *SignedTxn) WellFormed(spec SpecialAddresses, proto config.ConsensusParams) error {
+	// Preserve the old ls decoder bound even for ignored, program-less LogicSigs.
+	const legacyMaxSignatureSize = 5 + 255*5 + 16_000 // array header, argument prefixes, payload
+	if max(len(s.SKsig.Signature), len(s.Lsig.SKsig.Signature)) > legacyMaxSignatureSize &&
+		!SigSchemeEnabled(proto, protocol.SigSchemeHybrid) {
+		return fmt.Errorf("salted-key signature exceeds %d bytes", legacyMaxSignatureSize)
+	}
+	return s.Txn.WellFormed(spec, proto)
+}
+
 // signatureFeeContribution dispatches the fee contribution of the signature type.
 func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics.Micros {
-	if !s.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.SKsig.Scheme)
+	sig := s.SKsig
+	if sig.Blank() {
+		sig = s.Lsig.SKsig
+		if sig.Blank() {
+			return 0
+		}
 	}
-	if !s.Lsig.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme)
+	if sig.Scheme != protocol.SigSchemeHybrid {
+		return SigSchemeFeeContribution(proto, sig.Scheme)
 	}
-	return 0
+	_, cost, err := sig.checkHybrid(proto)
+	if err != nil {
+		// verifyHybrid makes the same check and rejects this proof.
+		return 0
+	}
+	return SigCostFeeContribution(proto, cost)
 }
 
 // FeeFactor is the factor by which the base transaction fee is multiplied. Some
