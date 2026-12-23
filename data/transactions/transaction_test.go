@@ -551,8 +551,7 @@ func TestSummarizeFees_BigNotes(t *testing.T) {
 		stxn := SignedTxn{Txn: tx}
 		stxnAD := SignedTxnWithAD{SignedTxn: stxn}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{stxnAD}, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees([]SignedTxnWithAD{stxnAD}, vFuture)
 
 		// Expected: 1e6 + (2048-1024)*100 = 1e6 + 102400 = 1102400
 		assert.Equal(t, basics.Micros(1102400), usage, "Usage calculation incorrect")
@@ -600,8 +599,7 @@ func TestSummarizeFees_BigNotes(t *testing.T) {
 			{SignedTxn: stxn2},
 		}
 
-		usage, paid, err := SummarizeFees(group, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees(group, vFuture)
 
 		// Expected usage: 1e6 + (1e6 + 102400) = 2102400
 		assert.Equal(t, basics.Micros(2102400), usage, "Group usage calculation incorrect")
@@ -628,8 +626,7 @@ func TestSummarizeFees_BigNotes(t *testing.T) {
 		stxn := SignedTxn{Txn: tx}
 		stxnAD := SignedTxnWithAD{SignedTxn: stxn}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{stxnAD}, v41)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees([]SignedTxnWithAD{stxnAD}, v41)
 
 		// Expected: just base fee of 1e6, no extra charge since at MaxTxnNoteBytes
 		assert.Equal(t, basics.Micros(1e6), usage, "Usage should be base fee only in v41")
@@ -792,8 +789,7 @@ func TestSummarizeFees_BigLogicSigSizes(t *testing.T) {
 			},
 		}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{{SignedTxn: stxn}}, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees([]SignedTxnWithAD{{SignedTxn: stxn}}, vFuture)
 
 		assert.Equal(t, basics.Micros(1e6)+surchargeForBytes(t, vFuture, 500), usage)
 		assert.Equal(t, basics.MicroAlgos{Raw: 2000}, paid)
@@ -810,11 +806,10 @@ func TestSummarizeFees_BigLogicSigSizes(t *testing.T) {
 			Txn: makeTxn(1050),
 		}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{
+		usage, paid := SummarizeFees([]SignedTxnWithAD{
 			{SignedTxn: stxn1},
 			{SignedTxn: stxn2},
 		}, vFuture)
-		require.NoError(t, err)
 
 		assert.Equal(t, basics.Micros(2e6), usage)
 		assert.Equal(t, basics.MicroAlgos{Raw: 2050}, paid)
@@ -831,11 +826,10 @@ func TestSummarizeFees_BigLogicSigSizes(t *testing.T) {
 			Txn: makeTxn(1050),
 		}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{
+		usage, paid := SummarizeFees([]SignedTxnWithAD{
 			{SignedTxn: stxn1},
 			{SignedTxn: stxn2},
 		}, vFuture)
-		require.NoError(t, err)
 
 		assert.Equal(t, basics.Micros(2e6)+surchargeForBytes(t, vFuture, 500), usage)
 		assert.Equal(t, basics.MicroAlgos{Raw: 2050}, paid)
@@ -853,11 +847,10 @@ func TestSummarizeFees_BigLogicSigSizes(t *testing.T) {
 			Txn: makeTxn(1000),
 		}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{
+		usage, paid := SummarizeFees([]SignedTxnWithAD{
 			{SignedTxn: stxn1},
 			{SignedTxn: stxn2},
 		}, vFuture)
-		require.NoError(t, err)
 
 		assert.Equal(t, basics.Micros(2e6), usage)
 		assert.Equal(t, basics.MicroAlgos{Raw: 2000}, paid)
@@ -872,8 +865,7 @@ func TestSummarizeFees_BigLogicSigSizes(t *testing.T) {
 			},
 		}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{stxn.WithAD()}, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees([]SignedTxnWithAD{stxn.WithAD()}, vFuture)
 		assert.Equal(t, basics.Micros(1e6)+surchargeForBytes(t, vFuture, 300), usage)
 		assert.Equal(t, basics.MicroAlgos{Raw: 2000}, paid)
 	})
@@ -1136,8 +1128,7 @@ func TestSummarizeFees_BigPrograms(t *testing.T) {
 		stxn := SignedTxn{Txn: tx}
 		stxnAD := SignedTxnWithAD{SignedTxn: stxn}
 
-		usage, paid, err := SummarizeFees([]SignedTxnWithAD{stxnAD}, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees([]SignedTxnWithAD{stxnAD}, vFuture)
 
 		// Expected: 1e6 + 1024*100 = 1102400
 		assert.Equal(t, basics.Micros(1102400), usage, "Usage calculation incorrect")
@@ -1185,8 +1176,7 @@ func TestSummarizeFees_BigPrograms(t *testing.T) {
 			{SignedTxn: stxn2},
 		}
 
-		usage, paid, err := SummarizeFees(group, vFuture)
-		require.NoError(t, err)
+		usage, paid := SummarizeFees(group, vFuture)
 
 		// Expected usage: (1e6 + 1024*100) + (1e6 + 1024*100) = 2204800
 		assert.Equal(t, basics.Micros(2204800), usage, "Group usage calculation incorrect")
