@@ -100,12 +100,13 @@ int 2000
 ==
 &&
 EOF
-gcmd clerk compile approve.teal -o approve.tok
+PROGRAM=$(gcmd clerk compile approve.teal -o approve.tok | awk '{ print $2 }')
 ARG=$(head -c 2000 /dev/zero | base64 | tr -d '\n')
 prepare_payment "$HYBRID_ADDR" 7777 delegated.tx -p approve.tok --argb64 "$ARG" "$ED_SLOT:ed" "$M4_SLOT:m4"
 # With the same signers, the 1,000 argument bytes above the free allowance add 100 microAlgos.
 [ "$FEE" -eq "$((DIRECT_FEE + 100))" ]
-hybrid sign-program -P treasury.policy -p approve.tok --slot "$ED_SLOT" -k ed.sk -o ed.lsig
+hybrid sign-program -P treasury.policy -p approve.tok --slot "$ED_SLOT" -k ed.sk -o ed.lsig 2>&1 | tee program.log
+grep -Fx "Program $PROGRAM: hybrid address $HYBRID_ADDR" program.log
 hybrid sign-program -P treasury.policy -p approve.tok --slot "$M4_SLOT" -k m4.sk -o m4.lsig
 hybrid merge --program ed.lsig m4.lsig -o approve.lsig
 gcmd clerk sign -i low-delegated.tx -L approve.lsig --argb64 "$ARG" -o low-delegated-signed.tx

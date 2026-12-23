@@ -205,6 +205,13 @@ func TestHybridProofWorkflow(t *testing.T) {
 			require.NoFileExists(t, c.outfile)
 			require.NoError(t, runHybridSign(c))
 			require.Equal(t, want, hybridBytes(t, c.outfile))
+			f, err := readHybridFile(c.txfile, c.lsig, hybridPolicy{}, nil)
+			require.NoError(t, err)
+			signs := fmt.Sprintf("Transaction 0: ID %s, sender %s, hybrid address %s\n", tx.ID(), tx.Txn.Sender, addr)
+			if program {
+				signs = fmt.Sprintf("Program %s: hybrid address %s\n", basics.Address(logic.HashProgram(data)), addr)
+			}
+			require.Equal(t, signs, f.describe(f.proofs[0]))
 
 			all := filepath.Join(dir, "all")
 			require.NoError(t, runHybridMerge(partials, program, "", all))
@@ -391,6 +398,10 @@ func TestHybridProofGroup(t *testing.T) {
 	require.ErrorContains(t, runHybridSign(unconfirmed), "--rekeyed "+rekeyed.String())
 	require.NoFileExists(t, unconfirmed.outfile)
 
+	unconfirmed.rekeyed = []string{rekeyed.String(), basics.Address{2}.String()}
+	require.ErrorContains(t, runHybridSign(unconfirmed), "is not a sender in the file")
+	require.NoFileExists(t, unconfirmed.outfile)
+
 	b.rekeyed = []string{rekeyed.String()}
 	b.outfile = filepath.Join(dir, "named")
 	require.NoError(t, runHybridSign(b))
@@ -438,7 +449,7 @@ func TestHybridProofGroup(t *testing.T) {
 	stxns[2].Sig[0] ^= 1
 	changed := filepath.Join(dir, "changed")
 	writeGroup(changed, stxns)
-	require.ErrorContains(t, runHybridMerge([]string{b.outfile, changed}, false, "", unconfirmed.outfile), "differs")
+	require.ErrorContains(t, runHybridMerge([]string{b.outfile, changed}, false, "", unconfirmed.outfile), changed+": transaction 2: ")
 	require.NoFileExists(t, unconfirmed.outfile)
 }
 
@@ -641,7 +652,7 @@ func TestHybridDelegationSalt(t *testing.T) {
 	c.lsig, c.program = "", a.program
 	require.NoError(t, runHybridSign(c))
 	out := filepath.Join(dir, "out")
-	require.ErrorContains(t, runHybridMerge([]string{a.outfile, c.outfile}, true, "", out), "differs")
+	require.ErrorContains(t, runHybridMerge([]string{a.outfile, c.outfile}, true, "", out), "LogicSig: message, authorizer, policy")
 	require.NoFileExists(t, out)
 
 	a.policy, a.program = c.policy, ""

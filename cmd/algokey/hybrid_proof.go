@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -229,7 +230,7 @@ func (f *hybridFile) unpackGroup(sign *hybridSignOptions) error {
 	var rekeyed []basics.Address
 	var err error
 	if sign != nil {
-		rekeyed, err = parseHybridRekeyed(sign.rekeyed)
+		rekeyed, err = parseHybridRekeyed(sign.rekeyed, f.group)
 		if err != nil {
 			return err
 		}
@@ -308,15 +309,27 @@ func (f *hybridFile) unpack(hs *transactions.SaltedKeySig, message crypto.Hashab
 	return nil
 }
 
-func (f *hybridFile) encode() []byte {
+// encode returns one element per transaction, or a single one for a LogicSig.
+func (f *hybridFile) encode() [][]byte {
 	if f.group == nil {
-		return protocol.Encode(&f.lsig)
+		return [][]byte{protocol.Encode(&f.lsig)}
 	}
-	var data []byte
+	data := make([][]byte, len(f.group))
 	for i := range f.group {
-		data = f.group[i].SignedTxn.MarshalMsg(data)
+		data[i] = protocol.Encode(&f.group[i].SignedTxn)
 	}
 	return data
+}
+
+// describe names what a proof signs. Signers can compare the transaction ID or
+// program hash with the one they expect.
+func (f *hybridFile) describe(proof hybridProof) string {
+	addr := proof.envelope.Address()
+	if f.group == nil {
+		return fmt.Sprintf("Program %s: hybrid address %s\n", basics.Address(logic.HashProgram(f.lsig.Logic)), addr)
+	}
+	txn := f.group[proof.txn].Txn
+	return fmt.Sprintf("Transaction %d: ID %s, sender %s, hybrid address %s\n", proof.txn, txn.ID(), txn.Sender, addr)
 }
 
 // Partial proofs can fall short of the threshold or need pruning. Check
@@ -347,7 +360,7 @@ func (f *hybridFile) write(outfile string) error {
 		}
 		proof.envelope.Signature = sig
 	}
-	return writeHybridFile(outfile, f.encode(), os.Stdout)
+	return writeHybridFile(outfile, bytes.Join(f.encode(), nil), os.Stdout)
 }
 
 func runHybridSign(opts hybridSignOptions) error {
@@ -375,9 +388,7 @@ func runHybridSign(opts hybridSignOptions) error {
 		if !proof.slots[i].Blank() {
 			return fmt.Errorf("slot %d already signed", i)
 		}
-		if f.group != nil {
-			fmt.Fprintf(&report, "Transaction %d: sender %s, hybrid address %s\n", proof.txn, f.group[proof.txn].Txn.Sender, proof.envelope.Address())
-		}
+		report.WriteString(f.describe(proof))
 		proof.slots[i], err = signSalted(ctx, proof.message)
 		if err != nil {
 			return err
@@ -399,7 +410,7 @@ func runHybridMerge(files []string, program bool, policy, outfile string) error 
 		return err
 	}
 	var merged *hybridFile
-	var original []byte
+	var original [][]byte
 	for _, name := range files {
 		txfile, lsig := name, ""
 		if program {
@@ -411,8 +422,16 @@ func runHybridMerge(files []string, program bool, policy, outfile string) error 
 		}
 		// With the proof bytes detached this compares every other field, including
 		// AuthAddr, salts, member order, unsigned LogicSig args and other signers.
-		if merged != nil && !bytes.Equal(original, f.encode()) {
-			return fmt.Errorf("%s: message, authorizer, policy or another signature differs", name)
+		if data := f.encode(); merged != nil && !slices.EqualFunc(original, data, bytes.Equal) {
+			where := "LogicSig"
+			if !program {
+				i := 0
+				for i < min(len(original), len(data)) && bytes.Equal(original[i], data[i]) {
+					i++
+				}
+				where = fmt.Sprintf("transaction %d", i)
+			}
+			return fmt.Errorf("%s: %s: message, authorizer, policy or another signature differs", name, where)
 		}
 		if err = f.checkApprovals(); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -496,7 +515,7 @@ func runHybridPrune(txfile, lsig, policy string, keep []string, outfile string, 
 			fmt.Fprintf(&summary, "Required fee: unknown, %v\n", feeErr)
 		}
 	}
-	if err = writeHybridFile(outfile, f.encode(), os.Stdout); err != nil {
+	if err = writeHybridFile(outfile, bytes.Join(f.encode(), nil), os.Stdout); err != nil {
 		return err
 	}
 	_, err = io.WriteString(report, summary.String())

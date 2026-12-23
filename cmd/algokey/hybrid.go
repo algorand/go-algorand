@@ -344,10 +344,6 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 	if len(opts.rekeyed) > 0 && opts.txfile == "" {
 		return errors.New("--rekeyed requires --txfile")
 	}
-	rekeyed, err := parseHybridRekeyed(opts.rekeyed)
-	if err != nil {
-		return err
-	}
 	p, err := readHybridPolicy(opts.policy)
 	if err != nil {
 		return err
@@ -379,6 +375,10 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 		group, err = readHybridGroup(opts.txfile, proto)
 		if err != nil {
 			return err
+		}
+		rekeyed, rekeyedErr := parseHybridRekeyed(opts.rekeyed, group)
+		if rekeyedErr != nil {
+			return rekeyedErr
 		}
 		for i := range group {
 			stxn := &group[i].SignedTxn
@@ -494,12 +494,15 @@ func readHybridGroup(filename string, proto config.ConsensusParams) ([]transacti
 
 const hybridRekeyedUsage = "Senders rekeyed to the hybrid account, e.g. ADDR1,ADDR2"
 
-func parseHybridRekeyed(args []string) ([]basics.Address, error) {
+func parseHybridRekeyed(args []string, group []transactions.SignedTxnWithAD) ([]basics.Address, error) {
 	senders := make([]basics.Address, len(args))
 	for i, arg := range args {
 		var err error
 		if senders[i], err = basics.UnmarshalChecksumAddress(arg); err != nil {
 			return nil, fmt.Errorf("--rekeyed %q: %w", arg, err)
+		}
+		if !slices.ContainsFunc(group, func(s transactions.SignedTxnWithAD) bool { return s.Txn.Sender == senders[i] }) {
+			return nil, fmt.Errorf("--rekeyed %s is not a sender in the file", arg)
 		}
 	}
 	return senders, nil

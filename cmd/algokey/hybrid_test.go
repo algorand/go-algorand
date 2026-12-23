@@ -504,7 +504,9 @@ func TestHybridPlanRekey(t *testing.T) {
 	require.ErrorContains(t, plan(), "no transaction authorized by hybrid address")
 	opts.rekeyed = []string{"bad"}
 	require.ErrorContains(t, plan(), "--rekeyed")
-	opts.rekeyed = []string{basics.Address{2}.String()}
+	opts.rekeyed = []string{basics.Address{2}.String(), basics.Address{3}.String()}
+	require.ErrorContains(t, plan(), "--rekeyed "+basics.Address{3}.String()+" is not a sender in the file")
+	opts.rekeyed = opts.rekeyed[:1]
 	require.NoError(t, plan())
 	stxn.AuthAddr = basics.Address{3}
 	require.ErrorContains(t, plan(), "authorizer")
