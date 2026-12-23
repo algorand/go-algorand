@@ -14,15 +14,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
 
-// Command protocolspec generates protocol.oas3.yml from Go protocol structs and
-// protocolspec/metadata.json, combines it with the hand-maintained algod.rest.oas3.yml
-// into algod.oas3.yml, and formats OpenAPI spec files as canonical JSON.
+// Command specgen generates protocol.oas3.yml from Go protocol structs and
+// specgen/metadata.json, combines it with the hand-maintained algod.rest.oas3.yml
+// into algod.oas3.yml, converts algod.oas3.yml to legacy OpenAPI 2.0 (algod.oas2.json),
+// and formats OpenAPI spec files as canonical JSON.
 //
 // Usage from daemon/algod/api:
 //
-//	go run ./protocolspec -meta protocolspec/metadata.json -protocol protocol.oas3.yml
-//	go run ./protocolspec -rest algod.rest.oas3.yml -protocol protocol.oas3.yml -out algod.oas3.yml
-//	go run ./protocolspec -fmt algod.rest.oas3.yml
+//	go run ./specgen -meta specgen/metadata.json -rest algod.rest.oas3.yml \
+//		-protocol protocol.oas3.yml -oas3 algod.oas3.yml -oas2 algod.oas2.json
+//	go run ./specgen -fmt algod.rest.oas3.yml
 package main
 
 import (
@@ -32,6 +33,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -124,6 +126,19 @@ var aliases = map[reflect.Type]reflect.Type{
 	reflect.TypeFor[merklearray.SingleLeafProof](): reflect.TypeFor[merklearray.Proof](),
 }
 
+// txnTypeFields names, for each transaction type, the schema of the embedded struct of
+// transactions.Transaction whose fields WellFormed allows for that type. A heartbeat's fields are
+// the hb property instead.
+var txnTypeFields = map[protocol.TxType]string{
+	protocol.PaymentTx:         "PaymentTxnFields",
+	protocol.KeyRegistrationTx: "KeyregTxnFields",
+	protocol.AssetConfigTx:     "AssetConfigTxnFields",
+	protocol.AssetTransferTx:   "AssetTransferTxnFields",
+	protocol.AssetFreezeTx:     "AssetFreezeTxnFields",
+	protocol.ApplicationCallTx: "ApplicationCallTxnFields",
+	protocol.StateProofTx:      "StateProofTxnFields",
+}
+
 // schemaMeta holds hand-maintained metadata for a generated protocol schema that
 // Go reflection cannot derive (descriptions, semantic hints, etc.).
 type schemaMeta struct {
@@ -134,7 +149,6 @@ type schemaMeta struct {
 	Exclusive        map[string]any            `json:"x-algorand-exclusive,omitempty"`
 	Tagged           map[string]any            `json:"x-algorand-tagged,omitempty"`
 	EnumDescriptions []string                  `json:"x-enum-descriptions,omitempty"`
-	AllOfGoNames     map[string]string         `json:"allOf-go-names,omitempty"`
 	Properties       map[string]map[string]any `json:"properties,omitempty"`
 }
 
@@ -195,11 +209,15 @@ func GenerateProtocol(metaPath string) ([]byte, error) {
 	}
 	var meta map[string]schemaMeta
 	dec := json.NewDecoder(bytes.NewReader(metaData))
+	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&meta); err != nil {
 		return nil, fmt.Errorf("decoding %s: %w", metaPath, err)
 	}
+	return generateProtocolFromMeta(meta)
+}
 
+func generateProtocolFromMeta(meta map[string]schemaMeta) ([]byte, error) {
 	g := &generator{
 		schemas:    make(map[string]map[string]any),
 		fieldTypes: make(map[string]map[string]reflect.Type),
@@ -232,12 +250,16 @@ func GenerateProtocol(metaPath string) ([]byte, error) {
 		return nil, err
 	}
 
+	if err := g.validateExtensions(); err != nil {
+		return nil, err
+	}
+
 	doc := map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "Algorand Protocol Schemas",
 			"version":     "1.0.0",
-			"description": "Generated from Go protocol structs by daemon/algod/api/protocolspec. Do not edit by hand; edit protocolspec/metadata.json for descriptions and hints.",
+			"description": "Generated from Go protocol structs by daemon/algod/api/specgen. Do not edit by hand; edit specgen/metadata.json for descriptions and hints.",
 		},
 		"components": map[string]any{
 			"schemas": g.schemas,
@@ -583,7 +605,6 @@ func (g *generator) typeSchema(t reflect.Type, tagKey string, omitempty bool) (m
 func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 	allowedPropKeys := map[string]bool{
 		"description":             true,
-		"x-go-name":               true,
 		"x-algorand-format":       true,
 		"x-algorand-zero-is-none": true,
 		"x-algorand-lossy-json":   true,
@@ -623,27 +644,6 @@ func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 			}
 			schema["x-enum-descriptions"] = descs
 		}
-		if len(m.AllOfGoNames) > 0 {
-			parts, _ := schema["allOf"].([]any)
-			matched := map[string]bool{}
-			for _, raw := range parts {
-				part, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				ref, _ := part["$ref"].(string)
-				target := strings.TrimPrefix(ref, schemaRefPrefix)
-				if goName, ok := m.AllOfGoNames[target]; ok {
-					part["x-go-name"] = goName
-					matched[target] = true
-				}
-			}
-			for target := range m.AllOfGoNames {
-				if !matched[target] {
-					return fmt.Errorf("metadata allOf-go-names references %q, which is not an allOf part of %q", target, name)
-				}
-			}
-		}
 		props, _ := schema["properties"].(map[string]any)
 		if len(m.Required) > 0 {
 			req := make([]any, 0, len(m.Required))
@@ -666,10 +666,6 @@ func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 				if !allowedPropKeys[k] {
 					return fmt.Errorf("metadata key %q on %q.%q is not allowed (structural fields are derived from Go)", k, name, propName)
 				}
-				if k == "x-go-name" && v == "" {
-					delete(prop, "x-go-name")
-					continue
-				}
 				if k == "x-algorand-zero-is-none" {
 					if v != true {
 						return fmt.Errorf("%s.%s: x-algorand-zero-is-none must be true", name, propName)
@@ -686,16 +682,198 @@ func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 	return nil
 }
 
-// CombineSpecs merges the generated protocol schemas from protocolPath into the
+// validateExtensions checks x-algorand-exclusive and x-algorand-tagged invariants
+// against the generated schemas and Go protocol definitions.
+func (g *generator) validateExtensions() error {
+	expectedExclusive := map[string]string{
+		"LogicSignature":    schemaRefPrefix + "LogicSigDelegationType",
+		"ResourceRef":       schemaRefPrefix + "ResourceRefType",
+		"SignedTransaction": schemaRefPrefix + "SigType",
+	}
+	foundExclusive := map[string]string{}
+
+	expectedTagged := map[string]string{
+		"Transaction": "type",
+		"ValueDelta":  "at",
+	}
+	foundTagged := map[string]string{}
+
+	for name, schema := range g.schemas {
+		if ext, has := schema["x-algorand-exclusive"]; has {
+			group, ok := ext.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-exclusive must be an object", name)
+			}
+			if s, _ := group["name"].(string); s == "" {
+				return fmt.Errorf("%s: x-algorand-exclusive needs a non-empty name", name)
+			}
+			if s, _ := group["description"].(string); s == "" {
+				return fmt.Errorf("%s: x-algorand-exclusive needs a non-empty description", name)
+			}
+			kinds, ok := group["kinds"].(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-exclusive needs kinds", name)
+			}
+			ref, ok := kinds["$ref"].(string)
+			if !ok || !strings.HasPrefix(ref, schemaRefPrefix) {
+				return fmt.Errorf("%s: x-algorand-exclusive kinds must be a schema $ref", name)
+			}
+			foundExclusive[name] = ref
+			kindSchema, ok := g.schemas[strings.TrimPrefix(ref, schemaRefPrefix)]
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-exclusive kinds references unknown schema %q", name, ref)
+			}
+			enumVals, ok := kindSchema["enum"].([]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-exclusive kinds %q is not an enum", name, ref)
+			}
+			props, _ := schema["properties"].(map[string]any)
+			for _, rawVal := range enumVals {
+				key, ok := rawVal.(string)
+				if !ok {
+					return fmt.Errorf("%s: x-algorand-exclusive kind %v must be a string", name, rawVal)
+				}
+				if _, exists := props[key]; !exists {
+					return fmt.Errorf("%s: x-algorand-exclusive kind %q is not a property", name, key)
+				}
+			}
+		}
+
+		if ext, has := schema["x-algorand-tagged"]; has {
+			union, ok := ext.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-tagged must be an object", name)
+			}
+			tag, ok := union["tag"].(string)
+			if !ok || tag == "" {
+				return fmt.Errorf("%s: x-algorand-tagged needs a tag", name)
+			}
+			foundTagged[name] = tag
+
+			props, _ := schema["properties"].(map[string]any)
+			tagProp, ok := props[tag].(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-tagged tag %q is not a property", name, tag)
+			}
+			ref, ok := tagProp["$ref"].(string)
+			if !ok || !strings.HasPrefix(ref, schemaRefPrefix) {
+				return fmt.Errorf("%s: tag %q must reference an enum schema", name, tag)
+			}
+			enumSchema, ok := g.schemas[strings.TrimPrefix(ref, schemaRefPrefix)]
+			if !ok {
+				return fmt.Errorf("%s: tag %q references unknown schema %q", name, tag, ref)
+			}
+			enumValues, ok := enumSchema["enum"].([]any)
+			if !ok {
+				return fmt.Errorf("%s: tag %q does not reference an enum", name, tag)
+			}
+
+			variants, ok := union["variants"].([]any)
+			if !ok {
+				return fmt.Errorf("%s: x-algorand-tagged needs variants", name)
+			}
+			parts := map[string]bool{}
+			if allOf, ok := schema["allOf"].([]any); ok {
+				for _, rawPart := range allOf {
+					if part, ok := rawPart.(map[string]any); ok {
+						if partRef, ok := part["$ref"].(string); ok {
+							parts[partRef] = true
+						}
+					}
+				}
+			}
+
+			var wantVals, gotVals []string
+			for _, ev := range enumValues {
+				wantVals = append(wantVals, fmt.Sprint(ev))
+			}
+			usedProps := map[string]bool{tag: true}
+			usedParts := map[string]bool{}
+			for _, rawVar := range variants {
+				variant, ok := rawVar.(map[string]any)
+				if !ok {
+					return fmt.Errorf("%s: x-algorand-tagged variant must be an object", name)
+				}
+				valStr := fmt.Sprint(variant["value"])
+				gotVals = append(gotVals, valStr)
+
+				if part, ok := variant["schema"].(map[string]any); ok {
+					partRef, _ := part["$ref"].(string)
+					if !parts[partRef] {
+						return fmt.Errorf("%s: variant %s uses %q, which is not an allOf part", name, valStr, partRef)
+					}
+					if usedParts[partRef] {
+						return fmt.Errorf("%s: allOf part %q is used twice", name, partRef)
+					}
+					usedParts[partRef] = true
+					if name == "Transaction" {
+						want := txnTypeFields[protocol.TxType(valStr)]
+						got := strings.TrimPrefix(partRef, schemaRefPrefix)
+						if got != want {
+							return fmt.Errorf("Transaction: variant %s holds %q, want %q", valStr, got, want)
+						}
+					}
+					continue
+				}
+
+				keys, ok := variant["properties"].([]any)
+				if !ok {
+					return fmt.Errorf("%s: variant %s needs properties or a schema", name, valStr)
+				}
+				for _, rawKey := range keys {
+					k, ok := rawKey.(string)
+					if !ok {
+						return fmt.Errorf("%s: variant %s property %v must be a string", name, valStr, rawKey)
+					}
+					if _, exists := props[k]; !exists {
+						return fmt.Errorf("%s: variant %s uses %q, which is not a property", name, valStr, k)
+					}
+					if usedProps[k] {
+						return fmt.Errorf("%s: property %q is used twice", name, k)
+					}
+					usedProps[k] = true
+				}
+			}
+
+			slices.Sort(wantVals)
+			slices.Sort(gotVals)
+			if !slices.Equal(wantVals, gotVals) {
+				return fmt.Errorf("%s: x-algorand-tagged variants %v do not match %s values %v", name, gotVals, ref, wantVals)
+			}
+			if _, named := union["name"]; !named {
+				if len(parts) > 0 {
+					return fmt.Errorf("%s: an unnamed x-algorand-tagged union cannot have allOf parts", name)
+				}
+				propKeys := slices.Sorted(maps.Keys(props))
+				usedKeys := slices.Sorted(maps.Keys(usedProps))
+				if !slices.Equal(propKeys, usedKeys) {
+					return fmt.Errorf("%s: an unnamed x-algorand-tagged union must use all properties (%v vs %v)", name, usedKeys, propKeys)
+				}
+			} else if desc, _ := union["description"].(string); desc == "" {
+				return fmt.Errorf("%s: a named x-algorand-tagged union needs a description", name)
+			}
+		}
+	}
+
+	if !maps.Equal(expectedExclusive, foundExclusive) {
+		return fmt.Errorf("x-algorand-exclusive marks %v, want %v", foundExclusive, expectedExclusive)
+	}
+	if !maps.Equal(expectedTagged, foundTagged) {
+		return fmt.Errorf("x-algorand-tagged marks %v, want %v", foundTagged, expectedTagged)
+	}
+	return nil
+}
+
+// CombineSpecs merges the generated protocol schemas from protocolBytes into the
 // hand-maintained REST spec at restPath and returns canonical JSON.
 // Any schema present in both must be a boundary stub (no properties, allOf, or enum)
-// in restPath, and is replaced by the full schema from protocolPath.
-func CombineSpecs(restPath, protocolPath string) ([]byte, error) {
+// in restPath, and is replaced by the full schema from protocolBytes.
+func CombineSpecs(restPath string, protocolBytes []byte) ([]byte, error) {
 	restDoc, err := readJSONObject(restPath)
 	if err != nil {
 		return nil, err
 	}
-	protoDoc, err := readJSONObject(protocolPath)
+	protoDoc, err := decodeJSONObject(protocolBytes, "protocol spec")
 	if err != nil {
 		return nil, err
 	}
@@ -735,16 +913,22 @@ func CombineSpecs(restPath, protocolPath string) ([]byte, error) {
 	return CanonicalJSON(restDoc)
 }
 
+func decodeJSONObject(data []byte, label string) (map[string]any, error) {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", label, err)
+	}
+	return doc, nil
+}
+
 func readJSONObject(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
-	}
-	return doc, nil
+	return decodeJSONObject(data, path)
 }
 
 func writeIfChanged(path string, data []byte) error {
@@ -756,58 +940,111 @@ func writeIfChanged(path string, data []byte) error {
 }
 
 func main() {
-	metaPath := flag.String("meta", "protocolspec/metadata.json", "path to protocol schema metadata JSON")
-	protocolPath := flag.String("protocol", "", "path to protocol.oas3.yml (generated if -rest is empty, read if -rest is set)")
+	metaPath := flag.String("meta", "specgen/metadata.json", "path to protocol schema metadata JSON")
 	restPath := flag.String("rest", "", "path to hand-maintained REST spec (algod.rest.oas3.yml)")
-	outPath := flag.String("out", "", "path to combined OpenAPI 3.1 output (algod.oas3.yml)")
+	protocolPath := flag.String("protocol", "", "path to generated protocol spec (protocol.oas3.yml)")
+	oas3Path := flag.String("oas3", "", "path to combined OpenAPI 3.1 output (algod.oas3.yml)")
+	oas2Path := flag.String("oas2", "", "path to OpenAPI 2.0 output (algod.oas2.json)")
 	fmtPath := flag.String("fmt", "", "format a JSON-formatted OpenAPI spec as canonical JSON in place")
 	flag.Parse()
 
-	switch {
-	case *fmtPath != "":
+	if *fmtPath != "" {
 		doc, err := readJSONObject(*fmtPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 			os.Exit(1)
 		}
 		out, err := CanonicalJSON(doc)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 			os.Exit(1)
 		}
 		if err := writeIfChanged(*fmtPath, out); err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 			os.Exit(1)
 		}
+		return
+	}
 
-	case *restPath != "" && *outPath != "":
-		if *protocolPath == "" {
-			fmt.Fprintln(os.Stderr, "protocolspec: -protocol is required when combining -rest and -out")
-			os.Exit(1)
-		}
-		out, err := CombineSpecs(*restPath, *protocolPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-			os.Exit(1)
-		}
-		if err := writeIfChanged(*outPath, out); err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-			os.Exit(1)
-		}
-
-	case *protocolPath != "":
-		out, err := GenerateProtocol(*metaPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-			os.Exit(1)
-		}
-		if err := writeIfChanged(*protocolPath, out); err != nil {
-			fmt.Fprintf(os.Stderr, "protocolspec: %v\n", err)
-			os.Exit(1)
-		}
-
-	default:
+	if *protocolPath == "" && *oas3Path == "" && *oas2Path == "" {
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	var protoBytes []byte
+	if *protocolPath != "" {
+		var err error
+		protoBytes, err = GenerateProtocol(*metaPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*protocolPath, protoBytes); err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	var oas3Bytes []byte
+	if *oas3Path != "" {
+		if *restPath == "" {
+			fmt.Fprintln(os.Stderr, "specgen: -rest is required when generating -oas3")
+			os.Exit(1)
+		}
+		if protoBytes == nil {
+			var err error
+			protoBytes, err = GenerateProtocol(*metaPath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+				os.Exit(1)
+			}
+		}
+		var err error
+		oas3Bytes, err = CombineSpecs(*restPath, protoBytes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*oas3Path, oas3Bytes); err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if *oas2Path != "" {
+		var err error
+		if oas3Bytes == nil {
+			if *oas3Path != "" {
+				oas3Bytes, err = os.ReadFile(*oas3Path)
+			} else if *restPath != "" {
+				oas3Bytes, err = os.ReadFile(*restPath)
+			} else {
+				fmt.Fprintln(os.Stderr, "specgen: -oas3 or -rest is required when generating -oas2")
+				os.Exit(1)
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+				os.Exit(1)
+			}
+		}
+		oas3Doc, err := decodeJSONObject(oas3Bytes, "OAS 3.1 spec")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		oas2Doc, err := ConvertAlgodOAS3ToOAS2(oas3Doc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		oas2Bytes, err := CanonicalJSON(oas2Doc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		if err := writeIfChanged(*oas2Path, oas2Bytes); err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
 	}
 }

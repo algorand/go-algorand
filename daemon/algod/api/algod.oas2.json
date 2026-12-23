@@ -919,7 +919,7 @@
             "$ref": "#/definitions/GenesisAllocation"
           },
           "type": "array",
-          "x-go-name": "Allocations"
+          "x-go-name": "Allocation"
         },
         "comment": {
           "type": "string"
@@ -932,14 +932,14 @@
           "x-go-name": "FeeSink"
         },
         "id": {
-          "type": "string"
+          "type": "string",
+          "x-go-name": "SchemaID"
         },
         "network": {
           "type": "string"
         },
         "proto": {
-          "type": "string",
-          "x-go-name": "Protocol"
+          "type": "string"
         },
         "rwd": {
           "type": "string",
@@ -977,19 +977,19 @@
           "format": "byte",
           "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
           "type": "string",
-          "x-go-name": "SelectionPK"
+          "x-go-name": "SelectionID"
         },
         "stprf": {
           "format": "byte",
           "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
           "type": "string",
-          "x-go-name": "StateProofPK"
+          "x-go-name": "StateProofID"
         },
         "vote": {
           "format": "byte",
           "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
           "type": "string",
-          "x-go-name": "VotePK"
+          "x-go-name": "VoteID"
         },
         "voteFst": {
           "format": "uint64",

@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,7 +121,8 @@ func enumStrings(t *testing.T, schema map[string]any) []string {
 }
 
 // TestOpenAPIRestEnumsInSync verifies that hand-maintained REST enums in algod.rest.oas3.yml
-// match their canonical Go definitions. Protocol enums are generated directly by protocolspec.
+// match their canonical Go definitions. Protocol enums, x-algorand-exclusive, and
+// x-algorand-tagged are generated and validated directly by specgen.
 func TestOpenAPIRestEnumsInSync(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -137,137 +137,6 @@ func TestOpenAPIRestEnumsInSync(t *testing.T) {
 
 	statusSchema := nestedMap(t, oas3, "components", "schemas", "AccountStatus")
 	require.Equal(t, expected, enumStrings(t, statusSchema), "AccountStatus enum out of sync with basics.Status")
-}
-
-// TestOpenAPIExclusiveProperties checks that x-algorand-exclusive marks exactly the property sets
-// of which a valid structure sets at most one, and that the enum its kinds reference lists
-// properties of the schema.
-func TestOpenAPIExclusiveProperties(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	t.Parallel()
-
-	oas3 := loadSpecJSON(t, "algod.oas3.yml")
-	expected := map[string]string{
-		"LogicSignature":    "#/components/schemas/LogicSigDelegationType",
-		"ResourceRef":       "#/components/schemas/ResourceRefType",
-		"SignedTransaction": "#/components/schemas/SigType",
-	}
-	schemas := nestedMap(t, oas3, "components", "schemas")
-	found := map[string]string{}
-	for name, raw := range schemas {
-		schema, ok := raw.(map[string]any)
-		require.True(t, ok)
-		ext, has := schema["x-algorand-exclusive"]
-		if !has {
-			continue
-		}
-		group, ok := ext.(map[string]any)
-		require.True(t, ok, "%s: x-algorand-exclusive must be an object", name)
-		require.NotEmpty(t, group["name"], "%s: x-algorand-exclusive needs a name", name)
-		require.NotEmpty(t, group["description"], "%s: x-algorand-exclusive needs a description", name)
-		kinds, ok := group["kinds"].(map[string]any)
-		require.True(t, ok, "%s: x-algorand-exclusive needs kinds", name)
-		ref, ok := kinds["$ref"].(string)
-		require.True(t, ok, "%s: x-algorand-exclusive kinds must be a $ref", name)
-		found[name] = ref
-		kindSchema := nestedMap(t, schemas, strings.TrimPrefix(ref, "#/components/schemas/"))
-		props := nestedMap(t, schema, "properties")
-		for _, key := range enumStrings(t, kindSchema) {
-			require.Contains(t, props, key, "%s: x-algorand-exclusive kind %s is not a property", name, key)
-		}
-	}
-	require.Equal(t, expected, found, "x-algorand-exclusive must mark exactly the exclusive property sets")
-}
-
-// TestOpenAPITaggedUnions checks that x-algorand-tagged marks exactly the structures whose tag
-// property decides which of their other properties are used: its tag references an enum, it has
-// a variant for each of the enum's values, and each variant uses properties of the schema or one
-// of its allOf parts.
-func TestOpenAPITaggedUnions(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	t.Parallel()
-
-	oas3 := loadSpecJSON(t, "algod.oas3.yml")
-	schemas := nestedMap(t, oas3, "components", "schemas")
-	found := map[string]string{}
-	for name, raw := range schemas {
-		schema, ok := raw.(map[string]any)
-		require.True(t, ok)
-		ext, has := schema["x-algorand-tagged"]
-		if !has {
-			continue
-		}
-		union, ok := ext.(map[string]any)
-		require.True(t, ok, "%s: x-algorand-tagged must be an object", name)
-		tag, ok := union["tag"].(string)
-		require.True(t, ok, "%s: x-algorand-tagged needs a tag", name)
-		found[name] = tag
-		props := nestedMap(t, schema, "properties")
-		tagProp := nestedMap(t, props, tag)
-		ref, ok := tagProp["$ref"].(string)
-		require.True(t, ok, "%s: the tag %s must reference an enum", name, tag)
-		enum := nestedMap(t, schemas, strings.TrimPrefix(ref, "#/components/schemas/"))
-		enumValues, ok := enum["enum"].([]any)
-		require.True(t, ok, "%s: the tag %s must reference an enum", name, tag)
-
-		variants, ok := union["variants"].([]any)
-		require.True(t, ok, "%s: x-algorand-tagged needs variants", name)
-		parts := map[string]bool{}
-		if allOf, ok := schema["allOf"].([]any); ok {
-			for _, p := range allOf {
-				if ref, ok := p.(map[string]any)["$ref"].(string); ok {
-					parts[ref] = true
-				}
-			}
-		}
-		var values []any
-		used := map[string]bool{tag: true}
-		usedParts := map[string]bool{}
-		for _, v := range variants {
-			variant, ok := v.(map[string]any)
-			require.True(t, ok)
-			values = append(values, variant["value"])
-			if part, ok := variant["schema"].(map[string]any); ok {
-				ref, _ := part["$ref"].(string)
-				require.True(t, parts[ref], "%s: variant %v uses %s, which is not an allOf part", name, variant["value"], ref)
-				require.False(t, usedParts[ref], "%s: allOf part %s is used twice", name, ref)
-				usedParts[ref] = true
-				if name == "Transaction" {
-					require.Equal(t, txnTypeFields[protocol.TxType(variant["value"].(string))], strings.TrimPrefix(ref, "#/components/schemas/"),
-						"Transaction: the variant of type %v holds the wrong fields", variant["value"])
-				}
-				continue
-			}
-			keys, ok := variant["properties"].([]any)
-			require.True(t, ok, "%s: variant %v needs properties or a schema", name, variant["value"])
-			for _, k := range keys {
-				require.Contains(t, props, k, "%s: variant %v uses %v, which is not a property", name, variant["value"], k)
-				require.False(t, used[k.(string)], "%s: property %v is used twice", name, k)
-				used[k.(string)] = true
-			}
-		}
-		require.ElementsMatch(t, enumValues, values, "%s: x-algorand-tagged needs one variant per value of %s", name, ref)
-		if _, named := union["name"]; !named {
-			require.Empty(t, parts, "%s: an unnamed union cannot have allOf parts", name)
-			require.Equal(t, mapKeys(props), slices.Sorted(maps.Keys(used)), "%s: an unnamed union must use all properties", name)
-		} else {
-			require.NotEmpty(t, union["description"], "%s: a named union needs a description", name)
-		}
-	}
-	require.Equal(t, map[string]string{"Transaction": "type", "ValueDelta": "at"}, found, "x-algorand-tagged must mark exactly the tagged unions")
-}
-
-// txnTypeFields names, for each transaction type, the schema of the embedded struct of
-// transactions.Transaction whose fields WellFormed allows for that type. A heartbeat's fields are
-// the hb property instead.
-var txnTypeFields = map[protocol.TxType]string{
-	protocol.PaymentTx:         "PaymentTxnFields",
-	protocol.KeyRegistrationTx: "KeyregTxnFields",
-	protocol.AssetConfigTx:     "AssetConfigTxnFields",
-	protocol.AssetTransferTx:   "AssetTransferTxnFields",
-	protocol.AssetFreezeTx:     "AssetFreezeTxnFields",
-	protocol.ApplicationCallTx: "ApplicationCallTxnFields",
-	protocol.StateProofTx:      "StateProofTxnFields",
 }
 
 func mapKeys(m map[string]any) []string {
@@ -306,7 +175,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 	oas3Paths := nestedMap(t, oas3, "paths")
 	oas2Paths := nestedMap(t, oas2, "paths")
 	require.Equal(t, mapKeys(oas3Paths), mapKeys(oas2Paths), "OAS3 and OAS2 paths differ")
-	// oas3to2.py inlines references to schemas carrying x-algorand-format and drops the
+	// specgen inlines references to schemas carrying x-algorand-format and drops the
 	// definitions that are then unreferenced, so OAS2 definitions are a subset of OAS3 schemas.
 	oas3Schemas := nestedMap(t, oas3, "components", "schemas")
 	for name := range nestedMap(t, oas2, "definitions") {
@@ -373,7 +242,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
 				refs[ref] = true
 				if isOAS2 {
-					// oas3to2.py emits only x-nullable, for an OAS3 nullable reference, and the
+					// specgen emits only x-nullable, for an OAS3 nullable reference, and the
 					// description written next to the reference.
 					for k, sibling := range node {
 						if k == "x-nullable" {
@@ -390,7 +259,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				}
 			}
 			if rawAnyOf, hasAnyOf := node["anyOf"]; hasAnyOf && !isOAS2 && !strings.HasSuffix(path, ".properties") {
-				// oas3to2.py converts only a nullable reference: anyOf [{$ref}, {type: null}].
+				// specgen converts only a nullable reference: anyOf [{$ref}, {type: null}].
 				branches, ok := rawAnyOf.([]any)
 				require.True(t, ok, "anyOf at %s must be a list", path)
 				require.Len(t, branches, 2, "anyOf at %s must have a $ref branch and a null branch", path)
@@ -421,20 +290,20 @@ func TestOpenAPISpecValidity(t *testing.T) {
 			for _, typ := range schemaTypes(node["type"]) {
 				require.NotEqual(t, "number", typ, "disallowed 'number' type at %s; use 'integer' with format", path)
 				// OAS2 integers follow the legacy OAS2 spec, which left format off most of them
-				// (see drop_go_typed_integer_formats in oas3to2.py).
+				// (see dropGoTypedIntegerFormats in specgen/oas2.go).
 				if typ == "integer" && !isOAS2 {
 					_, hasFmt := node["format"].(string)
 					require.True(t, hasFmt, "integer at %s must specify format (e.g. uint64 or int64)", path)
 				}
 				_, hasHint := node["x-algorand-format"]
 				if isOAS2 && hasHint {
-					// oas3to2.py emits schemas carrying x-algorand-format as opaque values
+					// specgen emits schemas carrying x-algorand-format as opaque values
 					// that SDK generators map to hand-written types.
 					_, hasProps := node["properties"]
 					require.False(t, hasProps, "OAS2 schema with x-algorand-format at %s must be opaque", path)
 				} else if typ == "object" && !isOAS2 {
 					// Checking OAS3 covers the OAS2 objects converted from it. The only OAS2 objects
-					// that declare neither are the untyped values oas3to2.py emits for ALGOD_UNTYPED_SCHEMAS.
+					// that declare neither are the untyped values specgen emits for untypedSchemas.
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]

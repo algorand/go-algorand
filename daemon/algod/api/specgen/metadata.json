@@ -52,8 +52,7 @@
     "description": "Account, application, and asset resource changes in a state delta.",
     "properties": {
       "Accts": {
-        "description": "Modified account balance records.",
-        "x-go-name": "Accounts"
+        "description": "Modified account balance records."
       },
       "AppResources": {
         "description": "Modified application parameter and local state records."
@@ -108,12 +107,10 @@
     "description": "Application resource delta for a specific account and application index.",
     "properties": {
       "Addr": {
-        "description": "Account address.",
-        "x-go-name": "Address"
+        "description": "Account address."
       },
       "Aidx": {
-        "description": "Application index.",
-        "x-go-name": "AppID"
+        "description": "Application index."
       }
     }
   },
@@ -167,8 +164,7 @@
       },
       "apid": {
         "description": "Application index created by this transaction.",
-        "x-algorand-zero-is-none": true,
-        "x-go-name": "ApplicationIndex"
+        "x-algorand-zero-is-none": true
       },
       "ca": {
         "description": "Closing amount in microAlgos sent to the close-remainder-to account."
@@ -236,12 +232,10 @@
     "description": "Asset resource delta for a specific account and asset index.",
     "properties": {
       "Addr": {
-        "description": "Account address.",
-        "x-go-name": "Address"
+        "description": "Account address."
       },
       "Aidx": {
-        "description": "Asset index.",
-        "x-go-name": "AssetID"
+        "description": "Asset index."
       }
     }
   },
@@ -271,8 +265,7 @@
     "description": "Account balance and participation state in a ledger state delta.",
     "properties": {
       "Addr": {
-        "description": "Account address.",
-        "x-go-name": "Address"
+        "description": "Account address."
       }
     }
   },
@@ -280,8 +273,7 @@
     "description": "Block header data and optional payset of transactions.",
     "properties": {
       "txns": {
-        "description": "Transactions included in this block. Omitted when header-only is true.",
-        "x-go-name": "Transactions"
+        "description": "Transactions included in this block. Omitted when header-only is true."
       }
     }
   },
@@ -331,12 +323,10 @@
         "description": "Proposer payout moved from the FeeSink to the Proposer, in microAlgos."
       },
       "prev": {
-        "description": "Previous block hash.",
-        "x-go-name": "PreviousBlockHash"
+        "description": "Previous block hash."
       },
       "prev512": {
-        "description": "Previous block hash using SHA-512.",
-        "x-go-name": "PreviousBlockHash512"
+        "description": "Previous block hash using SHA-512."
       },
       "prp": {
         "description": "Address of the block proposer.",
@@ -355,8 +345,7 @@
         "description": "Number of the next transaction that will be committed after this block."
       },
       "ts": {
-        "description": "Block creation timestamp in seconds since epoch.",
-        "x-go-name": "Timestamp"
+        "description": "Block creation timestamp in seconds since epoch."
       }
     }
   },
@@ -382,15 +371,11 @@
   "EquivocationVoteAuthenticator": {
     "description": "Equivocation vote proof in an agreement certificate.",
     "properties": {
-      "cred": {
-        "x-go-name": "Credential"
-      },
       "props": {
         "description": "Pair of conflicting proposal values."
       },
       "sig": {
-        "description": "Pair of conflicting one-time signatures.",
-        "x-go-name": "Signatures"
+        "description": "Pair of conflicting one-time signatures."
       },
       "snd": {
         "description": "Voter account address."
@@ -406,17 +391,6 @@
     }
   },
   "Genesis": {
-    "properties": {
-      "alloc": {
-        "x-go-name": "Allocations"
-      },
-      "id": {
-        "x-go-name": ""
-      },
-      "proto": {
-        "x-go-name": "Protocol"
-      }
-    },
     "required": [
       "alloc",
       "fees",
@@ -429,17 +403,6 @@
     "title": "Genesis File in JSON"
   },
   "GenesisAccountData": {
-    "properties": {
-      "sel": {
-        "x-go-name": "SelectionPK"
-      },
-      "stprf": {
-        "x-go-name": "StateProofPK"
-      },
-      "vote": {
-        "x-go-name": "VotePK"
-      }
-    },
     "required": [
       "algo",
       "onl"
@@ -490,27 +453,19 @@
     "description": "Fields for a heartbeat transaction.",
     "properties": {
       "a": {
-        "description": "Participating account address this heartbeat is proving liveness for.",
-        "x-go-name": "Address"
+        "description": "Participating account address this heartbeat is proving liveness for."
       },
       "c": {
-        "description": "True if this heartbeat is eligible for the challenge discount.",
-        "x-go-name": "ChallengeDiscount"
+        "description": "True if this heartbeat is eligible for the challenge discount."
       },
       "kd": {
-        "description": "Vote key dilution of the account.",
-        "x-go-name": "KeyDilution"
-      },
-      "prf": {
-        "x-go-name": "Proof"
+        "description": "Vote key dilution of the account."
       },
       "sd": {
-        "description": "Block seed for the round.",
-        "x-go-name": "Seed"
+        "description": "Block seed for the round."
       },
       "vid": {
-        "description": "Vote participation public key of the account.",
-        "x-go-name": "VoteID"
+        "description": "Vote participation public key of the account."
       }
     }
   },
@@ -576,20 +531,15 @@
   "LedgerStateDelta": {
     "description": "Ledger StateDelta object describing the state changes for a round or transaction group.",
     "properties": {
-      "Accts": {
-        "x-go-name": "Accounts"
-      },
       "Creatables": {
         "description": "Created or deleted assets and applications keyed by creatable index."
       },
       "Hdr": {
-        "description": "Block header metadata and state commitments.",
-        "x-go-name": "Header"
+        "description": "Block header metadata and state commitments."
       },
       "KvMods": {
         "description": "Modified key/value pairs in the ledger KV store. Lossy in JSON: keys are raw binary box keys (8-byte big-endian app ID plus box name) whose non-UTF-8 bytes are replaced with U+FFFD, which corrupts keys for most app IDs and can cause distinct keys to collide. Use format=msgpack for lossless encoding.",
-        "x-algorand-lossy-json": true,
-        "x-go-name": "KVMods"
+        "x-algorand-lossy-json": true
       },
       "PrevTimestamp": {
         "description": "Timestamp of the previous block in seconds since epoch."
@@ -635,18 +585,8 @@
       "l": {
         "description": "TEAL program bytecode."
       },
-      "lmsig": {
-        "x-go-name": "LogicMultisig"
-      },
-      "msig": {
-        "x-go-name": "Multisig"
-      },
-      "pqsig": {
-        "x-go-name": "SaltedKeySig"
-      },
       "sig": {
-        "description": "Ed25519 signature delegating authority to the program.",
-        "x-go-name": "Signature"
+        "description": "Ed25519 signature delegating authority to the program."
       }
     },
     "x-algorand-exclusive": {
@@ -711,8 +651,7 @@
     "description": "Multisig signature structure.",
     "properties": {
       "subsig": {
-        "description": "Ordered list of multisig subsignatures.",
-        "x-go-name": "Subsignatures"
+        "description": "Ordered list of multisig subsignatures."
       },
       "thr": {
         "description": "Multisig threshold."
@@ -726,12 +665,10 @@
     "description": "A single public key and optional signature in a multisig.",
     "properties": {
       "pk": {
-        "description": "Ed25519 public key.",
-        "x-go-name": "PublicKey"
+        "description": "Ed25519 public key."
       },
       "s": {
-        "description": "Ed25519 signature.",
-        "x-go-name": "Signature"
+        "description": "Ed25519 signature."
       }
     }
   },
@@ -1048,11 +985,7 @@
     "description": "Committed signature slot in a state proof.",
     "properties": {
       "l": {
-        "description": "Lowest weight coin index signed by this slot.",
-        "x-go-name": "LowerSigWeight"
-      },
-      "s": {
-        "x-go-name": "Signature"
+        "description": "Lowest weight coin index signed by this slot."
       }
     }
   },
@@ -1068,25 +1001,12 @@
   "SignedTransaction": {
     "description": "A signed transaction.",
     "properties": {
-      "lsig": {
-        "x-go-name": "LogicSig"
-      },
-      "msig": {
-        "x-go-name": "Multisig"
-      },
-      "pqsig": {
-        "x-go-name": "SaltedKeySig"
-      },
       "sgnr": {
         "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
         "x-algorand-zero-is-none": true
       },
       "sig": {
-        "description": "Ed25519 signature.",
-        "x-go-name": "Signature"
-      },
-      "txn": {
-        "x-go-name": "Transaction"
+        "description": "Ed25519 signature."
       }
     },
     "x-algorand-exclusive": {
@@ -1137,9 +1057,6 @@
   "StateProofParticipant": {
     "description": "Participant entry in a state proof.",
     "properties": {
-      "p": {
-        "x-go-name": "Verifier"
-      },
       "w": {
         "description": "Participant weight."
       }
@@ -1147,11 +1064,6 @@
   },
   "StateProofReveal": {
     "description": "Revealed signature slot and participant entry in a state proof.",
-    "properties": {
-      "p": {
-        "x-go-name": "Participant"
-      }
-    },
     "required": [
       "p"
     ]
@@ -1160,39 +1072,27 @@
     "description": "State proof tracking status stored in a block header.",
     "properties": {
       "n": {
-        "description": "Next round for which a state proof transaction will be accepted.",
-        "x-go-name": "NextRound"
+        "description": "Next round for which a state proof transaction will be accepted."
       },
       "t": {
-        "description": "Total online weight in microAlgos for state proof voters.",
-        "x-go-name": "OnlineTotalWeight"
+        "description": "Total online weight in microAlgos for state proof voters."
       },
       "v": {
-        "description": "State proof voters commitment root.",
-        "x-go-name": "VotersCommitment"
+        "description": "State proof voters commitment root."
       }
     }
   },
   "StateProofTxnFields": {
     "description": "The fields of a state proof transaction.",
     "properties": {
-      "spmsg": {
-        "x-go-name": "StateProofMessage"
-      },
       "sptype": {
         "description": "Type of state proof."
       }
     }
   },
   "Transaction": {
-    "allOf-go-names": {
-      "TransactionHeader": "Header"
-    },
     "description": "An Algorand transaction in canonical wire encoding.",
     "properties": {
-      "hb": {
-        "x-go-name": "Heartbeat"
-      },
       "type": {
         "description": "Transaction type."
       }
@@ -1308,16 +1208,13 @@
   "TxnCommitments": {
     "properties": {
       "txn": {
-        "description": "Root of transaction Merkle tree using SHA-512/256.",
-        "x-go-name": "TransactionsRoot"
+        "description": "Root of transaction Merkle tree using SHA-512/256."
       },
       "txn256": {
-        "description": "Root of transaction vector commitment Merkle tree using SHA-256.",
-        "x-go-name": "TransactionsRootSHA256"
+        "description": "Root of transaction vector commitment Merkle tree using SHA-256."
       },
       "txn512": {
-        "description": "Root of transaction vector commitment Merkle tree using SHA-512.",
-        "x-go-name": "TransactionsRootSHA512"
+        "description": "Root of transaction vector commitment Merkle tree using SHA-512."
       }
     }
   },
@@ -1340,8 +1237,7 @@
         "x-algorand-lossy-json": true
       },
       "sa": {
-        "description": "Shared accounts referenced by inner transactions.",
-        "x-go-name": "SharedAccounts"
+        "description": "Shared accounts referenced by inner transactions."
       }
     }
   },
@@ -1375,8 +1271,7 @@
   "UpgradeVote": {
     "properties": {
       "upgradedelay": {
-        "description": "Delay in rounds between upgrade acceptance and execution.",
-        "x-go-name": "UpgradeDelay"
+        "description": "Delay in rounds between upgrade acceptance and execution."
       },
       "upgradeprop": {
         "description": "Proposed consensus protocol upgrade version."
@@ -1422,12 +1317,6 @@
   "VoteAuthenticator": {
     "description": "Authenticated vote in an agreement certificate.",
     "properties": {
-      "cred": {
-        "x-go-name": "Credential"
-      },
-      "sig": {
-        "x-go-name": "Signature"
-      },
       "snd": {
         "description": "Voter account address."
       }

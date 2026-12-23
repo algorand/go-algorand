@@ -105,8 +105,7 @@
             "type": [
               "array",
               "null"
-            ],
-            "x-go-name": "Accounts"
+            ]
           },
           "AppResources": {
             "description": "Modified application parameter and local state records.",
@@ -219,14 +218,12 @@
           "Addr": {
             "description": "Account address.",
             "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "Address"
+            "x-algorand-format": "Address"
           },
           "Aidx": {
             "description": "Application index.",
             "format": "uint64",
-            "type": "integer",
-            "x-go-name": "AppID"
+            "type": "integer"
           },
           "Params": {
             "$ref": "#/components/schemas/AppParamsDelta"
@@ -356,7 +353,7 @@
             "format": "uint64",
             "type": "integer",
             "x-algorand-zero-is-none": true,
-            "x-go-name": "ApplicationIndex"
+            "x-go-name": "ApplicationID"
           },
           "ca": {
             "description": "Closing amount in microAlgos sent to the close-remainder-to account.",
@@ -483,14 +480,12 @@
           "Addr": {
             "description": "Account address.",
             "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "Address"
+            "x-algorand-format": "Address"
           },
           "Aidx": {
             "description": "Asset index.",
             "format": "uint64",
-            "type": "integer",
-            "x-go-name": "AssetID"
+            "type": "integer"
           },
           "Holding": {
             "$ref": "#/components/schemas/AssetHoldingDelta"
@@ -550,8 +545,7 @@
           "Addr": {
             "description": "Account address.",
             "type": "string",
-            "x-algorand-format": "Address",
-            "x-go-name": "Address"
+            "x-algorand-format": "Address"
           }
         },
         "type": "object"
@@ -570,7 +564,7 @@
               "$ref": "#/components/schemas/SignedTransactionInBlock"
             },
             "type": "array",
-            "x-go-name": "Transactions"
+            "x-go-name": "Payset"
           }
         },
         "type": "object",
@@ -690,14 +684,14 @@
             "description": "Previous block hash.",
             "type": "string",
             "x-algorand-format": "BlockHash",
-            "x-go-name": "PreviousBlockHash"
+            "x-go-name": "Branch"
           },
           "prev512": {
             "description": "Previous block hash using SHA-512.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "PreviousBlockHash512"
+            "x-go-name": "Branch512"
           },
           "prp": {
             "description": "Address of the block proposer.",
@@ -737,7 +731,7 @@
             "description": "Block creation timestamp in seconds since epoch.",
             "format": "int64",
             "type": "integer",
-            "x-go-name": "Timestamp"
+            "x-go-name": "TimeStamp"
           }
         },
         "type": "object"
@@ -785,8 +779,7 @@
         "description": "Equivocation vote proof in an agreement certificate.",
         "properties": {
           "cred": {
-            "$ref": "#/components/schemas/UnauthenticatedCredential",
-            "x-go-name": "Credential"
+            "$ref": "#/components/schemas/UnauthenticatedCredential"
           },
           "props": {
             "description": "Pair of conflicting proposal values.",
@@ -806,7 +799,7 @@
             "maxItems": 2,
             "minItems": 2,
             "type": "array",
-            "x-go-name": "Signatures"
+            "x-go-name": "Sigs"
           },
           "snd": {
             "description": "Voter account address.",
@@ -837,7 +830,7 @@
               "$ref": "#/components/schemas/GenesisAllocation"
             },
             "type": "array",
-            "x-go-name": "Allocations"
+            "x-go-name": "Allocation"
           },
           "comment": {
             "type": "string"
@@ -850,14 +843,14 @@
             "x-go-name": "FeeSink"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "x-go-name": "SchemaID"
           },
           "network": {
             "type": "string"
           },
           "proto": {
-            "type": "string",
-            "x-go-name": "Protocol"
+            "type": "string"
           },
           "rwd": {
             "type": "string",
@@ -896,19 +889,19 @@
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "SelectionPK"
+            "x-go-name": "SelectionID"
           },
           "stprf": {
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "StateProofPK"
+            "x-go-name": "StateProofID"
           },
           "vote": {
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "VotePK"
+            "x-go-name": "VoteID"
           },
           "voteFst": {
             "format": "uint64",
@@ -1014,36 +1007,36 @@
             "description": "Participating account address this heartbeat is proving liveness for.",
             "type": "string",
             "x-algorand-format": "Address",
-            "x-go-name": "Address"
+            "x-go-name": "HbAddress"
           },
           "c": {
             "description": "True if this heartbeat is eligible for the challenge discount.",
             "type": "boolean",
-            "x-go-name": "ChallengeDiscount"
+            "x-go-name": "HbChallengeDiscount"
           },
           "kd": {
             "description": "Vote key dilution of the account.",
             "format": "uint64",
             "type": "integer",
-            "x-go-name": "KeyDilution"
+            "x-go-name": "HbKeyDilution"
           },
           "prf": {
             "$ref": "#/components/schemas/HeartbeatProof",
-            "x-go-name": "Proof"
+            "x-go-name": "HbProof"
           },
           "sd": {
             "description": "Block seed for the round.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "Seed"
+            "x-go-name": "HbSeed"
           },
           "vid": {
             "description": "Vote participation public key of the account.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "VoteID"
+            "x-go-name": "HbVoteID"
           }
         },
         "type": "object"
@@ -1160,8 +1153,7 @@
         "description": "Ledger StateDelta object describing the state changes for a round or transaction group.",
         "properties": {
           "Accts": {
-            "$ref": "#/components/schemas/AccountDeltas",
-            "x-go-name": "Accounts"
+            "$ref": "#/components/schemas/AccountDeltas"
           },
           "Creatables": {
             "additionalProperties": {
@@ -1183,8 +1175,7 @@
                 "type": "null"
               }
             ],
-            "description": "Block header metadata and state commitments.",
-            "x-go-name": "Header"
+            "description": "Block header metadata and state commitments."
           },
           "KvMods": {
             "additionalProperties": {
@@ -1196,8 +1187,7 @@
               "null"
             ],
             "x-algorand-key-format": "string",
-            "x-algorand-lossy-json": true,
-            "x-go-name": "KVMods"
+            "x-algorand-lossy-json": true
           },
           "PrevTimestamp": {
             "description": "Timestamp of the previous block in seconds since epoch.",
@@ -1301,23 +1291,20 @@
             "x-go-name": "Logic"
           },
           "lmsig": {
-            "$ref": "#/components/schemas/MultisigSignature",
-            "x-go-name": "LogicMultisig"
+            "$ref": "#/components/schemas/MultisigSignature"
           },
           "msig": {
-            "$ref": "#/components/schemas/MultisigSignature",
-            "x-go-name": "Multisig"
+            "$ref": "#/components/schemas/MultisigSignature"
           },
           "pqsig": {
             "$ref": "#/components/schemas/SaltedKeySignature",
-            "x-go-name": "SaltedKeySig"
+            "x-go-name": "SKsig"
           },
           "sig": {
             "description": "Ed25519 signature delegating authority to the program.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "Signature"
+            "type": "string"
           }
         },
         "type": "object",
@@ -1438,7 +1425,7 @@
               "$ref": "#/components/schemas/MultisigSubsig"
             },
             "type": "array",
-            "x-go-name": "Subsignatures"
+            "x-go-name": "Subsigs"
           },
           "thr": {
             "description": "Multisig threshold.",
@@ -1468,14 +1455,14 @@
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "PublicKey"
+            "x-go-name": "Key"
           },
           "s": {
             "description": "Ed25519 signature.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "Signature"
+            "x-go-name": "Sig"
           }
         },
         "type": "object"
@@ -2100,12 +2087,11 @@
           "l": {
             "description": "Lowest weight coin index signed by this slot.",
             "format": "uint64",
-            "type": "integer",
-            "x-go-name": "LowerSigWeight"
+            "type": "integer"
           },
           "s": {
             "$ref": "#/components/schemas/MerkleSignature",
-            "x-go-name": "Signature"
+            "x-go-name": "Sig"
           }
         },
         "required": [
@@ -2139,16 +2125,14 @@
         "description": "A signed transaction.",
         "properties": {
           "lsig": {
-            "$ref": "#/components/schemas/LogicSignature",
-            "x-go-name": "LogicSig"
+            "$ref": "#/components/schemas/LogicSignature"
           },
           "msig": {
-            "$ref": "#/components/schemas/MultisigSignature",
-            "x-go-name": "Multisig"
+            "$ref": "#/components/schemas/MultisigSignature"
           },
           "pqsig": {
             "$ref": "#/components/schemas/SaltedKeySignature",
-            "x-go-name": "SaltedKeySig"
+            "x-go-name": "SKsig"
           },
           "sgnr": {
             "description": "Authorizing address used to verify the transaction signature when the account is rekeyed.",
@@ -2161,12 +2145,10 @@
             "description": "Ed25519 signature.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
-            "type": "string",
-            "x-go-name": "Signature"
+            "type": "string"
           },
           "txn": {
-            "$ref": "#/components/schemas/Transaction",
-            "x-go-name": "Transaction"
+            "$ref": "#/components/schemas/Transaction"
           }
         },
         "required": [
@@ -2264,7 +2246,7 @@
         "properties": {
           "p": {
             "$ref": "#/components/schemas/MerkleSignatureVerifier",
-            "x-go-name": "Verifier"
+            "x-go-name": "PK"
           },
           "w": {
             "description": "Participant weight.",
@@ -2283,7 +2265,7 @@
         "properties": {
           "p": {
             "$ref": "#/components/schemas/StateProofParticipant",
-            "x-go-name": "Participant"
+            "x-go-name": "Part"
           },
           "s": {
             "$ref": "#/components/schemas/SigSlotCommit",
@@ -2302,20 +2284,20 @@
             "description": "Next round for which a state proof transaction will be accepted.",
             "format": "uint64",
             "type": "integer",
-            "x-go-name": "NextRound"
+            "x-go-name": "StateProofNextRound"
           },
           "t": {
             "description": "Total online weight in microAlgos for state proof voters.",
             "format": "uint64",
             "type": "integer",
-            "x-go-name": "OnlineTotalWeight"
+            "x-go-name": "StateProofOnlineTotalWeight"
           },
           "v": {
             "description": "State proof voters commitment root.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "VotersCommitment"
+            "x-go-name": "StateProofVotersCommitment"
           }
         },
         "type": "object"
@@ -2329,7 +2311,7 @@
           },
           "spmsg": {
             "$ref": "#/components/schemas/RawStateProofMessage",
-            "x-go-name": "StateProofMessage"
+            "x-go-name": "Message"
           },
           "sptype": {
             "description": "Type of state proof.",
@@ -2356,8 +2338,7 @@
       "Transaction": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/TransactionHeader",
-            "x-go-name": "Header"
+            "$ref": "#/components/schemas/TransactionHeader"
           },
           {
             "$ref": "#/components/schemas/KeyregTxnFields"
@@ -2385,7 +2366,7 @@
         "properties": {
           "hb": {
             "$ref": "#/components/schemas/HeartbeatTxnFields",
-            "x-go-name": "Heartbeat"
+            "x-go-name": "HeartbeatTxnFields"
           },
           "type": {
             "$ref": "#/components/schemas/TransactionType",
@@ -2571,7 +2552,7 @@
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
             "x-algorand-format": "Digest",
-            "x-go-name": "TransactionsRoot"
+            "x-go-name": "NativeSha512_256Commitment"
           },
           "txn256": {
             "description": "Root of transaction vector commitment Merkle tree using SHA-256.",
@@ -2579,14 +2560,14 @@
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
             "x-algorand-format": "Digest",
-            "x-go-name": "TransactionsRootSHA256"
+            "x-go-name": "Sha256Commitment"
           },
           "txn512": {
             "description": "Root of transaction vector commitment Merkle tree using SHA-512.",
             "format": "byte",
             "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
             "type": "string",
-            "x-go-name": "TransactionsRootSHA512"
+            "x-go-name": "Sha512Commitment"
           }
         },
         "type": "object"
@@ -2642,7 +2623,7 @@
               "x-algorand-format": "Address"
             },
             "type": "array",
-            "x-go-name": "SharedAccounts"
+            "x-go-name": "SharedAccts"
           }
         },
         "type": "object"
@@ -2698,8 +2679,7 @@
           "upgradedelay": {
             "description": "Delay in rounds between upgrade acceptance and execution.",
             "format": "uint64",
-            "type": "integer",
-            "x-go-name": "UpgradeDelay"
+            "type": "integer"
           },
           "upgradeprop": {
             "description": "Proposed consensus protocol upgrade version.",
@@ -2761,12 +2741,10 @@
         "description": "Authenticated vote in an agreement certificate.",
         "properties": {
           "cred": {
-            "$ref": "#/components/schemas/UnauthenticatedCredential",
-            "x-go-name": "Credential"
+            "$ref": "#/components/schemas/UnauthenticatedCredential"
           },
           "sig": {
-            "$ref": "#/components/schemas/OneTimeSignature",
-            "x-go-name": "Signature"
+            "$ref": "#/components/schemas/OneTimeSignature"
           },
           "snd": {
             "description": "Voter account address.",
@@ -2818,7 +2796,7 @@
     }
   },
   "info": {
-    "description": "Generated from Go protocol structs by daemon/algod/api/protocolspec. Do not edit by hand; edit protocolspec/metadata.json for descriptions and hints.",
+    "description": "Generated from Go protocol structs by daemon/algod/api/specgen. Do not edit by hand; edit specgen/metadata.json for descriptions and hints.",
     "title": "Algorand Protocol Schemas",
     "version": "1.0.0"
   },
