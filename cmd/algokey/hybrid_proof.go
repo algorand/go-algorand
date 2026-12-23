@@ -488,14 +488,10 @@ func runHybridPrune(txfile, lsig, policy string, keep []string, outfile string, 
 		}
 	}
 	if f.group != nil {
-		required, paid, feeErr := hybridGroupFees(f.group, proto, 0)
-		if feeErr != nil {
-			return feeErr
+		// Other accounts in the group may still need signatures or pruning.
+		if feeErr := reportHybridGroupFee(&summary, f.group, proto, 0); feeErr != nil {
+			fmt.Fprintf(&summary, "Required fee: unknown, %v\n", feeErr)
 		}
-		if paid.LessThan(required) {
-			return fmt.Errorf("group pays %d microAlgos, requires %d", paid.Raw, required.Raw)
-		}
-		fmt.Fprintf(&summary, "Required fee: %d microAlgos\nSpecified fee: %d microAlgos\n", required.Raw, paid.Raw)
 	}
 	if err = writeHybridFile(outfile, f.encode(), os.Stdout); err != nil {
 		return err

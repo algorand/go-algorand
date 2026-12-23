@@ -220,9 +220,10 @@ func TestHybridProofWorkflow(t *testing.T) {
 				require.Contains(t, report.String(), "Signature cost: 111 microAlgos")
 			} else {
 				require.Contains(t, report.String(), "Required fee: 1111 microAlgos")
-				underpaid := filepath.Join(dir, "underpaid")
-				require.ErrorContains(t, runHybridPrune(all, "", "", []string{"1"}, underpaid, io.Discard), "requires")
-				require.NoFileExists(t, underpaid)
+				require.NotContains(t, report.String(), "Fee shortfall")
+				report.Reset()
+				require.NoError(t, runHybridPrune(all, "", "", []string{"1"}, filepath.Join(dir, "underpaid"), &report))
+				require.Contains(t, report.String(), "Specified fee: 1111 microAlgos\nFee shortfall:")
 			}
 		})
 	}
@@ -480,6 +481,73 @@ func TestHybridGroupMultipleAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before[0], after[0])
 	require.NoError(t, after[1].SKsig.Verify(proto, group[1].Txn, addr))
+}
+
+func TestHybridPruneMultipleAccounts(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	addr, signers := hybridSigners(t, dir)
+	// A and B can each spend from a second account alone.
+	second := filepath.Join(dir, "second.policy")
+	var members []string
+	for _, s := range signers[:2] {
+		key, err := readSaltedSigningMaterial(s.keyfile)
+		require.NoError(t, err)
+		members = append(members, key.Public.address().String())
+	}
+	require.NoError(t, runHybridNew("1", members, second, io.Discard, io.Discard))
+	p, err := readHybridPolicy(second)
+	require.NoError(t, err)
+	// The fee covers slots 0 and 2 of the first account and slot 0 of the second.
+	group := txntest.Group(
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: p.envelope.Address(), Fee: 2123},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: p.envelope.Address(), Receiver: addr},
+	)
+	input := filepath.Join(dir, "group")
+	require.NoError(t, os.WriteFile(input, append(protocol.Encode(&group[0]), protocol.Encode(&group[1])...), 0600))
+	sign := func(s hybridSignOptions, policy, txfile, outfile string) string {
+		s.policy, s.txfile, s.outfile = policy, txfile, filepath.Join(dir, outfile)
+		require.NoError(t, runHybridSign(s))
+		return s.outfile
+	}
+	first := signers[0].policy
+	partial := sign(signers[0], first, input, "first0")
+	all := sign(signers[2], first, sign(signers[1], first, partial, "first1"), "first2")
+	all = sign(signers[1], second, sign(signers[0], second, all, "second0"), "second1")
+
+	var report bytes.Buffer
+	prune := func(policy, txfile, outfile string) string {
+		keep := []string{"0", "2"}
+		if policy == second {
+			keep = keep[:1]
+		}
+		report.Reset()
+		outfile = filepath.Join(dir, outfile)
+		require.NoError(t, runHybridPrune(txfile, "", policy, keep, outfile, &report))
+		return outfile
+	}
+	// Each account is pruned while the other still has a surplus approval.
+	var pruned [][]byte
+	for i, order := range [][]string{{first, second}, {second, first}} {
+		out := prune(order[0], all, fmt.Sprintf("once%d", i))
+		require.Contains(t, report.String(), "Fee shortfall:")
+		out = prune(order[1], out, fmt.Sprintf("twice%d", i))
+		require.Contains(t, report.String(), "Required fee: 2123 microAlgos")
+		require.NotContains(t, report.String(), "Fee shortfall")
+		pruned = append(pruned, hybridBytes(t, out))
+	}
+	require.Equal(t, pruned[0], pruned[1])
+	signed, err := readHybridGroup(filepath.Join(dir, "twice0"), config.Consensus[hybridProtocol()])
+	require.NoError(t, err)
+	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: hybridProtocol()}}
+	_, err = verify.TxnGroup([]transactions.SignedTxn{signed[0].SignedTxn, signed[1].SignedTxn}, &hdr, nil, logic.NoHeaderLedger{})
+	require.NoError(t, err)
+
+	// The first account is still below its threshold.
+	prune(second, sign(signers[1], second, sign(signers[0], second, partial, "early0"), "early1"), "early")
+	require.Contains(t, report.String(), "Required fee: unknown, transaction 0")
 }
 
 func TestHybridDelegationSalt(t *testing.T) {

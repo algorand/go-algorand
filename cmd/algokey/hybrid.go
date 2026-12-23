@@ -429,14 +429,9 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(&report, "Signature cost: %d microAlgos\n", sigFee.Raw)
 	if len(group) > 0 {
-		required, paid, feeErr := hybridGroupFees(group, proto, surcharge)
-		if feeErr != nil {
-			return feeErr
-		}
-		fmt.Fprintf(&report, "Transactions: %d\nRequired fee: %d microAlgos\nSpecified fee: %d microAlgos\n",
-			len(group), required.Raw, paid.Raw)
-		if paid.LessThan(required) {
-			fmt.Fprintf(&report, "Fee shortfall: %d microAlgos\n", required.SubSaturate(paid).Raw)
+		fmt.Fprintf(&report, "Transactions: %d\n", len(group))
+		if err = reportHybridGroupFee(&report, group, proto, surcharge); err != nil {
+			return err
 		}
 	}
 	_, err = io.WriteString(out, report.String())
@@ -445,16 +440,20 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 
 // Signed proofs are already priced by SummarizeFees. Add any planned
 // signatures before rounding the group's total to microAlgos.
-func hybridGroupFees(group []transactions.SignedTxnWithAD, proto config.ConsensusParams, planned basics.Micros) (basics.MicroAlgos, basics.MicroAlgos, error) {
+func reportHybridGroupFee(report io.Writer, group []transactions.SignedTxnWithAD, proto config.ConsensusParams, planned basics.Micros) error {
 	usage, paid, err := transactions.SummarizeFees(group, proto)
 	if err != nil {
-		return basics.MicroAlgos{}, basics.MicroAlgos{}, err
+		return err
 	}
 	required, _, overflow := proto.MinFee().FeeForUsage(basics.AddSaturate(usage, planned), 1e6, 0)
 	if overflow {
-		return basics.MicroAlgos{}, basics.MicroAlgos{}, errors.New("group fee overflow")
+		return errors.New("group fee overflow")
 	}
-	return required, paid, nil
+	fmt.Fprintf(report, "Required fee: %d microAlgos\nSpecified fee: %d microAlgos\n", required.Raw, paid.Raw)
+	if paid.LessThan(required) {
+		fmt.Fprintf(report, "Fee shortfall: %d microAlgos\n", required.SubSaturate(paid).Raw)
+	}
+	return nil
 }
 
 func readHybridGroup(filename string, proto config.ConsensusParams) ([]transactions.SignedTxnWithAD, error) {
