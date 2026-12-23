@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -481,6 +482,68 @@ func TestHybridGroupMultipleAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before[0], after[0])
 	require.NoError(t, after[1].SKsig.Verify(proto, group[1].Txn, addr))
+}
+
+func TestHybridGroupWithDelegations(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	dir := t.TempDir()
+	addr, signers := hybridSigners(t, dir)
+	a, b, c := signers[0], signers[1], signers[2]
+
+	// B alone can delegate the hybrid account to a program.
+	b.program = filepath.Join(dir, "compiled")
+	require.NoError(t, os.WriteFile(b.program, []byte{6, 0x81, 1}, 0600))
+	require.NoError(t, runHybridSign(b))
+	var delegation transactions.LogicSig
+	require.NoError(t, protocol.Decode(hybridBytes(t, b.outfile), &delegation))
+
+	// The hybrid account and a sender rekeyed to it each pay directly and through the program.
+	rekeyed := basics.Address{42}
+	group := txntest.Group(
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: rekeyed, Amount: 1, Fee: 9000},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: addr, Receiver: rekeyed, Amount: 2},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: rekeyed, Receiver: addr, Amount: 3},
+		&txntest.Txn{Type: protocol.PaymentTx, Sender: rekeyed, Receiver: addr, Amount: 4},
+	)
+	group[1].Lsig, group[3].Lsig = delegation, delegation
+	group[3].AuthAddr = addr
+	var data []byte
+	for i := range group {
+		data = group[i].MarshalMsg(data)
+	}
+	input := filepath.Join(dir, "group")
+	require.NoError(t, os.WriteFile(input, data, 0600))
+
+	var quote, report bytes.Buffer
+	names := []string{rekeyed.String()}
+	plan := hybridPlanOptions{policy: a.policy, txfile: input, rekeyed: names}
+	require.NoError(t, runHybridPlan(plan, []string{"0:ed", "2:ed"}, &quote))
+	b.program, b.outfile = "", filepath.Join(dir, "surplus")
+	files := make([]string, 0, 3)
+	for _, s := range []hybridSignOptions{a, b, c} {
+		s.txfile, s.rekeyed = input, names
+		require.NoError(t, runHybridSign(s))
+		files = append(files, s.outfile)
+	}
+	merged, out := filepath.Join(dir, "merged"), filepath.Join(dir, "out")
+	require.NoError(t, runHybridMerge(files, false, "", merged))
+	require.NoError(t, runHybridPrune(merged, "", "", []string{"0", "2"}, out, &report))
+	fees := report.String()[strings.Index(report.String(), "Required fee:"):]
+	require.Contains(t, quote.String(), fees)
+
+	signed, err := readHybridGroup(out, config.Consensus[hybridProtocol()])
+	require.NoError(t, err)
+	var stxns []transactions.SignedTxn
+	for i := range signed {
+		stxns = append(stxns, signed[i].SignedTxn)
+	}
+	require.Equal(t, group[1], stxns[1])
+	require.Equal(t, group[3], stxns[3])
+	hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: hybridProtocol()}}
+	_, err = verify.TxnGroup(stxns, &hdr, nil, logic.NoHeaderLedger{})
+	require.NoError(t, err)
 }
 
 func TestHybridPruneMultipleAccounts(t *testing.T) {

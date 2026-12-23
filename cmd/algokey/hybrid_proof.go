@@ -237,6 +237,9 @@ func (f *hybridFile) unpackGroup(sign *hybridSignOptions) error {
 	addr := f.account.envelope.Address()
 	for i := range f.group {
 		stxn := &f.group[i].SignedTxn
+		if authorizedByProgram(stxn) {
+			continue
+		}
 		hasProof := stxn.SKsig.Scheme == protocol.SigSchemeHybrid && stxn.SKsig.Address() == addr
 		if sign != nil {
 			selected, selectErr := hybridSigningTarget(stxn, addr, rekeyed)

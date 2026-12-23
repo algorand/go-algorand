@@ -382,6 +382,9 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 		}
 		for i := range group {
 			stxn := &group[i].SignedTxn
+			if authorizedByProgram(stxn) {
+				continue
+			}
 			selected, selectErr := hybridSigningTarget(stxn, addr, rekeyed)
 			if selectErr != nil {
 				return fmt.Errorf("transaction %d: %w", i, selectErr)
@@ -514,6 +517,12 @@ func hybridSigningTarget(stxn *transactions.SignedTxn, addr basics.Address, reke
 		return false, fmt.Errorf("use --rekeyed %s to confirm the hybrid authorizer", sender)
 	}
 	return false, nil
+}
+
+// A transaction that carries a LogicSig program needs no direct approval,
+// even when the hybrid account delegated to that program.
+func authorizedByProgram(stxn *transactions.SignedTxn) bool {
+	return stxn.Lsig.HasProgram() && stxn.SKsig.Blank()
 }
 
 func errNoHybridTransaction(addr basics.Address) error {
