@@ -144,8 +144,57 @@ func TestHybridInfoWarnsAboutImpossibleThreshold(t *testing.T) {
 	var out, warnings bytes.Buffer
 	require.NoError(t, runHybridInfo(filename, &out, &warnings))
 	require.Contains(t, out.String(), addr.String())
-	require.Contains(t, warnings.String(), "threshold requires at least 27142 logical bytes, limit is 27050")
+	require.Contains(t, warnings.String(), "threshold requires at least 27142 logical bytes with ed25519 signers, limit is 27050")
+	require.NotContains(t, warnings.String(), "ml-dsa-87")
 	require.Contains(t, warnings.String(), "slot 0 is on the Ed25519 curve")
+}
+
+func TestHybridWarnsAboutLargeSchemes(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[hybridProtocol()]
+	largest, ok := transactions.SigSchemeCost(proto, protocol.SigSchemeMLDSA87)
+	require.True(t, ok)
+	smallest, ok := transactions.SigSchemeCost(proto, protocol.SigSchemeEd25519)
+	require.True(t, ok)
+	for _, s := range sigSchemeNames {
+		cost, ok := transactions.SigSchemeCost(proto, s.scheme)
+		require.True(t, ok, s.name)
+		require.LessOrEqual(t, cost.Bytes, largest.Bytes, s.name)
+		require.GreaterOrEqual(t, cost.Bytes, smallest.Bytes, s.name)
+	}
+
+	a, b, c, d := basics.Address{2}.String(), basics.Address{7}.String(), basics.Address{8}.String(), basics.Address{0xd0}.String()
+	for _, tc := range []struct {
+		threshold string
+		members   []string
+		plan      string // fewest signers that reach the threshold
+		fits      bool
+	}{
+		{"3", []string{a, b, c, d}, "0:m8 1:m8 2:m8", true},
+		{"4", []string{a, b, c, d}, "0:m8 1:m8 2:m8 3:m8", false},
+		{"4", []string{a, b, c, d + ":2"}, "0:m8 1:m8 3:m8", true},
+		{"5", []string{a, b, c, d + ":2"}, "0:m8 1:m8 2:m8 3:m8", false},
+	} {
+		dir := t.TempDir()
+		opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), program: filepath.Join(dir, "delegate.tok")}
+		require.NoError(t, os.WriteFile(opts.program, []byte{6, 0x81, 1}, 0600))
+		var created, info bytes.Buffer
+		require.NoError(t, runHybridNew(tc.threshold, tc.members, opts.policy, io.Discard, &created))
+		require.NoError(t, runHybridInfo(opts.policy, io.Discard, &info))
+		require.Equal(t, created.String(), info.String())
+
+		// The warning agrees with a quote for ML-DSA-87 signers.
+		err := runHybridPlan(opts, strings.Fields(tc.plan), io.Discard)
+		if tc.fits {
+			require.NoError(t, err)
+			require.Empty(t, created.String())
+		} else {
+			require.ErrorContains(t, err, "logical bytes")
+			require.Contains(t, created.String(), "logical bytes with ml-dsa-87 signers, limit is 27050")
+		}
+	}
 }
 
 func TestHybridMemberOrder(t *testing.T) {

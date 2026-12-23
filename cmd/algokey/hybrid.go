@@ -140,7 +140,7 @@ func runHybridNew(thresholdText string, members []string, outfile string, out, w
 	if err != nil {
 		return err
 	}
-	if err = checkHybridCapacity(policy, len(key), config.Consensus[hybridProtocol()]); err != nil {
+	if err = checkHybridCapacity(policy, len(key), config.Consensus[hybridProtocol()], protocol.SigSchemeEd25519); err != nil {
 		return err
 	}
 	salt, _, err := basics.CanonicalAddressSalt(protocol.SigSchemeHybrid, key)
@@ -182,14 +182,14 @@ func memberWeight(m transactions.HybridMember) uint64 {
 	return basics.AddSaturate(m.ExtraWeight, 1)
 }
 
-// The addresses hide the schemes. Even with the smallest approvals (Ed25519)
-// in the heaviest slots, some thresholds cannot fit under the byte limit.
-func checkHybridCapacity(policy transactions.HybridPolicy, keySize int, proto config.ConsensusParams) error {
-	ed, ok := transactions.SigSchemeCost(proto, protocol.SigSchemeEd25519)
+// The addresses hide the schemes, so check the threshold as if every signer
+// used scheme. The heaviest slots need the fewest approvals.
+func checkHybridCapacity(policy transactions.HybridPolicy, keySize int, proto config.ConsensusParams, scheme protocol.SigScheme) error {
+	leaf, ok := transactions.SigSchemeCost(proto, scheme)
 	if !ok {
 		return transactions.ErrSigSchemeNotSupported
 	}
-	if keySize+len(policy.Members)*ed.Bytes <= proto.MaxHybridBytes {
+	if keySize+len(policy.Members)*leaf.Bytes <= proto.MaxHybridBytes {
 		return nil
 	}
 	weights := make([]uint64, len(policy.Members))
@@ -200,14 +200,14 @@ func checkHybridCapacity(policy transactions.HybridPolicy, keySize int, proto co
 	minBytes := keySize
 	var total uint64
 	for i := len(weights) - 1; i >= 0; i-- {
-		minBytes += ed.Bytes
+		minBytes += leaf.Bytes
 		total = basics.AddSaturate(total, weights[i])
 		if total >= policy.Threshold {
 			break
 		}
 	}
 	if minBytes > proto.MaxHybridBytes {
-		return fmt.Errorf("threshold requires at least %d logical bytes, limit is %d", minBytes, proto.MaxHybridBytes)
+		return fmt.Errorf("threshold requires at least %d logical bytes with %s signers, limit is %d", minBytes, formatSigScheme(scheme), proto.MaxHybridBytes)
 	}
 	return nil
 }
@@ -216,10 +216,6 @@ func runHybridInfo(filename string, out, warnings io.Writer) error {
 	p, err := readHybridPolicy(filename)
 	if err != nil {
 		return err
-	}
-	version := hybridProtocol()
-	if err = checkHybridCapacity(p.policy, len(p.envelope.PublicKey), config.Consensus[version]); err != nil {
-		fmt.Fprintf(warnings, "Warning: %v (protocol %s)\n", err, version)
 	}
 	return p.print(out, warnings)
 }
@@ -255,6 +251,14 @@ func decodeHybridPolicy(hs transactions.SaltedKeySig) (hybridPolicy, error) {
 }
 
 func (p hybridPolicy) print(out, warnings io.Writer) error {
+	version := hybridProtocol()
+	// Ed25519 approvals are the smallest and ML-DSA-87 approvals the largest.
+	for _, scheme := range []protocol.SigScheme{protocol.SigSchemeEd25519, protocol.SigSchemeMLDSA87} {
+		if err := checkHybridCapacity(p.policy, len(p.envelope.PublicKey), config.Consensus[version], scheme); err != nil {
+			fmt.Fprintf(warnings, "Warning: %v (protocol %s), quote your signing set with 'hybrid plan' before funding this address\n", err, version)
+			break
+		}
+	}
 	var total uint64
 	var rows strings.Builder
 	for i, m := range p.policy.Members {
