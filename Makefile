@@ -46,8 +46,12 @@ ifdef VERSION
   VERSION_PATCH := $(word 3,$(subst ., ,$(VERSION)))
   # Use patch as build number when VERSION is explicitly set
   BUILDNUMBER   := $(VERSION_PATCH)
-  # build_packages.sh names the tarballs from FULLVERSION.
-  export FULLVERSION ?= $(VERSION)
+  # build_packages.sh names the tarballs from FULLVERSION. An empty value
+  # counts as unset: test/muleCI/mule.yaml passes FULLVERSION through even
+  # when the host has not set it.
+  ifeq ($(strip $(FULLVERSION)),)
+    export FULLVERSION := $(VERSION)
+  endif
 endif
 
 # If build number already set, use it - to ensure same build number across multiple platforms being built

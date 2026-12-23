@@ -5,8 +5,9 @@
 if [ "$1" -eq 0 ] 2>/dev/null; then
     # Package removal (not upgrade) - $1 is 0 for rpm removal.
     #
-    # When another channel's package obsoletes this one, it is installed and
-    # its post script has run before this script, and it ships the same unit.
+    # When another channel's package takes the place of this one in one
+    # transaction (dnf swap or --allowerasing), it is installed and its post
+    # script has run before this script, and it ships the same unit.
     # Disabling or stopping here would leave its service disabled, so restart
     # the service onto the new binaries instead.
     variants=$(rpm -q --qf '%{NAME}\n' algorand algorand-beta algorand-nightly algorand-dev 2>/dev/null | grep -c '^algorand' || true)

@@ -3,9 +3,10 @@
 # for $GITHUB_ENV or `export`. Stable packages are unsuffixed and every other
 # channel appends -<channel>, as scripts/compute_package_name.sh does.
 #
-# Each package conflicts with and replaces its variants for the other three
-# channels, so installing one channel swaps out another rather than
-# overwriting its files.
+# Each package conflicts with its variants for the other three channels, so
+# two channels cannot be installed together. The deb packages also replace
+# them, so installing one channel swaps out another. The rpm packages do not:
+# changing channel there takes `dnf swap` or `dnf install --allowerasing`.
 #
 # Usage: package-names.sh <stable|beta|nightly|dev>
 

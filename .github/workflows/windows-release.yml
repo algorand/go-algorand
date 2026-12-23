@@ -44,6 +44,7 @@ jobs:
     outputs:
       version: ${{ steps.parse.outputs.version }}
       channel: ${{ steps.parse.outputs.channel }}
+      sha256sums: ${{ steps.digests.outputs.sha256sums }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -147,6 +148,18 @@ jobs:
           sha256sum *.zip > "hashes_${{ steps.parse.outputs.channel }}_windows_amd64_${{ steps.parse.outputs.version }}"
           cat "hashes_${{ steps.parse.outputs.channel }}_windows_amd64_${{ steps.parse.outputs.version }}"
 
+      # finalize checks the downloaded files against this list before signing
+      # them.
+      - name: Record package digests
+        id: digests
+        run: |
+          cd dist
+          {
+            echo "sha256sums<<END_OF_SHA256SUMS"
+            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -158,6 +171,8 @@ jobs:
   # syft is downloaded and run when the workflow runs, so the SBOM is generated
   # in a job that cannot mint OIDC tokens. finalize signs the file this job
   # uploads.
+  # The artifact is named windows-sbom-amd64 because release.yml runs in the
+  # same workflow run and its finalize job downloads every sbom-* artifact.
   sbom:
     name: SBOM
     needs: build
@@ -193,7 +208,7 @@ jobs:
       - name: Upload SBOM
         uses: actions/upload-artifact@v7
         with:
-          name: sbom-windows-amd64
+          name: windows-sbom-amd64
           path: sbom/
           retention-days: 7
           if-no-files-found: error
@@ -216,14 +231,25 @@ jobs:
           name: build-windows-amd64
           path: dist/
 
+      # Artifacts are downloaded by name, and the sbom job ran after this one
+      # was uploaded. The build job recorded these digests as a job output
+      # first, so a build artifact that was replaced or added to since then
+      # fails here instead of being signed.
+      - name: Verify package digests
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          cd dist
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
+
+      # Kept out of dist/ until the attest steps are done, so no file from the
+      # sbom job can match their subject-path.
       - name: Download SBOM
         uses: actions/download-artifact@v7
         with:
-          name: sbom-windows-amd64
-          path: dist/
-
-      - name: List artifacts
-        run: find dist -type f | sort
+          name: windows-sbom-amd64
+          path: sbom/
 
       - name: Attest build provenance
         uses: actions/attest@v4
@@ -234,7 +260,7 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: dist/*.zip
-          sbom-path: dist/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
+          sbom-path: sbom/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
 
       - name: Attest build environment
         uses: actions/attest@v4
@@ -242,6 +268,11 @@ jobs:
           subject-path: dist/*.zip
           predicate-type: https://github.com/algorand/go-algorand/build-environment/v1
           predicate-path: dist/build-environment_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.json
+
+      - name: Add SBOM to the release artifacts
+        run: |
+          cp "sbom/sbom_${CHANNEL}_windows-amd64_${VERSION}.spdx.json" dist/
+          find dist -type f | sort
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7

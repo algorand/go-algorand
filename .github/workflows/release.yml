@@ -250,6 +250,11 @@ jobs:
             goarch: arm64
             rpm_arch: aarch64
     runs-on: ${{ matrix.runner }}
+    # One output per matrix leg: legs that set the same output overwrite each
+    # other.
+    outputs:
+      sha256sums_amd64: ${{ steps.digests.outputs.sha256sums_amd64 }}
+      sha256sums_arm64: ${{ steps.digests.outputs.sha256sums_arm64 }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL: ${{ needs.prepare.outputs.channel }}
@@ -404,6 +409,18 @@ jobs:
             '{build: $build[0], packaging: $packaging[0]}' \
             > "dist/build-environment_${CHANNEL}_linux-${{ matrix.arch }}_${VERSION}.json"
 
+      # attest-platform and finalize check the downloaded files against this
+      # list before signing them.
+      - name: Record package digests
+        id: digests
+        run: |
+          cd dist
+          {
+            echo "sha256sums_${{ matrix.arch }}<<END_OF_SHA256SUMS"
+            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
@@ -417,6 +434,8 @@ jobs:
     needs: [prepare, build]
     # Only copies, hashes and labels files built on macOS, so it needs no Mac.
     runs-on: ubuntu-24.04
+    outputs:
+      sha256sums: ${{ steps.digests.outputs.sha256sums }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       CHANNEL: ${{ needs.prepare.outputs.channel }}
@@ -448,6 +467,18 @@ jobs:
         run: |
           jq '{build: .}' tmp/node_pkgs/build-environment.json \
             > "dist/build-environment_${CHANNEL}_darwin-universal_${VERSION}.json"
+
+      # attest-platform and finalize check the downloaded files against this
+      # list before signing them.
+      - name: Record package digests
+        id: digests
+        run: |
+          cd dist
+          {
+            echo "sha256sums<<END_OF_SHA256SUMS"
+            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
@@ -687,6 +718,21 @@ jobs:
           path: packages/
           merge-multiple: true
 
+      # Artifacts are downloaded by name, and sbom-platform ran after they were
+      # uploaded. The packaging jobs recorded these digests as job outputs
+      # first, so a package artifact that was replaced or added to since then
+      # fails here instead of being signed.
+      - name: Verify package digests
+        env:
+          EXPECTED: |
+            ${{ needs.package-linux.outputs.sha256sums_amd64 }}
+            ${{ needs.package-linux.outputs.sha256sums_arm64 }}
+            ${{ needs.package-darwin.outputs.sha256sums }}
+        run: |
+          cd packages
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
+
       - name: Download SBOM
         uses: actions/download-artifact@v7
         with:
@@ -726,17 +772,20 @@ jobs:
           path: packages/
           merge-multiple: true
 
-      - name: Download SBOMs
-        uses: actions/download-artifact@v7
-        with:
-          pattern: sbom-*
-          path: packages/
-          merge-multiple: true
-
-      - name: List all artifacts
+      # Artifacts are downloaded by name, and sbom-platform ran after they were
+      # uploaded. The packaging jobs recorded these digests as job outputs
+      # first, so a package artifact that was replaced or added to since then
+      # fails here instead of being signed.
+      - name: Verify package digests
+        env:
+          EXPECTED: |
+            ${{ needs.package-linux.outputs.sha256sums_amd64 }}
+            ${{ needs.package-linux.outputs.sha256sums_arm64 }}
+            ${{ needs.package-darwin.outputs.sha256sums }}
         run: |
-          echo "All release artifacts:"
-          find packages/ -type f | sort
+          cd packages
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Attest build provenance
         uses: actions/attest@v4
@@ -745,6 +794,27 @@ jobs:
             packages/*.tar.gz
             packages/*.deb
             packages/*.rpm
+
+      # The SBOMs join packages/ only after the attest step, and only under
+      # their expected names, so no file from sbom-platform can match
+      # subject-path above.
+      - name: Download SBOMs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: sbom-*
+          path: sbom/
+          merge-multiple: true
+
+      - name: Add SBOMs to the release artifacts
+        run: |
+          for platform in linux-amd64 linux-arm64 darwin-universal; do
+            cp "sbom/sbom_${CHANNEL}_${platform}_${VERSION}.spdx.json" packages/
+          done
+
+      - name: List all artifacts
+        run: |
+          echo "All release artifacts:"
+          find packages/ -type f | sort
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
@@ -854,7 +924,7 @@ jobs:
   # Summary job to verify all builds and packages completed
   release-summary:
     name: Release Summary
-    needs: [prepare, build, package-linux, package-darwin, test-packages, attest-platform, finalize, vulnerability-scan]
+    needs: [prepare, build, package-linux, package-darwin, test-packages, sbom-platform, attest-platform, finalize, vulnerability-scan]
     runs-on: ubuntu-24.04
     if: always()
     steps:
@@ -898,6 +968,13 @@ jobs:
             echo "| Package Tests | ❌ |" >> $GITHUB_STEP_SUMMARY
           fi
 
+          # SBOM status
+          if [ "${{ needs.sbom-platform.result }}" = "success" ]; then
+            echo "| SBOM | ✅ |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| SBOM | ❌ |" >> $GITHUB_STEP_SUMMARY
+          fi
+
           # Attestation status
           if [ "${{ needs.attest-platform.result }}" = "success" ]; then
             echo "| Attest (SBOM, build environment) | ✅ |" >> $GITHUB_STEP_SUMMARY
@@ -926,6 +1003,7 @@ jobs:
              [ "${{ needs.package-linux.result }}" != "success" ] || \
              [ "${{ needs.package-darwin.result }}" != "success" ] || \
              [ "${{ needs.test-packages.result }}" != "success" ] || \
+             [ "${{ needs.sbom-platform.result }}" != "success" ] || \
              [ "${{ needs.attest-platform.result }}" != "success" ] || \
              [ "${{ needs.finalize.result }}" != "success" ] || \
              [ "${{ needs.vulnerability-scan.result }}" != "success" ]; then

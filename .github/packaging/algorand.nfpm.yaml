@@ -28,8 +28,6 @@ description: |
 # Package relationships
 depends:
   - systemd
-recommends:
-  - unattended-upgrades
 conflicts:
   - ${CONFLICTS_PKG_NAME_1}
   - ${CONFLICTS_PKG_NAME_2}
@@ -214,6 +212,8 @@ rpm:
 # arguments, and a host can have both tools installed.
 overrides:
   deb:
+    recommends:
+      - unattended-upgrades
     # Replaces is deb only. nFPM writes it to an rpm as an unversioned
     # Obsoletes, which makes dnf upgrade move a host to another channel's
     # package whenever a repository that carries one is enabled.
