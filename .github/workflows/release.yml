@@ -255,6 +255,9 @@ jobs:
         with:
           name: build-${{ matrix.os }}-${{ matrix.arch }}
           path: tmp/node_pkgs/
+          # The recorded digest list includes hidden files, so the artifact
+          # must too.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
 
@@ -465,6 +468,9 @@ jobs:
         with:
           name: packages-linux-${{ matrix.arch }}
           path: dist/
+          # The recorded digest list includes hidden files, so the artifact
+          # must too.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
 
@@ -539,6 +545,9 @@ jobs:
         with:
           name: packages-darwin-universal
           path: dist/
+          # The recorded digest list includes hidden files, so the artifact
+          # must too.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
 

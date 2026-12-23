@@ -167,6 +167,9 @@ jobs:
         with:
           name: build-windows-amd64
           path: dist/
+          # The recorded digest list includes hidden files, so the artifact
+          # must too.
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: error
 
