@@ -125,6 +125,24 @@ func TestHybridPolicy(t *testing.T) {
 	}
 }
 
+func TestHybridPolicyThreshold(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	p := makeTestHybridPolicy(2, 1)
+	_, err := p.Encode()
+	require.ErrorContains(t, err, "total weight 1 below threshold 2")
+	_, err = DecodeHybridPolicy(protocol.Encode(&p))
+	require.ErrorContains(t, err, "total weight 1 below threshold 2")
+
+	p.Members[0].ExtraWeight = 1
+	key, err := p.Encode()
+	require.NoError(t, err)
+	decoded, err := DecodeHybridPolicy(key)
+	require.NoError(t, err)
+	require.Equal(t, p, decoded)
+}
+
 func TestHybridMemberOrder(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

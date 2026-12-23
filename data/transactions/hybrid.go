@@ -55,7 +55,12 @@ type HybridMember struct {
 	ExtraWeight uint64         `codec:"e"`
 }
 
-func (p HybridPolicy) checkMemberOrder() error {
+func (m HybridMember) addWeightTo(total uint64) uint64 {
+	return basics.AddSaturate(total, basics.AddSaturate(m.ExtraWeight, 1))
+}
+
+func (p HybridPolicy) checkMembers() error {
+	var totalWeight uint64
 	// Starting at zero excludes the zero address even in the first slot.
 	var prev basics.Address
 	for i, m := range p.Members {
@@ -63,6 +68,10 @@ func (p HybridPolicy) checkMemberOrder() error {
 			return fmt.Errorf("hs slot %d: addresses must be nonzero and strictly increasing", i)
 		}
 		prev = m.Address
+		totalWeight = m.addWeightTo(totalWeight)
+	}
+	if totalWeight < p.Threshold {
+		return fmt.Errorf("hs total weight %d below threshold %d", totalWeight, p.Threshold)
 	}
 	return nil
 }
@@ -75,7 +84,7 @@ func (p HybridPolicy) Encode() ([]byte, error) {
 	if n := len(p.Members); n < 1 || n > maxHybridMembers {
 		return nil, fmt.Errorf("invalid hs member count %d", n)
 	}
-	if err := p.checkMemberOrder(); err != nil {
+	if err := p.checkMembers(); err != nil {
 		return nil, err
 	}
 	return protocol.Encode(&p), nil
@@ -91,7 +100,7 @@ func DecodeHybridPolicy(pk []byte) (HybridPolicy, error) {
 	if err := protocol.Decode(pk, &p); err != nil {
 		return HybridPolicy{}, fmt.Errorf("invalid hs policy: %w", err)
 	}
-	if err := p.checkMemberOrder(); err != nil {
+	if err := p.checkMembers(); err != nil {
 		return HybridPolicy{}, err
 	}
 	buf := protocol.GetEncodingBuf()
@@ -274,8 +283,7 @@ func (p HybridPolicy) cost(proto config.ConsensusParams, policyLen int, schemes 
 			return SigCost{}, fmt.Errorf("hs slot %d exceeds %d logical bytes", i, proto.MaxHybridBytes)
 		}
 		cost = cost.Add(leaf)
-		extra := p.Members[i].ExtraWeight
-		weight = basics.AddSaturate(weight, basics.AddSaturate(extra, 1))
+		weight = p.Members[i].addWeightTo(weight)
 	}
 	if weight < p.Threshold {
 		return SigCost{}, fmt.Errorf("hs weight %d below threshold %d", weight, p.Threshold)
