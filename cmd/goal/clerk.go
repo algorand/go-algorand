@@ -549,6 +549,16 @@ var sendCmd = &cobra.Command{
 				Logic: program,
 				Args:  programArgs,
 			}, saltedProgram)
+			if !explicitFee {
+				params, err1 := client.SuggestedParams()
+				if err1 != nil {
+					reportErrorf(errorNodeStatus, err1)
+				}
+				proto := config.Consensus[protocol.ConsensusVersion(params.ConsensusVersion)]
+				if feeErr := setLogicSigFee(&stx, proto, params.Fee); feeErr != nil {
+					reportErrorf(errorConstructingTX, feeErr)
+				}
+			}
 		} else {
 			signTx := sign || (outFilename == "")
 			if signerAddress != "" {
