@@ -161,20 +161,20 @@ func summarizeTxnFeesPaid(txn transactions.SignedTxnWithAD) (feesPaid basics.Mic
 	return feesPaid
 }
 
-func summarizeTxnGroupFeeUsage(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams) basics.Micros {
-	usage, _, err := transactions.SummarizeFees(txgroup, proto)
+func summarizeTxnGroupFeeUsage(txgroup []transactions.SignedTxnWithAD, proto config.ConsensusParams, plans map[int]*transactions.HybridPlan) basics.Micros {
+	usage, _, err := transactions.SummarizeFeesWithPlans(txgroup, proto, plans)
 	if err != nil {
 		// A failed simulation can include an invalid hs proof. Fees paid are still known.
 		return 0
 	}
 	for _, txn := range txgroup {
-		innerUsage := summarizeTxnGroupFeeUsage(txn.ApplyData.EvalDelta.InnerTxns, proto)
+		innerUsage := summarizeTxnGroupFeeUsage(txn.ApplyData.EvalDelta.InnerTxns, proto, nil)
 		usage = basics.AddSaturate(usage, innerUsage)
 	}
 	return usage
 }
 
-func populateFeeUsage(result *Result, proto config.ConsensusParams) {
+func populateFeeUsage(result *Result, proto config.ConsensusParams, plans map[int]*transactions.HybridPlan) {
 	for gi := range result.TxnGroups {
 		group := &result.TxnGroups[gi]
 		txgroup := make([]transactions.SignedTxnWithAD, len(group.Txns))
@@ -189,7 +189,7 @@ func populateFeeUsage(result *Result, proto config.ConsensusParams) {
 			group.Txns[ti].FeesPaid = summarizeTxnFeesPaid(group.Txns[ti].Txn)
 			feesPaid = feesPaid.AddSaturate(group.Txns[ti].FeesPaid)
 		}
-		group.GroupUsage = summarizeTxnGroupFeeUsage(txgroup, proto)
+		group.GroupUsage = summarizeTxnGroupFeeUsage(txgroup, proto, plans)
 		group.GroupFeesPaid = feesPaid
 	}
 }

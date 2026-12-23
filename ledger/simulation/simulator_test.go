@@ -55,7 +55,7 @@ func TestCheckHybridPlan(t *testing.T) {
 	require.NoError(t, err)
 	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: 7, PublicKey: pk}
 	root := hs.Address()
-	want := &hybridPlan{root, transactions.SigCost{Bytes: 310, OpBudget: 3444}}
+	want := &transactions.HybridPlan{Root: root, Cost: transactions.SigCost{Bytes: 310, OpBudget: 3444}}
 	for _, delegated := range []bool{false, true} {
 		// The sender is rekeyed to root, but FixSigners has not run yet.
 		txn := txntest.Txn{Type: protocol.PaymentTx, Sender: basics.Address{1}, Receiver: basics.Address{2}}.SignedTxn()
@@ -72,7 +72,7 @@ func TestCheckHybridPlan(t *testing.T) {
 			k := keys[i]
 			slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey}
 		}
-		check := func(expected *hybridPlan) {
+		check := func(expected *transactions.HybridPlan) {
 			t.Helper()
 			proof.Signature, err = transactions.EncodeHybridProof(slots)
 			require.NoError(t, err)

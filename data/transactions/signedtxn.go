@@ -323,6 +323,18 @@ func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.Consens
 // amount paid. The returned `usage` expresses how many basic transaction fees
 // must be paid by the group.
 func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usage basics.Micros, paid basics.MicroAlgos, err error) {
+	return SummarizeFeesWithPlans(txgroup, proto, nil)
+}
+
+// HybridPlan holds the policy root and cost of an incomplete proof that
+// passed CheckHybridPlan. Only simulation can use these in place of a proof.
+type HybridPlan struct {
+	Root basics.Address
+	Cost SigCost
+}
+
+// SummarizeFeesWithPlans prices a simulated group with checked plans by group index.
+func SummarizeFeesWithPlans(txgroup []SignedTxnWithAD, proto config.ConsensusParams, plans map[int]*HybridPlan) (usage basics.Micros, paid basics.MicroAlgos, err error) {
 	// TODO: We want to prevent the 2A fee paid to become incentive eligible
 	// from being reused for inners. Since that is expressed as a fixed fee, the
 	// best way to do it might be to not count it in `paid`.  The "obvious" way
@@ -330,9 +342,14 @@ func SummarizeFees(txgroup []SignedTxnWithAD, proto config.ConsensusParams) (usa
 	// the 2A fee is not defined in units of MinFee().
 	for i := range txgroup {
 		txad := &txgroup[i]
-		factor, err := txad.SignedTxn.FeeFactor(proto)
-		if err != nil {
-			return 0, basics.MicroAlgos{}, fmt.Errorf("transaction %d fee: %w", i, err)
+		var factor basics.Micros
+		if plan := plans[i]; plan != nil {
+			factor = basics.AddSaturate(txad.Txn.feeFactor(proto), SigCostFeeContribution(proto, plan.Cost))
+		} else {
+			factor, err = txad.SignedTxn.FeeFactor(proto)
+			if err != nil {
+				return 0, basics.MicroAlgos{}, fmt.Errorf("transaction %d fee: %w", i, err)
+			}
 		}
 		usage = basics.AddSaturate(usage, factor)
 		paid = paid.AddSaturate(txad.SignedTxn.Txn.Fee)

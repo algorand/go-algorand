@@ -176,13 +176,8 @@ func canUseDelegatedSKsig(txn *transactions.SignedTxn) bool {
 		txn.Lsig.Msig.Blank() && txn.Lsig.LMsig.Blank()
 }
 
-type hybridPlan struct {
-	root basics.Address
-	cost transactions.SigCost
-}
-
 // checkHybridPlan leaves complete proofs and conflicting authorizations to the group verifier.
-func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) (*hybridPlan, error) {
+func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) (*transactions.HybridPlan, error) {
 	var sig transactions.SaltedKeySig
 	switch {
 	case txn.SKsig.Scheme == protocol.SigSchemeHybrid && canUseDirectSKsig(txn):
@@ -203,7 +198,7 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 	if err != nil || !planned {
 		return nil, err
 	}
-	return &hybridPlan{root, cost}, nil
+	return &transactions.HybridPlan{Root: root, Cost: cost}, nil
 }
 
 func txnNeedsSyntheticSignature(txn transactions.SignedTxn) bool {
@@ -224,21 +219,14 @@ var proxySigner = crypto.PrivateKey{
 // check verifies that the transaction is well-formed and has valid or missing signatures.
 // An invalid transaction group error is returned if the transaction is not well-formed or there are invalid signatures.
 // To make things easier, we support submitting unsigned transactions and will respond whether signatures are missing.
-func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.SignedTxnWithAD, tracer logic.EvalTracer, overrides ResultEvalOverrides) error {
+func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.SignedTxnWithAD, tracer logic.EvalTracer, overrides ResultEvalOverrides, plans map[int]*transactions.HybridPlan) error {
 	proxySignerSecrets, err := crypto.SecretKeyToSignatureSecrets(proxySigner)
 	if err != nil {
 		return err
 	}
 
-	// If signaturesOptional is enabled, find and prep any transactions that are missing signatures.
-	// We will modify a copy of these transactions to pass signature verification. The modifications
-	// will not affect the input txgroup slice.
-	//
-	// Note: currently we only support missing transaction signatures, but it should be possible to
-	// support unsigned delegated LogicSigs as well. A single-signature unsigned delegated LogicSig
-	// is indistinguishable from an escrow LogicSig, so we would need to decide on another way of
-	// denoting that a LogicSig's delegation signature is omitted, e.g. by setting all the bits of
-	// the signature.
+	// Only the verification copy may use a proxy or escrow. Evaluation and
+	// fee reporting need the original proof and program arguments.
 	proto := config.Consensus[hdr.CurrentProtocol]
 	txnsToVerify := make([]transactions.SignedTxn, len(txgroup))
 	for i, stxnad := range txgroup {
@@ -246,37 +234,38 @@ func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.Sig
 		if stxn.Txn.Type == protocol.StateProofTx {
 			return errors.New("cannot simulate StateProof transactions")
 		}
-		if overrides.AllowEmptySignatures && !stxn.HasSignature() {
-			// Replace the signed txn with one signed by the proxySigner. At evaluation this would
-			// raise an error, since the proxySigner's public key likely does not have authority
-			// over the sender's account. However, this will pass validation, since the signature
-			// itself is valid.
-			txnsToVerify[i] = stxn.Txn.Sign(proxySignerSecrets)
-		} else if overrides.AllowEmptySignatures && isPlaceholderSaltedKeySig(stxn) {
-			placeholderErr := validatePlaceholderSaltedKeySig(proto, stxn.SKsig, stxn.Authorizer(), overrides.FixSigners)
-			if placeholderErr == nil {
-				txnsToVerify[i] = stxn.Txn.Sign(proxySignerSecrets)
-			} else {
-				txnsToVerify[i] = stxn
+		txnsToVerify[i] = stxn
+		if !overrides.AllowEmptySignatures {
+			continue
+		}
+
+		switch {
+		case plans[i] != nil:
+			// Leave an invalid explicit AuthAddr for the verifier to reject.
+			if !overrides.FixSigners && proto.EnforceAuthAddrSenderDiff && !stxn.AuthAddr.IsZero() && stxn.AuthAddr == stxn.Txn.Sender {
+				continue
 			}
-		} else if overrides.AllowEmptySignatures && isPlaceholderDelegatedSaltedKeySig(stxn) {
-			if validatePlaceholderSaltedKeySig(proto, stxn.Lsig.SKsig, stxn.Authorizer(), overrides.FixSigners) == nil {
-				// A delegated LogicSig carries a program that must still be
-				// evaluated and traced, so unlike the no-signature cases we
-				// cannot swap in a proxy-signed bare transaction. Keep the
-				// program but drop the placeholder SaltedKeySig proof and authorize via
-				// the program hash, so the verification pass treats it as a
-				// contract-only (escrow) account and runs the program without a
-				// real authorization signature.
-				escrow := stxn
-				escrow.Lsig.SKsig = transactions.SaltedKeySig{}
-				escrow.AuthAddr = basics.Address(logic.HashProgram(escrow.Lsig.Logic))
-				txnsToVerify[i] = escrow
-			} else {
-				txnsToVerify[i] = stxn
+		case isPlaceholderSaltedKeySig(stxn):
+			if validatePlaceholderSaltedKeySig(proto, stxn.SKsig, stxn.Authorizer(), overrides.FixSigners) != nil {
+				continue
+			}
+		case isPlaceholderDelegatedSaltedKeySig(stxn):
+			if validatePlaceholderSaltedKeySig(proto, stxn.Lsig.SKsig, stxn.Authorizer(), overrides.FixSigners) != nil {
+				continue
+			}
+		case stxn.HasSignature():
+			continue
+		}
+
+		if stxn.Lsig.HasProgram() {
+			// Escrow authorization still executes and traces the program.
+			txnsToVerify[i].Lsig.SKsig = transactions.SaltedKeySig{}
+			txnsToVerify[i].AuthAddr = basics.Address(logic.HashProgram(stxn.Lsig.Logic))
+			if txnsToVerify[i].AuthAddr == stxn.Txn.Sender {
+				txnsToVerify[i].AuthAddr = basics.Address{}
 			}
 		} else {
-			txnsToVerify[i] = stxn
+			txnsToVerify[i] = stxn.Txn.Sign(proxySignerSecrets)
 		}
 	}
 
@@ -288,9 +277,12 @@ func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.Sig
 	return err
 }
 
-func validateFixedPlaceholderSaltedKeySigEnvelopes(proto config.ConsensusParams, txgroup []transactions.SignedTxnWithAD) (int, error) {
+func validateFixedSigners(proto config.ConsensusParams, txgroup []transactions.SignedTxnWithAD, plans map[int]*transactions.HybridPlan) (int, error) {
 	for i, stxnad := range txgroup {
 		stxn := stxnad.SignedTxn
+		if plan := plans[i]; plan != nil && plan.Root != stxn.Authorizer() {
+			return i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", plan.Root, stxn.Authorizer())
+		}
 		if isPlaceholderSaltedKeySig(stxn) && len(stxn.SKsig.PublicKey) != 0 {
 			if err := validatePlaceholderSaltedKeySig(proto, stxn.SKsig, stxn.Authorizer(), false); err != nil {
 				return i, fmt.Errorf("salted-key signature validation failed: %w", err)
@@ -305,7 +297,7 @@ func validateFixedPlaceholderSaltedKeySigEnvelopes(proto config.ConsensusParams,
 	return -1, nil
 }
 
-func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.SignedTxnWithAD, tracer logic.EvalTracer) (*ledgercore.ValidatedBlock, error) {
+func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.SignedTxnWithAD, tracer logic.EvalTracer, plans map[int]*transactions.HybridPlan) (*ledgercore.ValidatedBlock, error) {
 	// s.ledger has 'StartEvaluator' because *data.Ledger is embedded in the simulatorLedger
 	// and data.Ledger embeds *ledger.Ledger
 	eval, err := s.ledger.StartEvaluator(hdr, len(group), 0, tracer)
@@ -313,7 +305,7 @@ func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.Si
 		return nil, err
 	}
 
-	err = eval.TransactionGroup(group...)
+	err = eval.SimulateTransactionGroup(group, plans)
 	if err != nil {
 		return nil, EvalFailureError{SimulatorError{err}}
 	}
@@ -331,35 +323,56 @@ func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.Si
 }
 
 func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []transactions.SignedTxnWithAD, tracer logic.EvalTracer, overrides ResultEvalOverrides) (*ledgercore.ValidatedBlock, error) {
-	var err error
+	proto := config.Consensus[hdr.CurrentProtocol]
+	et, _ := tracer.(*evalTracer)
+	failAt := func(i int, err error) (*ledgercore.ValidatedBlock, error) {
+		if et != nil {
+			et.failedAt = TxnPath{i}
+		}
+		return nil, EvalFailureError{SimulatorError{err}}
+	}
+
+	var plans map[int]*transactions.HybridPlan
+	if overrides.AllowEmptySignatures {
+		for i := range txgroup {
+			stxn := &txgroup[i].SignedTxn
+			plan, err := checkHybridPlan(proto, stxn)
+			if err != nil {
+				return failAt(i, err)
+			}
+			if plan == nil {
+				continue
+			}
+			if !overrides.FixSigners && plan.Root != stxn.Authorizer() {
+				return failAt(i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", plan.Root, stxn.Authorizer()))
+			}
+			if plans == nil {
+				plans = make(map[int]*transactions.HybridPlan)
+			}
+			plans[i] = plan
+		}
+		if et != nil {
+			et.hybridPlans = plans
+		}
+	}
 
 	if overrides.FixSigners {
-		// Map of rekeys for senders in the group
 		staticRekeys := make(map[basics.Address]basics.Address)
-
 		for i := range txgroup {
 			stxn := &txgroup[i].SignedTxn
 			sender := stxn.Txn.Sender
-
-			if authAddr, ok := staticRekeys[sender]; ok && txnNeedsSyntheticSignature(*stxn) {
-				// If there is a static rekey for the sender set the auth addr to that address
-				stxn.AuthAddr = authAddr
-				if stxn.AuthAddr == sender {
-					stxn.AuthAddr = basics.Address{}
-				}
-			} else {
-				// Otherwise lookup the sender's account and set the txn auth addr to the account's auth addr
-				if txnNeedsSyntheticSignature(*stxn) {
-					var data ledgercore.AccountData
-					data, _, _, err = s.ledger.LookupAccount(s.ledger.start, sender)
+			if plans[i] != nil || txnNeedsSyntheticSignature(*stxn) {
+				authAddr, ok := staticRekeys[sender]
+				if !ok {
+					data, _, _, err := s.ledger.LookupAccount(s.ledger.start, sender)
 					if err != nil {
 						return nil, err
 					}
-
-					stxn.AuthAddr = data.AuthAddr
-					if stxn.AuthAddr == sender {
-						stxn.AuthAddr = basics.Address{}
-					}
+					authAddr = data.AuthAddr
+				}
+				stxn.AuthAddr = authAddr
+				if stxn.AuthAddr == sender {
+					stxn.AuthAddr = basics.Address{}
 				}
 			}
 
@@ -376,8 +389,7 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 	}
 
 	// check that the transaction is well-formed and mark whether signatures are missing
-	err = s.check(hdr, txgroup, tracer, overrides)
-	if err != nil {
+	if err := s.check(hdr, txgroup, tracer, overrides, plans); err != nil {
 		return nil, err
 	}
 
@@ -392,20 +404,14 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 		}
 	}
 
-	vb, err := s.evaluate(hdr, txgroup, tracer)
+	vb, err := s.evaluate(hdr, txgroup, tracer, plans)
 	if err != nil {
 		return vb, err
 	}
-	// Full SaltedKeySig placeholders need the final AuthAddr after FixSigners has run through evaluation.
-	if overrides.AllowEmptySignatures && overrides.FixSigners {
-		if proto, ok := config.Consensus[hdr.CurrentProtocol]; ok {
-			idx, err := validateFixedPlaceholderSaltedKeySigEnvelopes(proto, txgroup)
-			if err != nil {
-				if evalTracer, ok := tracer.(*evalTracer); ok {
-					evalTracer.failedAt = TxnPath{idx}
-				}
-				return nil, EvalFailureError{SimulatorError{err}}
-			}
+	// An application may have changed the authorizer of a later transaction.
+	if overrides.FixSigners {
+		if i, err := validateFixedSigners(proto, txgroup, plans); err != nil {
+			return failAt(i, err)
 		}
 	}
 	return vb, nil
@@ -481,7 +487,7 @@ func (s Simulator) Simulate(simulateRequest Request) (Result, error) {
 		}
 	}
 
-	populateFeeUsage(simulatorTracer.result, config.Consensus[nextBlock.CurrentProtocol])
+	populateFeeUsage(simulatorTracer.result, config.Consensus[nextBlock.CurrentProtocol], simulatorTracer.hybridPlans)
 
 	if simulatorTracer.result.TxnGroups[0].UnnamedResourcesAccessed != nil {
 		// Remove private fields for easier test comparison

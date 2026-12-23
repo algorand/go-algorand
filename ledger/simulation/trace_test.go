@@ -88,7 +88,7 @@ func TestPopulateFeeUsageIncludesBigLogicSigProgram(t *testing.T) {
 				},
 			}
 
-			populateFeeUsage(&result, proto)
+			populateFeeUsage(&result, proto, nil)
 
 			expectedFeesPaid := basics.MicroAlgos{Raw: uint64(len(test.txns)) * fee.Raw}
 			require.Equal(t, test.expectedUsage, result.TxnGroups[0].GroupUsage)
@@ -133,7 +133,7 @@ func TestPopulateFeeUsageIncludesBigLogicSigArgs(t *testing.T) {
 		},
 	}
 
-	populateFeeUsage(&result, proto)
+	populateFeeUsage(&result, proto, nil)
 
 	surcharge, overflow := proto.PerByteTxnSurcharge.MulInt(10)
 	require.False(t, overflow)

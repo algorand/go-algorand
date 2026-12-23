@@ -1266,7 +1266,17 @@ func (eval *BlockEvaluator) testTransaction(txn transactions.SignedTxn) error {
 // TransactionGroup tentatively adds a new transaction group as part of this block evaluation.
 // If the transaction group cannot be added to the block without violating some constraints,
 // an error is returned and the block evaluator state is unchanged.
-func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWithAD) (err error) {
+func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWithAD) error {
+	return eval.transactionGroup(txgroup, nil)
+}
+
+// SimulateTransactionGroup uses the checked costs of incomplete hybrid proofs
+// for this group alone. Block validation always requires complete proofs.
+func (eval *BlockEvaluator) SimulateTransactionGroup(txgroup []transactions.SignedTxnWithAD, plans map[int]*transactions.HybridPlan) error {
+	return eval.transactionGroup(txgroup, plans)
+}
+
+func (eval *BlockEvaluator) transactionGroup(txgroup []transactions.SignedTxnWithAD, plans map[int]*transactions.HybridPlan) (err error) {
 	committing := false
 	defer func() {
 		if r := recover(); r != nil {
@@ -1297,7 +1307,7 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 		}
 	}
 
-	evalParams, err := logic.NewAppEvalParams(txgroup, &eval.proto, &eval.specials)
+	evalParams, err := logic.NewAppEvalParamsWithPlans(txgroup, &eval.proto, &eval.specials, plans)
 	if err != nil {
 		return &ledgercore.TxGroupMalformedError{Msg: err.Error(), Reason: ledgercore.TxGroupErrorReasonInvalidFee}
 	}
