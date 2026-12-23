@@ -195,10 +195,7 @@ func defaultAppParamsWithVersion(version uint64, txns ...transactions.SignedTxn)
 		}}
 	}
 	proto := makeTestProtoV(version)
-	ep, err := NewAppEvalParams(transactions.WrapSignedTxnsWithAD(txns), proto, &transactions.SpecialAddresses{})
-	if err != nil {
-		panic(err)
-	}
+	ep := NewAppEvalParams(transactions.WrapSignedTxnsWithAD(txns), proto, &transactions.SpecialAddresses{})
 	if ep != nil { // If supplied no apps, ep is nil.
 		ep.Trace = &strings.Builder{}
 		ledger := NewLedger(nil)
@@ -233,12 +230,7 @@ func (ep *EvalParams) reset() {
 		}
 	case ModeApp:
 		if ep.FeeCredit != nil {
-			usage, paid, err := transactions.SummarizeFees(ep.TxnGroup, *ep.Proto)
-			if err != nil {
-				panic(err)
-			}
-			ep.GroupUsage, ep.GroupFeesPaid = usage, paid
-			*ep.FeeCredit, ep.feeResidue = feeCredit(usage, paid, *ep.Proto)
+			*ep.FeeCredit, ep.feeResidue = feeCredit(ep.TxnGroup, *ep.Proto)
 		}
 
 		if ep.Proto.EnableAppCostPooling {

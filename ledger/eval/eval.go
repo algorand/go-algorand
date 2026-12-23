@@ -1297,16 +1297,10 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 		}
 	}
 
-	evalParams, err := logic.NewAppEvalParams(txgroup, &eval.proto, &eval.specials)
-	if err != nil {
-		return &ledgercore.TxGroupMalformedError{Msg: err.Error(), Reason: ledgercore.TxGroupErrorReasonInvalidFee}
-	}
-	// Settle against the same selection that funded the group's app credit.
-	usage, feesPaid := evalParams.GroupUsage, evalParams.GroupFeesPaid
-
 	cow := eval.state.child(len(txgroup))
 	defer cow.recycle()
 
+	evalParams := logic.NewAppEvalParams(txgroup, &eval.proto, &eval.specials)
 	evalParams.Tracer = eval.Tracer
 
 	if eval.Tracer != nil {
@@ -1401,6 +1395,7 @@ func (eval *BlockEvaluator) TransactionGroup(txgroup ...transactions.SignedTxnWi
 	// inner txns, but that will be checked during AVM execution. But this is
 	// the only chance to check that the top-level fees are enough for the
 	// top-level txns.
+	usage, feesPaid := transactions.SummarizeFees(txgroup, eval.proto)
 	if err := CheckGroupFees(feesPaid, usage, eval.proto.MinFee()); err != nil {
 		return err
 	}

@@ -104,10 +104,6 @@ func TestLogicSigFee(t *testing.T) {
 	require.NoError(t, setLogicSigFee(&stxn, proto, feePerByte))
 	require.Equal(t, before+2, stxn.GetEncodedLength())
 	require.Equal(t, uint64(stxn.GetEncodedLength()*feePerByte), stxn.Txn.Fee.Raw)
-
-	// A hybrid delegation needs a policy and proof to estimate the fee.
-	stxn.Lsig.SKsig.Scheme = protocol.SigSchemeHybrid
-	require.ErrorContains(t, setLogicSigFee(&stxn, proto, 0), "transaction 0 fee")
 }
 
 func TestDeterminePathToSourceFromSourceMap(t *testing.T) {

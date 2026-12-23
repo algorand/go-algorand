@@ -389,10 +389,7 @@ func parseLease(cmd *cobra.Command) (leaseBytes [32]byte) {
 // Price the delegation and its program as a standalone transaction, then
 // check the pool's fee for the signed size.
 func setLogicSigFee(stxn *transactions.SignedTxn, proto config.ConsensusParams, feePerByte uint64) error {
-	usage, _, err := transactions.SummarizeFees([]transactions.SignedTxnWithAD{{SignedTxn: *stxn}}, proto)
-	if err != nil {
-		return err
-	}
+	usage, _ := transactions.SummarizeFees([]transactions.SignedTxnWithAD{{SignedTxn: *stxn}}, proto)
 	minimum, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
 	if overflow {
 		return fmt.Errorf("required transaction fee overflow")

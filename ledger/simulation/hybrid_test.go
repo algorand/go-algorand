@@ -149,7 +149,7 @@ func TestHybridFees(t *testing.T) {
 			result = simulate(true, stxn)
 			require.Contains(t, result.FailureMessage, invalid.want)
 			require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
-			require.Zero(t, result.GroupUsage)
+			require.Equal(t, basics.Micros(1e6), result.GroupUsage)
 			require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
 			require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
 		}

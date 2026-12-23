@@ -547,14 +547,12 @@ func TestHybridFeeFactor(t *testing.T) {
 			{Txn: txn, SKsig: hs},
 			{Txn: txn, Lsig: LogicSig{Logic: make([]byte, 4096), SKsig: hs}},
 		} {
-			factor, err := stxn.FeeFactor(proto)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, factor)
+			require.Equal(t, tc.want, stxn.FeeFactor(proto))
 		}
 	}
 }
 
-func TestHybridFeeErrors(t *testing.T) {
+func TestHybridInvalidProofFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
@@ -563,33 +561,25 @@ func TestHybridFeeErrors(t *testing.T) {
 	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519).sksig
 	policy := HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: ed.Address()}}}
 	hs := makeTestHybrid(t, policy, []SaltedKeySig{ed})
-	group := make([]SignedTxnWithAD, 2)
-	group[0].Txn.Fee.Raw = math.MaxUint64
-	delegated := SignedTxn{Lsig: LogicSig{Logic: []byte{1}, SKsig: hs}}
-	for _, stxn := range []SignedTxn{{SKsig: hs}, delegated} {
-		group[1].SignedTxn = stxn
-		usage, paid, err := SummarizeFees(group, proto)
-		require.ErrorContains(t, err, "transaction 1 fee")
-		require.ErrorContains(t, err, "logical bytes")
-		require.Zero(t, usage)
-		require.Zero(t, paid)
+	// Oversized, below-threshold and truncated proofs add no surcharge.
+	for _, proof := range [][]byte{hs.Signature, {0x91, 0x80}, {0x91}} {
+		bad := hs
+		bad.Signature = proof
+		group := WrapSignedTxnsWithAD([]SignedTxn{
+			{SKsig: bad},
+			{Lsig: LogicSig{Logic: []byte{1}, SKsig: bad}},
+		})
+		group[0].Txn.Fee.Raw = 3000
+		usage, paid := SummarizeFees(group, proto)
+		require.Equal(t, basics.Micros(2e6), usage)
+		require.EqualValues(t, 3000, paid.Raw)
 	}
-	proto.MaxHybridBytes = 140
-	group[1].SignedTxn = delegated
-	group[1].Lsig.SKsig.Signature = []byte{0x91, 0x80}
-	_, _, err := SummarizeFees(group, proto)
-	require.ErrorContains(t, err, "threshold")
-	group[1].Lsig.SKsig.Signature = []byte{0x91}
-	_, _, err = SummarizeFees(group, proto)
-	require.Error(t, err)
 
 	// Before size pricing a regular signature could accompany arbitrary
 	// SKsig bytes inside a LogicSig without a program.
 	legacy := config.Consensus[protocol.ConsensusV41]
-	ignored := SignedTxn{Sig: crypto.Signature{1}, Lsig: LogicSig{SKsig: group[1].Lsig.SKsig}}
-	factor, err := ignored.FeeFactor(legacy)
-	require.NoError(t, err)
-	require.Equal(t, basics.Micros(1e6), factor)
+	ignored := SignedTxn{Sig: crypto.Signature{1}, Lsig: LogicSig{SKsig: hs}}
+	require.Equal(t, basics.Micros(1e6), ignored.FeeFactor(legacy))
 }
 
 // Both Ed25519 and Falcon call ToBeHashed when checking a signature inline.
@@ -663,7 +653,9 @@ func TestHybridVerify(t *testing.T) {
 	slots[3].Signature = nil
 	reject(makeTestHybrid(t, policy, slots), errSaltedKeySigEmpty.Error())
 	reject(makeTestHybrid(t, policy, []SaltedKeySig{{}, ed.sksig, {}, {}}), "threshold")
-	proto.MaxHybridBytes = 3500
+	proto.MaxHybridBytes = len(hs.PublicKey) + 2*96 + 3216 // Two Ed25519 members and one Falcon-1024.
+	require.NoError(t, hs.Verify(proto, msg, root))
+	proto.MaxHybridBytes--
 	reject(hs, "logical bytes")
 	proto = ed.proto
 	proto.EnablePQSchemeFalcon1024 = false

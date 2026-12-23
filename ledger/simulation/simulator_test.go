@@ -84,8 +84,7 @@ func TestCheckHybridPlan(t *testing.T) {
 		slots[0].Signature, err = keys[0].Signer.Sign(message)
 		require.NoError(t, err)
 		check(root)
-		usage, _, err := transactions.SummarizeFees([]transactions.SignedTxnWithAD{txn.WithAD()}, proto)
-		require.NoError(t, err)
+		usage, _ := transactions.SummarizeFees([]transactions.SignedTxnWithAD{txn.WithAD()}, proto)
 		require.Equal(t, 1e6+price, usage)
 
 		changed := txn

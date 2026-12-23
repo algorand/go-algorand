@@ -110,9 +110,7 @@ func TestSimulateTxnTracerDevMode(t *testing.T) {
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := stxn.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(stxn.FeeFactor(proto))
 	feesPaid := stxn.Txn.Fee.Raw
 	expectedResult := v2.PreEncodedSimulateResponse{
 		Version:   2,
@@ -208,9 +206,7 @@ func TestSimulateTransaction(t *testing.T) {
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := stxn.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(stxn.FeeFactor(proto))
 	feesPaid := stxn.Txn.Fee.Raw
 	expectedResult := v2.PreEncodedSimulateResponse{
 		Version:   2,
@@ -426,9 +422,7 @@ func TestSimulateWithOptionalSignatures(t *testing.T) {
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := unsignedStxn.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(unsignedStxn.FeeFactor(proto))
 	feesPaid := txn.Fee.Raw
 	expectedResult := v2.PreEncodedSimulateResponse{
 		Version:   2,
@@ -654,9 +648,7 @@ int 1`
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := appCallTxnSigned.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(appCallTxnSigned.FeeFactor(proto))
 	feesPaid := appCallTxnSigned.Txn.Fee.Raw
 
 	expectedResult := v2.PreEncodedSimulateResponse{
@@ -785,9 +777,7 @@ int 1`
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := appCallTxnSigned.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(appCallTxnSigned.FeeFactor(proto))
 	feesPaid := appCallTxnSigned.Txn.Fee.Raw
 
 	expectedResult := v2.PreEncodedSimulateResponse{
@@ -2818,9 +2808,7 @@ int 1
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	usageFactor, err := stxn.FeeFactor(proto)
-	a.NoError(err)
-	usage := uint64(usageFactor)
+	usage := uint64(stxn.FeeFactor(proto))
 	feesPaid := stxn.Txn.Fee.Raw
 
 	expectedResult := v2.PreEncodedSimulateResponse{
@@ -2910,13 +2898,9 @@ func TestSimulateWithFixSigners(t *testing.T) {
 	stat, err := testClient.Status()
 	a.NoError(err)
 	proto := config.Consensus[protocol.ConsensusVersion(stat.LastVersion)]
-	rekeyUsageFactor, err := rekeyStxn.FeeFactor(proto)
-	a.NoError(err)
-	rekeyUsage := uint64(rekeyUsageFactor)
+	rekeyUsage := uint64(rekeyStxn.FeeFactor(proto))
 	rekeyFeesPaid := rekeyTxn.Fee.Raw
-	txnUsageFactor, err := stxn.FeeFactor(proto)
-	a.NoError(err)
-	txnUsage := uint64(txnUsageFactor)
+	txnUsage := uint64(stxn.FeeFactor(proto))
 	txnFeesPaid := txn.Fee.Raw
 	totalUsage := rekeyUsage + txnUsage
 	totalFeesPaid := rekeyFeesPaid + txnFeesPaid

@@ -130,8 +130,6 @@ func TestHybridTransactions(t *testing.T) {
 			var decoded transactions.SignedTxn
 			require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
 			require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), tc.want)
-			_, err = decoded.FeeFactor(proto)
-			require.ErrorContains(t, err, tc.want)
 		}
 	})
 
