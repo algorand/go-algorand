@@ -153,7 +153,7 @@ func (cr *catchpointReader) SelectUnfinishedCatchpoints(ctx context.Context) ([]
 			res = append(res, record)
 		}
 
-		return nil
+		return rows.Err()
 	}
 	err := db.Retry(f)
 	if err != nil {
@@ -213,7 +213,7 @@ func (cr *catchpointReader) SelectOldCatchpointFirstStageInfoRounds(ctx context.
 			res = append(res, r)
 		}
 
-		return nil
+		return rows.Err()
 	}
 	err := db.Retry(f)
 	if err != nil {

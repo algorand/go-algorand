@@ -219,6 +219,71 @@ func TestBlockEvaluator(t *testing.T) {
 	require.Equal(t, bal2new.MicroAlgos.Raw, bal2.MicroAlgos.Raw-minFee.Raw)
 }
 
+func TestFeeSinkSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// Make the first app the fee sink so it can issue inner transactions from that address.
+	gen, addrs, _ := ledgertesting.NewTestGenesis()
+	gen.FeeSink = basics.AppIndex(1001).Address()
+	ledgertesting.TestConsensusRange(t, 39, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, gen, cv, cfg)
+		defer dl.Close()
+
+		app := dl.fundedApp(addrs[0], 1_000_000, main(`
+			itxn_begin
+			int acfg; itxn_field TypeEnum
+			int 1;    itxn_field ConfigAssetTotal
+			itxn_submit
+		`))
+		require.Equal(t, gen.FeeSink, app.Address())
+
+		create := &txntest.Txn{Type: "acfg", Sender: gen.FeeSink, AssetParams: basics.AssetParams{Total: 1}}
+		call := &txntest.Txn{Type: "appl", Sender: addrs[0], ApplicationID: app}
+		if ver <= 43 {
+			dl.txn(create)
+			dl.txn(call)
+		} else {
+			dl.txn(create, "transaction from fee sink")
+			dl.txn(call, "transaction from fee sink")
+		}
+		create.Sender = gen.RewardsPool
+		dl.txn(create, "transaction from incentive pool")
+
+		pay := &txntest.Txn{Type: "pay", Sender: gen.FeeSink, Receiver: gen.RewardsPool, Amount: 1}
+		if ver < 40 {
+			dl.txn(pay)
+		} else {
+			dl.txn(pay, "cannot spend from fee sink")
+		}
+	})
+}
+
+func TestSpecialAddressRewardsAndPayout(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// The proposer is the only account earning legacy rewards.
+	sink, pool, proposer := basics.Address{1}, basics.Address{2}, basics.Address{3}
+	balances := bookkeeping.MakeGenesisBalances(map[basics.Address]basics.AccountData{
+		sink:     {MicroAlgos: basics.Algos(100), Status: basics.NotParticipating},
+		pool:     {MicroAlgos: basics.Algos(100), Status: basics.NotParticipating},
+		proposer: {MicroAlgos: basics.Algos(1)},
+	}, sink, pool)
+	dl := NewDoubleLedger(t, balances, protocol.ConsensusFuture, config.GetDefaultLocal())
+	defer dl.Close()
+
+	dl.beginBlock()
+	block := dl.endBlock(proposer).Block()
+	require.Empty(t, block.Payset)
+	require.Positive(t, block.RewardsLevel)
+	payout := block.ProposerPayout().Raw
+	require.Positive(t, payout)
+	require.Equal(t, basics.Algos(100).Raw-payout, micros(t, dl.generator, sink))
+	require.Equal(t, basics.Algos(100).Raw-block.RewardsLevel, micros(t, dl.generator, pool))
+	require.Equal(t, basics.Algos(1).Raw+block.RewardsLevel+payout, micros(t, dl.generator, proposer))
+}
+
 // TestPayoutFees ensures that the proper portion of tx fees go to the proposer
 func TestPayoutFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -856,9 +921,16 @@ func TestAbsenteeChallenges(t *testing.T) {
 		propguy := basics.Address{0xaa, 0xaa, 0xaa} // Will propose during the challenge window
 		regguy := basics.Address{0xaa, 0xbb, 0xbb}  // Will re-reg during the challenge window
 		badguy := basics.Address{0xaa, 0x11, 0x11}  // Will ignore the challenge
+		// Will ignore the challenge, but is not incentive eligible
+		cheapguy := basics.Address{0xaa, 0x22, 0x22}
+		suspendIneligible := config.Consensus[cv].Payouts.SuspendIneligible
 
 		// Fund them all and have them go online. That makes them eligible to be challenged
-		for i, guy := range []basics.Address{seedAndProp, propguy, regguy, badguy} {
+		for i, guy := range []basics.Address{seedAndProp, propguy, regguy, badguy, cheapguy} {
+			fee := 5_000_000 // enough to be incentive eligible
+			if guy == cheapguy {
+				fee = 500_000
+			}
 			dl.txns(&txntest.Txn{
 				Type:     "pay",
 				Sender:   addrs[0],
@@ -866,7 +938,7 @@ func TestAbsenteeChallenges(t *testing.T) {
 				Amount:   10_000_000,
 			}, &txntest.Txn{
 				Type:            "keyreg",
-				Fee:             5_000_000, // enough to be incentive eligible
+				Fee:             fee,
 				Sender:          guy,
 				VotePK:          [32]byte{byte(i + 1)},
 				SelectionPK:     [32]byte{byte(i + 1)},
@@ -875,7 +947,7 @@ func TestAbsenteeChallenges(t *testing.T) {
 			})
 			acct := lookup(t, dl.generator, guy)
 			require.Equal(t, basics.Online, acct.Status)
-			require.Equal(t, ver >= checkingBegins, acct.IncentiveEligible, guy)
+			require.Equal(t, ver >= checkingBegins && guy != cheapguy, acct.IncentiveEligible, guy)
 		}
 
 		for vb := dl.fullBlock(); vb.Block().Round() < 999; vb = dl.fullBlock() {
@@ -923,9 +995,10 @@ func TestAbsenteeChallenges(t *testing.T) {
 			// badguy and regguy will both be suspended in 1201
 			require.Contains(t, vb.Block().AbsentParticipationAccounts, badguy)
 		}
+		require.Equal(t, suspendIneligible, slices.Contains(vb.Block().AbsentParticipationAccounts, cheapguy))
 
 		// propguy & regguy still online, badguy suspended (depending on consensus version)
-		for _, guy := range []basics.Address{propguy, regguy, badguy} {
+		for _, guy := range []basics.Address{propguy, regguy, badguy, cheapguy} {
 			acct := lookup(t, dl.generator, guy)
 			switch guy {
 			case propguy, regguy:
@@ -935,6 +1008,9 @@ func TestAbsenteeChallenges(t *testing.T) {
 			case badguy:
 				// if checking, badguy fails
 				require.Equal(t, ver >= checkingBegins, basics.Offline == acct.Status)
+				require.False(t, acct.IncentiveEligible)
+			case cheapguy:
+				require.Equal(t, suspendIneligible, basics.Offline == acct.Status)
 				require.False(t, acct.IncentiveEligible)
 			}
 			// whether suspended or online, all still have VoteID
@@ -952,6 +1028,94 @@ func TestAbsenteeChallenges(t *testing.T) {
 				require.False(t, acct.IncentiveEligible)
 			}
 		}
+	})
+}
+
+// TestSuspendIneligible checks that an online account that is not
+// IncentiveEligible is suspended for absenteeism, and has its LastHeartbeat
+// advanced when its balance doubles, only with Payouts.SuspendIneligible.
+func TestSuspendIneligible(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genBalances, addrs, _ := ledgertesting.NewTestGenesis(func(cfg *ledgertesting.GenesisCfg) {
+		cfg.OnlineCount = 2
+	}, ledgertesting.TurnOffRewards)
+	payoutsBegin := 40
+
+	ledgertesting.TestConsensusRange(t, payoutsBegin, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, genBalances, cv, cfg)
+		defer dl.Close()
+
+		suspendIneligible := config.Consensus[cv].Payouts.SuspendIneligible
+		const lookback = 320 // keyreg puts LastHeartbeat 320 rounds into the future
+
+		// Neither keyreg pays Payouts.GoOnlineFee, so neither account
+		// becomes IncentiveEligible.
+		goOnline := txntest.Txn{
+			Type:            "keyreg",
+			VotePK:          [32]byte{1},
+			SelectionPK:     [32]byte{1},
+			VoteKeyDilution: 1,
+			StateProofPK:    merklesignature.Commitment{1},
+		}
+
+		// absentee joins the two online genesis accounts with an equal
+		// balance, so it is expected to propose every third round.
+		absentee := addrs[2]
+		absenteeKR := goOnline
+		absenteeKR.Sender = absentee
+		absenteeOn := dl.fullBlock(&absenteeKR).Block().Round()
+		acct := lookup(t, dl.generator, absentee)
+		require.Equal(t, basics.Online, acct.Status)
+		require.False(t, acct.IncentiveEligible)
+		require.Equal(t, absenteeOn+lookback, acct.LastHeartbeat)
+
+		// small has too little stake to be considered absent during this test.
+		small := basics.Address{0x01, 0x02}
+		dl.txns(&txntest.Txn{Type: "pay", Sender: addrs[3], Receiver: small, Amount: 10_000_000})
+		smallKR := goOnline
+		smallKR.Sender = small
+		smallOn := dl.fullBlock(&smallKR).Block().Round()
+		acct = lookup(t, dl.generator, small)
+		require.Equal(t, basics.Online, acct.Status)
+		require.False(t, acct.IncentiveEligible)
+		require.Equal(t, smallOn+lookback, acct.LastHeartbeat)
+
+		// A payment that more than doubles small's balance.
+		doubled := dl.fullBlock(&txntest.Txn{Type: "pay", Sender: addrs[3], Receiver: small, Amount: 20_000_000}).Block().Round()
+		require.Greater(t, doubled, smallOn)
+		expected := smallOn + lookback
+		if suspendIneligible {
+			expected = doubled + lookback
+		}
+		require.Equal(t, expected, lookup(t, dl.generator, small).LastHeartbeat)
+
+		// absentee never proposes. With a third of online stake, it is absent
+		// 60 rounds after its LastHeartbeat.
+		var suspended basics.Round
+		for rnd := doubled; rnd < absenteeOn+lookback+100; {
+			vb := dl.fullBlock()
+			rnd = vb.Block().Round()
+			if slices.Contains(vb.Block().AbsentParticipationAccounts, absentee) {
+				require.Zero(t, suspended)
+				require.Len(t, vb.Block().AbsentParticipationAccounts, 1)
+				suspended = rnd
+			} else {
+				require.Empty(t, vb.Block().AbsentParticipationAccounts)
+			}
+		}
+
+		acct = lookup(t, dl.generator, absentee)
+		require.False(t, acct.VoteID.IsEmpty())
+		if suspendIneligible {
+			require.Greater(t, suspended, absenteeOn+lookback+50)
+			require.Equal(t, basics.Offline, acct.Status)
+		} else {
+			require.Zero(t, suspended)
+			require.Equal(t, basics.Online, acct.Status)
+		}
+		require.Equal(t, basics.Online, lookup(t, dl.generator, small).Status)
 	})
 }
 
@@ -1327,6 +1491,37 @@ bad: err
 		check.ApplicationArgs = [][]byte{stateBytes, {0}, {0}}
 		dl.fullBlock(&check)
 	})
+}
+
+func TestSpecialAddressRekey(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genesis, addrs, keys := ledgertesting.GenesisWithProto(4, protocol.ConsensusFuture)
+	genesis.Block.FeeSink, genesis.Block.RewardsPool = addrs[0], addrs[1]
+	l, err := OpenLedger(logging.TestingLog(t), t.Name(), true, genesis, config.GetDefaultLocal())
+	require.NoError(t, err)
+	defer l.Close()
+
+	eval := nextBlock(t, l)
+	for i, target := range []basics.Address{genesis.Block.FeeSink, genesis.Block.RewardsPool} {
+		// Rekey an ordinary account to the special address, then have it authorize the rekey back.
+		sender := addrs[i+2]
+		tx := transactions.Transaction{Type: protocol.PaymentTx, Header: transactions.Header{
+			Sender: sender, Fee: minFee, FirstValid: 1, LastValid: 1, GenesisHash: l.GenesisHash(),
+		}}
+		tx.Receiver = sender
+		tx.RekeyTo = target
+		require.NoError(t, eval.TransactionGroup(tx.Sign(keys[i+2]).WithAD()))
+		tx.RekeyTo = sender
+		require.NoError(t, eval.TransactionGroup(tx.Sign(keys[i]).WithAD()))
+	}
+	ub, err := eval.GenerateBlock(nil)
+	require.NoError(t, err)
+	pool := execpool.MakeBacklog(nil, 0, execpool.LowPriority, nil)
+	defer pool.Shutdown()
+	_, err = l.Validate(context.Background(), ub.FinishBlock(committee.Seed{}, addrs[2], false), pool)
+	require.NoError(t, err)
 }
 
 func TestRekeying(t *testing.T) {

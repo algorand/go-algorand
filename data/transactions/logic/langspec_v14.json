@@ -213,7 +213,7 @@
           "Version": 7
         }
       ],
-      "DocCost": "Secp256k1=1700; Secp256r1=2210",
+      "DocCost": "Secp256k1=1700; Secp256r1=2450",
       "Doc": "for (data A, signature B, C and pubkey D, E) verify the signature of the data against the pubkey =\u003e {0 or 1}",
       "DocExtra": "The 32 byte Y-component of a public key is the last element on the stack, preceded by X-component of a pubkey, preceded by S and R components of a signature, preceded by the data that is fifth element on the stack. All values are big-endian encoded. The signed data must be 32 bytes long, and signatures in lower-S form are only accepted.",
       "ImmediateNote": [
@@ -259,7 +259,7 @@
           "Version": 7
         }
       ],
-      "DocCost": "Secp256k1=650; Secp256r1=2400",
+      "DocCost": "Secp256k1=210; Secp256r1=270",
       "Doc": "decompress pubkey A into components X, Y",
       "DocExtra": "The 33 byte public key in a compressed form to be decompressed into X and Y (top) components. All values are big-endian encoded.",
       "ImmediateNote": [
