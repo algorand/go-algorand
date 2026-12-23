@@ -37,7 +37,8 @@ const (
 	maxHybridSignatureSize = 48 * 1024
 )
 
-// HybridPolicy's canonical MessagePack encoding is the hs public key.
+// HybridPolicy defines the members and threshold for a hybrid signature.
+// Its canonical MessagePack encoding is the hs public key.
 // Members must have strictly increasing raw addresses. Proofs follow that order.
 type HybridPolicy struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
