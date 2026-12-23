@@ -518,13 +518,7 @@ func NewSigEvalParams(txgroup []transactions.SignedTxn, proto *config.ConsensusP
 
 // NewAppEvalParams creates an EvalParams to use while evaluating a top-level txgroup.
 func NewAppEvalParams(txgroup []transactions.SignedTxnWithAD, proto *config.ConsensusParams, specials *transactions.SpecialAddresses) (*EvalParams, error) {
-	return NewAppEvalParamsWithPlans(txgroup, proto, specials, nil)
-}
-
-// NewAppEvalParamsWithPlans includes planned hybrid approvals in the fee credit
-// and rounding residue available to simulated applications.
-func NewAppEvalParamsWithPlans(txgroup []transactions.SignedTxnWithAD, proto *config.ConsensusParams, specials *transactions.SpecialAddresses, plans map[int]*transactions.HybridPlan) (*EvalParams, error) {
-	usage, paid, err := transactions.SummarizeFeesWithPlans(txgroup, *proto, plans)
+	usage, paid, err := transactions.SummarizeFees(txgroup, *proto)
 	if err != nil {
 		return nil, err
 	}

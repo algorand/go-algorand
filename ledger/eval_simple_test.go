@@ -38,6 +38,7 @@ import (
 	"github.com/algorand/go-algorand/data/committee"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
+	"github.com/algorand/go-algorand/data/transactions/verify"
 	"github.com/algorand/go-algorand/data/txntest"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
 	ledgertesting "github.com/algorand/go-algorand/ledger/testing"
@@ -1687,7 +1688,8 @@ func TestHybridBlock(t *testing.T) {
 		slots[n-1].Signature = nil
 		proof.Signature, err = transactions.EncodeHybridProof(slots)
 		require.NoError(t, err)
-		require.ErrorContains(t, eval.TransactionGroup(txn.WithAD()), "signature is empty")
+		_, err = verify.TxnGroup([]transactions.SignedTxn{txn}, &block.BlockHeader, nil, l)
+		require.ErrorContains(t, err, "signature is empty")
 	}
 	require.NoError(t, eval.TransactionGroup(direct.WithAD()))
 	require.NoError(t, eval.TransactionGroup(delegated.WithAD()))

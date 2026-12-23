@@ -397,11 +397,13 @@ func TestHybridMemberSchemes(t *testing.T) {
 			pending := slot
 			pending.Signature = nil
 			unsigned := makeTestHybrid(t, policy, []SaltedKeySig{pending})
-			cost, planned, err := unsigned.CheckHybridPlan(proto, f.txn)
+			_, cost, err = unsigned.checkHybrid(proto)
+			require.NoError(t, err)
+			planned, err := unsigned.CheckHybridPlan(proto, f.txn)
 			require.NoError(t, err)
 			require.True(t, planned)
 			require.Equal(t, quote, cost)
-			_, _, err = unsigned.CheckHybridPlan(disabled, f.txn)
+			_, err = unsigned.CheckHybridPlan(disabled, f.txn)
 			require.ErrorIs(t, err, ErrSigSchemeNotEnabled)
 
 			// A Falcon signature keeps the same cost at its maximum length.
@@ -413,7 +415,7 @@ func TestHybridMemberSchemes(t *testing.T) {
 				require.Equal(t, quote, cost)
 			}
 			proto.MaxHybridBytes--
-			_, _, err = unsigned.CheckHybridPlan(proto, f.txn)
+			_, err = unsigned.CheckHybridPlan(proto, f.txn)
 			require.ErrorContains(t, err, "logical bytes")
 			_, err = HybridPlanCost(proto, hs.PublicKey, plan)
 			require.Error(t, err)
@@ -458,7 +460,6 @@ func TestHybridInvalidSelection(t *testing.T) {
 	for _, bad := range []SaltedKeySig{
 		{Salt: 1},
 		{Scheme: ed.Scheme},
-		{Scheme: ed.Scheme, PublicKey: ed.PublicKey},
 		{Scheme: ed.Scheme, PublicKey: ed.PublicKey[:31], Signature: ed.Signature},
 		{Scheme: ed.Scheme, PublicKey: make([]byte, 33), Signature: ed.Signature},
 		{Scheme: ed.Scheme, PublicKey: ed.PublicKey, Signature: ed.Signature[:63]},
@@ -690,7 +691,9 @@ func TestHybridPlan(t *testing.T) {
 	hs := makeTestHybrid(t, policy, []SaltedKeySig{ed.sksig, {}, pending})
 	quote, err := HybridPlanCost(proto, hs.PublicKey, []protocol.SigScheme{ed.sksig.Scheme, {}, pending.Scheme})
 	require.NoError(t, err)
-	cost, planned, err := hs.CheckHybridPlan(proto, msg)
+	planned, err := hs.CheckHybridPlan(proto, msg)
+	require.NoError(t, err)
+	_, cost, err := hs.checkHybrid(proto)
 	require.NoError(t, err)
 	require.True(t, planned)
 	require.Equal(t, quote, cost)
@@ -700,10 +703,9 @@ func TestHybridPlan(t *testing.T) {
 	reject := func(p SaltedKeySig, want string) {
 		t.Helper()
 		msg.hashes = 0
-		cost, planned, err := p.CheckHybridPlan(proto, msg)
+		planned, err := p.CheckHybridPlan(proto, msg)
 		require.ErrorContains(t, err, want)
 		require.False(t, planned)
-		require.Zero(t, cost)
 		require.Zero(t, msg.hashes)
 	}
 	proto = config.Consensus[protocol.ConsensusV43]
@@ -736,11 +738,11 @@ func TestHybridPlan(t *testing.T) {
 		reject(makeTestHybrid(t, policy, []SaltedKeySig{ed.sksig, falcon, invalid}), "slot 2")
 	}
 	bad = makeTestHybrid(t, policy, []SaltedKeySig{{}, falcon, ed2.sksig})
-	_, planned, err = bad.CheckHybridPlan(proto, msg)
+	planned, err = bad.CheckHybridPlan(proto, msg)
 	require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
 	require.False(t, planned)
 	bad = makeTestHybrid(t, policy, []SaltedKeySig{{}, f1.sksig, pending})
-	_, planned, err = bad.CheckHybridPlan(proto, msg)
+	planned, err = bad.CheckHybridPlan(proto, msg)
 	require.ErrorIs(t, err, crypto.ErrSigInvalid)
 	require.False(t, planned)
 }

@@ -176,8 +176,9 @@ func canUseDelegatedSKsig(txn *transactions.SignedTxn) bool {
 		txn.Lsig.Msig.Blank() && txn.Lsig.LMsig.Blank()
 }
 
-// checkHybridPlan leaves complete proofs and conflicting authorizations to the group verifier.
-func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) (*transactions.HybridPlan, error) {
+// checkHybridPlan returns the policy root of an incomplete hs proof, or zero for
+// complete proofs and conflicting authorizations, which are left to the group verifier.
+func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) (basics.Address, error) {
 	var sig transactions.SaltedKeySig
 	switch {
 	case txn.SKsig.Scheme == protocol.SigSchemeHybrid && canUseDirectSKsig(txn):
@@ -185,7 +186,7 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 	case txn.Lsig.SKsig.Scheme == protocol.SigSchemeHybrid && canUseDelegatedSKsig(txn):
 		sig = txn.Lsig.SKsig
 	default:
-		return nil, nil
+		return basics.Address{}, nil
 	}
 
 	root := sig.Address()
@@ -194,11 +195,11 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 		// FixSigners may correct AuthAddr, but the delegation commits to this root.
 		message = logic.SKsigDelegatedProgram{Addr: root, Program: txn.Lsig.Logic}
 	}
-	cost, planned, err := sig.CheckHybridPlan(proto, message)
+	planned, err := sig.CheckHybridPlan(proto, message)
 	if err != nil || !planned {
-		return nil, err
+		return basics.Address{}, err
 	}
-	return &transactions.HybridPlan{Root: root, Cost: cost}, nil
+	return root, nil
 }
 
 func txnNeedsSyntheticSignature(txn transactions.SignedTxn) bool {
@@ -219,7 +220,7 @@ var proxySigner = crypto.PrivateKey{
 // check verifies that the transaction is well-formed and has valid or missing signatures.
 // An invalid transaction group error is returned if the transaction is not well-formed or there are invalid signatures.
 // To make things easier, we support submitting unsigned transactions and will respond whether signatures are missing.
-func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.SignedTxnWithAD, tracer logic.EvalTracer, overrides ResultEvalOverrides, plans map[int]*transactions.HybridPlan) error {
+func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.SignedTxnWithAD, tracer logic.EvalTracer, overrides ResultEvalOverrides, hybridRoots map[int]basics.Address) error {
 	proxySignerSecrets, err := crypto.SecretKeyToSignatureSecrets(proxySigner)
 	if err != nil {
 		return err
@@ -240,7 +241,7 @@ func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.Sig
 		}
 
 		switch {
-		case plans[i] != nil:
+		case !hybridRoots[i].IsZero():
 			// Leave an invalid explicit AuthAddr for the verifier to reject.
 			if !overrides.FixSigners && proto.EnforceAuthAddrSenderDiff && !stxn.AuthAddr.IsZero() && stxn.AuthAddr == stxn.Txn.Sender {
 				continue
@@ -277,11 +278,11 @@ func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.Sig
 	return err
 }
 
-func validateFixedSigners(proto config.ConsensusParams, txgroup []transactions.SignedTxnWithAD, plans map[int]*transactions.HybridPlan) (int, error) {
+func validateFixedSigners(proto config.ConsensusParams, txgroup []transactions.SignedTxnWithAD, hybridRoots map[int]basics.Address) (int, error) {
 	for i, stxnad := range txgroup {
 		stxn := stxnad.SignedTxn
-		if plan := plans[i]; plan != nil && plan.Root != stxn.Authorizer() {
-			return i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", plan.Root, stxn.Authorizer())
+		if root := hybridRoots[i]; !root.IsZero() && root != stxn.Authorizer() {
+			return i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", root, stxn.Authorizer())
 		}
 		if isPlaceholderSaltedKeySig(stxn) && len(stxn.SKsig.PublicKey) != 0 {
 			if err := validatePlaceholderSaltedKeySig(proto, stxn.SKsig, stxn.Authorizer(), false); err != nil {
@@ -297,7 +298,7 @@ func validateFixedSigners(proto config.ConsensusParams, txgroup []transactions.S
 	return -1, nil
 }
 
-func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.SignedTxnWithAD, tracer logic.EvalTracer, plans map[int]*transactions.HybridPlan) (*ledgercore.ValidatedBlock, error) {
+func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.SignedTxnWithAD, tracer logic.EvalTracer) (*ledgercore.ValidatedBlock, error) {
 	// s.ledger has 'StartEvaluator' because *data.Ledger is embedded in the simulatorLedger
 	// and data.Ledger embeds *ledger.Ledger
 	eval, err := s.ledger.StartEvaluator(hdr, len(group), 0, tracer)
@@ -305,7 +306,7 @@ func (s Simulator) evaluate(hdr bookkeeping.BlockHeader, group []transactions.Si
 		return nil, err
 	}
 
-	err = eval.SimulateTransactionGroup(group, plans)
+	err = eval.TransactionGroup(group...)
 	if err != nil {
 		return nil, EvalFailureError{SimulatorError{err}}
 	}
@@ -332,27 +333,25 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 		return nil, EvalFailureError{SimulatorError{err}}
 	}
 
-	var plans map[int]*transactions.HybridPlan
+	// The policy root of each incomplete hs proof, by group index.
+	hybridRoots := make(map[int]basics.Address)
 	if overrides.AllowEmptySignatures {
 		for i := range txgroup {
 			stxn := &txgroup[i].SignedTxn
-			plan, err := checkHybridPlan(proto, stxn)
+			root, err := checkHybridPlan(proto, stxn)
 			if err != nil {
 				return failAt(i, err)
 			}
-			if plan == nil {
+			if root.IsZero() {
 				continue
 			}
-			if !overrides.FixSigners && plan.Root != stxn.Authorizer() {
-				return failAt(i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", plan.Root, stxn.Authorizer()))
+			if !overrides.FixSigners && root != stxn.Authorizer() {
+				return failAt(i, fmt.Errorf("hs authorizer mismatch: derived %s, expected %s", root, stxn.Authorizer()))
 			}
-			if plans == nil {
-				plans = make(map[int]*transactions.HybridPlan)
-			}
-			plans[i] = plan
+			hybridRoots[i] = root
 		}
 		if et != nil {
-			et.hybridPlans = plans
+			et.hybridRoots = hybridRoots
 		}
 	}
 
@@ -361,7 +360,7 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 		for i := range txgroup {
 			stxn := &txgroup[i].SignedTxn
 			sender := stxn.Txn.Sender
-			if plans[i] != nil || txnNeedsSyntheticSignature(*stxn) {
+			if !hybridRoots[i].IsZero() || txnNeedsSyntheticSignature(*stxn) {
 				authAddr, ok := staticRekeys[sender]
 				if !ok {
 					data, _, _, err := s.ledger.LookupAccount(s.ledger.start, sender)
@@ -389,7 +388,7 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 	}
 
 	// check that the transaction is well-formed and mark whether signatures are missing
-	if err := s.check(hdr, txgroup, tracer, overrides, plans); err != nil {
+	if err := s.check(hdr, txgroup, tracer, overrides, hybridRoots); err != nil {
 		return nil, err
 	}
 
@@ -404,13 +403,13 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 		}
 	}
 
-	vb, err := s.evaluate(hdr, txgroup, tracer, plans)
+	vb, err := s.evaluate(hdr, txgroup, tracer)
 	if err != nil {
 		return vb, err
 	}
 	// An application may have changed the authorizer of a later transaction.
 	if overrides.FixSigners {
-		if i, err := validateFixedSigners(proto, txgroup, plans); err != nil {
+		if i, err := validateFixedSigners(proto, txgroup, hybridRoots); err != nil {
 			return failAt(i, err)
 		}
 	}
@@ -487,7 +486,7 @@ func (s Simulator) Simulate(simulateRequest Request) (Result, error) {
 		}
 	}
 
-	populateFeeUsage(simulatorTracer.result, config.Consensus[nextBlock.CurrentProtocol], simulatorTracer.hybridPlans)
+	populateFeeUsage(simulatorTracer.result, config.Consensus[nextBlock.CurrentProtocol])
 
 	if simulatorTracer.result.TxnGroups[0].UnnamedResourcesAccessed != nil {
 		// Remove private fields for easier test comparison

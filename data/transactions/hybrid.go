@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/algorand/msgp/msgp"
 
@@ -222,18 +223,21 @@ func HybridPlanCost(proto config.ConsensusParams, pk []byte, schemes []protocol.
 }
 
 type hybridSelection struct {
-	policy  HybridPolicy
-	slots   []SaltedKeySig
-	missing bool
+	policy HybridPolicy
+	slots  []SaltedKeySig
 }
 
-// checkHybrid checks the selection and computes its cost. Verification
-// must still check proof canonicality, address bindings and signatures.
+// pendingSlot returns the first selected slot without a signature, or -1.
+func (selection hybridSelection) pendingSlot() int {
+	return slices.IndexFunc(selection.slots, func(slot SaltedKeySig) bool {
+		return !slot.Blank() && len(slot.Signature) == 0
+	})
+}
+
+// checkHybrid checks the selection and computes its cost, which is the same
+// before and after signing. Verification must still refuse missing signatures
+// and check proof canonicality, address bindings and signatures.
 func (p SaltedKeySig) checkHybrid(proto config.ConsensusParams) (hybridSelection, SigCost, error) {
-	return p.checkHybridSelection(proto, false)
-}
-
-func (p SaltedKeySig) checkHybridSelection(proto config.ConsensusParams, allowMissing bool) (hybridSelection, SigCost, error) {
 	policy, err := checkHybridPolicy(proto, p.PublicKey)
 	if err != nil {
 		return hybridSelection{}, SigCost{}, err
@@ -243,7 +247,6 @@ func (p SaltedKeySig) checkHybridSelection(proto config.ConsensusParams, allowMi
 		return hybridSelection{}, SigCost{}, err
 	}
 	var schemes [maxHybridMembers]protocol.SigScheme
-	var missing bool
 	for i, slot := range slots {
 		if slot.Blank() {
 			continue
@@ -257,10 +260,6 @@ func (p SaltedKeySig) checkHybridSelection(proto config.ConsensusParams, allowMi
 		}
 		schemes[i] = slot.Scheme
 		if len(slot.Signature) == 0 {
-			if !allowMissing {
-				return hybridSelection{}, SigCost{}, fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
-			}
-			missing = true
 			continue
 		}
 		maxSig := s.maxSignatureSize()
@@ -272,7 +271,7 @@ func (p SaltedKeySig) checkHybridSelection(proto config.ConsensusParams, allowMi
 	if err != nil {
 		return hybridSelection{}, SigCost{}, err
 	}
-	return hybridSelection{policy, slots, missing}, cost, nil
+	return hybridSelection{policy, slots}, cost, nil
 }
 
 // Both callers supply one scheme per member of a checked policy.
@@ -307,6 +306,9 @@ func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.
 	if err != nil {
 		return err
 	}
+	if i := selection.pendingSlot(); i >= 0 {
+		return fmt.Errorf("hs slot %d: %w", i, errSaltedKeySigEmpty)
+	}
 	if err := checkHybridEncoding(p.Signature, selection.slots); err != nil {
 		return err
 	}
@@ -316,31 +318,32 @@ func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.
 	return selection.verifyMembers(message, batch)
 }
 
-// CheckHybridPlan returns the cost of an incomplete hs proof for simulation
+// CheckHybridPlan reports whether p is an incomplete hs proof, for simulation,
 // after binding every selected key and verifying all supplied signatures.
 // If planned is false and err is nil, the caller must verify the complete proof
 // normally. For a plan the simulator must match p.Address() to the final authorizer.
-func (p SaltedKeySig) CheckHybridPlan(proto config.ConsensusParams, message crypto.Hashable) (cost SigCost, planned bool, err error) {
+func (p SaltedKeySig) CheckHybridPlan(proto config.ConsensusParams, message crypto.Hashable) (planned bool, err error) {
 	if p.Scheme != protocol.SigSchemeHybrid {
-		return SigCost{}, false, ErrSigSchemeNotSupported
+		return false, ErrSigSchemeNotSupported
 	}
-	selection, cost, err := p.checkHybridSelection(proto, true)
-	if err != nil || !selection.missing {
-		return SigCost{}, false, err
+	selection, _, err := p.checkHybrid(proto)
+	if err != nil || selection.pendingSlot() < 0 {
+		return false, err
 	}
 	if err := checkHybridEncoding(p.Signature, selection.slots); err != nil {
-		return SigCost{}, false, err
+		return false, err
 	}
 	batch := crypto.MakeBatchVerifier()
 	if err := selection.verifyMembers(message, batch); err != nil {
-		return SigCost{}, false, err
+		return false, err
 	}
 	if err := batch.Verify(); err != nil {
-		return SigCost{}, false, err
+		return false, err
 	}
-	return cost, true, nil
+	return true, nil
 }
 
+// verifyMembers skips missing signatures, which verifyHybrid refuses first.
 func (selection hybridSelection) verifyMembers(message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	// Bind every selected key before verifying or enqueueing any signature.
 	for i, slot := range selection.slots {
@@ -353,7 +356,7 @@ func (selection hybridSelection) verifyMembers(message crypto.Hashable, batch cr
 		}
 	}
 	for i, slot := range selection.slots {
-		if slot.Blank() || (selection.missing && len(slot.Signature) == 0) {
+		if len(slot.Signature) == 0 {
 			continue
 		}
 		verifier := sigSchemes[slot.Scheme].verifier

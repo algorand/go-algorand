@@ -55,7 +55,7 @@ func TestCheckHybridPlan(t *testing.T) {
 	require.NoError(t, err)
 	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: 7, PublicKey: pk}
 	root := hs.Address()
-	want := &transactions.HybridPlan{Root: root, Cost: transactions.SigCost{Bytes: 310, OpBudget: 3444}}
+	price := transactions.SigCostFeeContribution(proto, transactions.SigCost{Bytes: 310, OpBudget: 3444})
 	for _, delegated := range []bool{false, true} {
 		// The sender is rekeyed to root, but FixSigners has not run yet.
 		txn := txntest.Txn{Type: protocol.PaymentTx, Sender: basics.Address{1}, Receiver: basics.Address{2}}.SignedTxn()
@@ -72,22 +72,21 @@ func TestCheckHybridPlan(t *testing.T) {
 			k := keys[i]
 			slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey}
 		}
-		check := func(expected *transactions.HybridPlan) {
+		check := func(expected basics.Address) {
 			t.Helper()
 			proof.Signature, err = transactions.EncodeHybridProof(slots)
 			require.NoError(t, err)
-			plan, planErr := checkHybridPlan(proto, &txn)
+			got, planErr := checkHybridPlan(proto, &txn)
 			require.NoError(t, planErr)
-			require.Equal(t, expected, plan)
+			require.Equal(t, expected, got)
 		}
-		check(want)
+		check(root)
 		slots[0].Signature, err = keys[0].Signer.Sign(message)
 		require.NoError(t, err)
-		check(want)
-		_, err = txn.FeeFactor(proto)
-		require.ErrorContains(t, err, "signature is empty")
-		_, _, err = transactions.SummarizeFees([]transactions.SignedTxnWithAD{txn.WithAD()}, proto)
-		require.ErrorContains(t, err, "signature is empty")
+		check(root)
+		usage, _, err := transactions.SummarizeFees([]transactions.SignedTxnWithAD{txn.WithAD()}, proto)
+		require.NoError(t, err)
+		require.Equal(t, 1e6+price, usage)
 
 		changed := txn
 		if delegated {
@@ -95,18 +94,18 @@ func TestCheckHybridPlan(t *testing.T) {
 		} else {
 			changed.Txn.Amount.Raw++
 		}
-		plan, err := checkHybridPlan(proto, &changed)
+		got, err := checkHybridPlan(proto, &changed)
 		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
-		require.Nil(t, plan)
+		require.Zero(t, got)
 
 		conflict := txn
 		conflict.Sig[0] = 1
-		plan, err = checkHybridPlan(proto, &conflict)
+		got, err = checkHybridPlan(proto, &conflict)
 		require.NoError(t, err)
-		require.Nil(t, plan)
+		require.Zero(t, got)
 		slots[2].Signature, err = keys[2].Signer.Sign(message)
 		require.NoError(t, err)
-		check(nil)
+		check(basics.Address{})
 	}
 }
 

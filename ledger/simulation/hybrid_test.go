@@ -136,7 +136,7 @@ func TestHybridFees(t *testing.T) {
 		require.Contains(t, result.FailureMessage, "fees is less than")
 		require.Equal(t, basics.Micros(1_206_400), result.GroupUsage)
 
-		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1, 1), sign(transactions.Transaction{}, 2, 1)} {
+		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1, 1)} {
 			*proof = invalid
 			result = simulate(true, stxn)
 			require.NotEmpty(t, result.FailureMessage)
@@ -146,11 +146,20 @@ func TestHybridFees(t *testing.T) {
 			require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
 		}
 
+		// A bad approval or authorizer does not change the price of the selection.
+		*proof = sign(transactions.Transaction{}, 2, 1)
+		result = simulate(true, stxn)
+		require.NotEmpty(t, result.FailureMessage)
+		require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
+		require.Equal(t, basics.Micros(1_110_700), result.GroupUsage)
+		require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
+
 		*proof = sign(msg, 2, 1)
 		stxn.AuthAddr = sponsor.Addr
 		result = simulate(true, stxn)
 		require.Contains(t, result.FailureMessage, "authorizer mismatch")
 		require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
+		require.Equal(t, basics.Micros(1_110_700), result.GroupUsage)
 		require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
 
 		stxn.AuthAddr = root

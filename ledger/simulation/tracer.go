@@ -100,7 +100,7 @@ type evalTracer struct {
 	scratchSlots []int
 
 	groups      [][]transactions.SignedTxnWithAD
-	hybridPlans map[int]*transactions.HybridPlan
+	hybridRoots map[int]basics.Address
 }
 
 func makeEvalTracer(lastRound basics.Round, group []transactions.SignedTxnWithAD, request Request, developerAPI bool) (*evalTracer, error) {
@@ -555,7 +555,7 @@ func (tracer *evalTracer) AfterProgram(cx *logic.EvalContext, pass bool, evalErr
 			}
 
 			// Fix the current auth addr if this txn doesn't have a signature
-			if tracer.hybridPlans[i] != nil || txnNeedsSyntheticSignature(stxn.SignedTxn) {
+			if !tracer.hybridRoots[i].IsZero() || txnNeedsSyntheticSignature(stxn.SignedTxn) {
 				stxn.AuthAddr = knownAuthAddrs[sender]
 				if stxn.AuthAddr == sender {
 					stxn.AuthAddr = basics.Address{}
