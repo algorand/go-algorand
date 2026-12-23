@@ -334,6 +334,7 @@ func (f *hybridFile) describe(proof hybridProof) string {
 
 // Partial proofs can fall short of the threshold or need pruning. Check
 // each approval against its own slot without requiring a spendable proof.
+// A planned slot names its member's key but has no signature to verify yet.
 func (f *hybridFile) checkApprovals() error {
 	proto := config.Consensus[hybridProtocol()]
 	for _, proof := range f.proofs {
@@ -344,7 +345,14 @@ func (f *hybridFile) checkApprovals() error {
 			if _, ok := transactions.SigSchemeCost(proto, slot.Scheme); !ok {
 				return fmt.Errorf("proof %d slot %d: %w", proof.txn, i, transactions.ErrSigSchemeNotSupported)
 			}
-			if err := slot.Verify(proto, proof.message, f.account.policy.Members[i].Address); err != nil {
+			member := f.account.policy.Members[i].Address
+			var err error
+			if len(slot.Signature) == 0 {
+				err = slot.ValidateEnvelope(proto, member)
+			} else {
+				err = slot.Verify(proto, proof.message, member)
+			}
+			if err != nil {
 				return fmt.Errorf("proof %d slot %d: %w", proof.txn, i, err)
 			}
 		}
@@ -385,7 +393,7 @@ func runHybridSign(opts hybridSignOptions) error {
 	}
 	var report strings.Builder
 	for _, proof := range f.proofs {
-		if !proof.slots[i].Blank() {
+		if len(proof.slots[i].Signature) > 0 {
 			return fmt.Errorf("slot %d already signed", i)
 		}
 		report.WriteString(f.describe(proof))
@@ -443,10 +451,11 @@ func runHybridMerge(files []string, program bool, policy, outfile string) error 
 		for i, proof := range f.proofs {
 			dst := merged.proofs[i].slots
 			for j, slot := range proof.slots {
-				if slot.Blank() {
+				// Without a signature a slot can only fill a blank one.
+				if len(slot.Signature) == 0 && !dst[j].Blank() {
 					continue
 				}
-				if !dst[j].Blank() && !dst[j].Equal(slot) {
+				if len(dst[j].Signature) > 0 && !dst[j].Equal(slot) {
 					return fmt.Errorf("%s: conflicting approval at proof %d slot %d", name, proof.txn, j)
 				}
 				dst[j] = slot

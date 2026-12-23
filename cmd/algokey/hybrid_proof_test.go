@@ -237,6 +237,112 @@ func TestHybridProofWorkflow(t *testing.T) {
 	}
 }
 
+func TestHybridPlannedSlots(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, kind := range []string{"direct", "delegated"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			addr, signers := hybridSigners(t, dir)
+			a, c := signers[0], signers[2]
+			program := kind == "delegated"
+			input := filepath.Join(dir, "input")
+			tx := saltedTestTxn(addr)
+			if program {
+				require.NoError(t, os.WriteFile(input, []byte{6, 0x81, 1}, 0600))
+				a.program, c.program = input, input
+			} else {
+				require.NoError(t, os.WriteFile(input, protocol.Encode(&tx), 0600))
+				a.txfile, c.txfile = input, input
+			}
+			require.NoError(t, runHybridSign(a))
+			require.NoError(t, runHybridSign(c))
+			full, out := filepath.Join(dir, "full"), filepath.Join(dir, "out")
+			require.NoError(t, runHybridMerge([]string{a.outfile, c.outfile}, program, "", full))
+
+			// Rewrite the slots of the complete proof.
+			change := func(name string, edit func(slots []transactions.SaltedKeySig)) string {
+				t.Helper()
+				var stxn transactions.SignedTxn
+				hs := &stxn.SKsig
+				if program {
+					hs = &stxn.Lsig.SKsig
+					require.NoError(t, protocol.Decode(hybridBytes(t, full), &stxn.Lsig))
+				} else {
+					require.NoError(t, protocol.Decode(hybridBytes(t, full), &stxn))
+				}
+				slots, err := transactions.DecodeHybridProof(hs.Signature, 3)
+				require.NoError(t, err)
+				edit(slots)
+				hs.Signature, err = transactions.EncodeHybridProof(slots)
+				require.NoError(t, err)
+				data := protocol.Encode(&stxn)
+				if program {
+					data = protocol.Encode(&stxn.Lsig)
+				}
+				name = filepath.Join(dir, name)
+				require.NoError(t, os.WriteFile(name, data, 0600))
+				return name
+			}
+			// A has signed and C is planned, then neither has signed.
+			partial := change("partial", func(slots []transactions.SaltedKeySig) { slots[2].Signature = nil })
+			unsigned := change("unsigned", func(slots []transactions.SaltedKeySig) {
+				slots[0].Signature, slots[2].Signature = nil, nil
+			})
+
+			sign := func(s hybridSignOptions, input, outfile string) error {
+				s.txfile, s.program, s.lsig = input, "", ""
+				if program {
+					s.txfile, s.lsig = "", input
+				}
+				s.outfile = outfile
+				return runHybridSign(s)
+			}
+			first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+			require.NoError(t, sign(a, unsigned, first))
+			require.Equal(t, hybridBytes(t, partial), hybridBytes(t, first))
+			require.NoError(t, sign(c, first, second))
+			require.Equal(t, hybridBytes(t, full), hybridBytes(t, second))
+			require.ErrorContains(t, sign(a, partial, out), "slot 0 already signed")
+
+			for i, tc := range []struct {
+				files []string
+				want  string
+			}{
+				{[]string{partial, c.outfile}, full},
+				{[]string{c.outfile, partial}, full},
+				{[]string{unsigned, a.outfile, c.outfile}, full},
+				{[]string{full, unsigned}, full},
+				{[]string{a.outfile, unsigned}, partial},
+				{[]string{unsigned, a.outfile}, partial},
+				{[]string{unsigned, unsigned}, unsigned},
+			} {
+				merged := filepath.Join(dir, fmt.Sprintf("merged%d", i))
+				require.NoError(t, runHybridMerge(tc.files, program, "", merged))
+				require.Equal(t, hybridBytes(t, tc.want), hybridBytes(t, merged), "case %d", i)
+			}
+
+			// A planned slot must still name its member's key.
+			wrong := change("wrong", func(slots []transactions.SaltedKeySig) {
+				slots[2].Signature = nil
+				slots[2].Salt++
+			})
+			require.ErrorContains(t, runHybridMerge([]string{a.outfile, wrong}, program, "", out), "slot 2: salted-key signature authorizer mismatch")
+			require.ErrorContains(t, sign(signers[1], wrong, out), "slot 2: salted-key signature authorizer mismatch")
+
+			txfile, lsig := partial, ""
+			if program {
+				txfile, lsig = "", partial
+			}
+			require.ErrorContains(t, runHybridPrune(txfile, lsig, "", []string{"0", "2"}, out, io.Discard), "slot 2")
+			require.ErrorContains(t, runHybridPrune(txfile, lsig, "", []string{"0"}, out, io.Discard), "threshold")
+			require.NoFileExists(t, out)
+		})
+	}
+}
+
 func TestHybridProofRefusals(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
