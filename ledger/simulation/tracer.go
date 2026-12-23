@@ -561,8 +561,9 @@ func (tracer *evalTracer) AfterProgram(cx *logic.EvalContext, pass bool, evalErr
 				}
 			}
 
-			// If this is an appl, we can break since we know AfterProgram will be called afterwards
-			if stxn.Txn.Type == protocol.ApplicationCallTx {
+			// If this is an appl, we can break since we know AfterProgram will be called afterwards,
+			// except for a ClearState call, which runs no program if the app was deleted
+			if stxn.Txn.Type == protocol.ApplicationCallTx && stxn.Txn.OnCompletion != transactions.ClearStateOC {
 				break
 			}
 

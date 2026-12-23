@@ -7347,6 +7347,60 @@ func TestOptionalSignaturesIncorrect(t *testing.T) {
 	require.ErrorContains(t, err, "one signature didn't pass")
 }
 
+// TestOptionalSignaturesAuthAddrIsSender tests that a transaction without a signature fails when its
+// AuthAddr is its Sender, as it would once signed, unless FixSigners corrects the AuthAddr.
+func TestOptionalSignaturesAuthAddrIsSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	s := simulation.MakeSimulator(env.Ledger, false)
+	sender := env.Accounts[0]
+	ops, err := logic.AssembleString("int 1")
+	require.NoError(t, err)
+
+	placeholder := transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}
+	schemeFee, _ := saltedKeySigPlaceholderFeeUsage(t, env.TxnInfo.CurrentProtocolParams(), placeholder.Scheme)
+
+	for _, tc := range []struct {
+		name  string
+		sksig transactions.SaltedKeySig
+		lsig  transactions.LogicSig
+	}{
+		{name: "unsigned"},
+		{name: "placeholder", sksig: placeholder},
+		{name: "delegated placeholder", lsig: transactions.LogicSig{Logic: ops.Program, SKsig: placeholder}},
+	} {
+		for _, fixSigners := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s,FixSigners=%t", tc.name, fixSigners), func(t *testing.T) {
+				stxn := env.TxnInfo.NewTxn(txntest.Txn{
+					Type:     protocol.PaymentTx,
+					Sender:   sender.Addr,
+					Receiver: sender.Addr,
+					Fee:      schemeFee.Raw,
+				}).SignedTxn()
+				stxn.AuthAddr = sender.Addr
+				stxn.SKsig = tc.sksig
+				stxn.Lsig = tc.lsig
+
+				result, err := s.Simulate(simulation.Request{
+					TxnGroups:            [][]transactions.SignedTxn{{stxn}},
+					AllowEmptySignatures: true,
+					FixSigners:           fixSigners,
+				})
+				require.NoError(t, err)
+				if fixSigners {
+					require.Empty(t, result.TxnGroups[0].FailureMessage)
+					return
+				}
+				require.Contains(t, result.TxnGroups[0].FailureMessage, "AuthAddr must be different from Sender")
+				require.Equal(t, simulation.TxnPath{0}, result.TxnGroups[0].FailedAt)
+			})
+		}
+	}
+}
+
 func TestOptionalSignaturesProgramlessLogicSigContent(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
@@ -10628,6 +10682,67 @@ func TestFixSigners(t *testing.T) {
 			}
 		})
 	})
+
+	// Clearing the state of a deleted app runs no program, so the signers after it must be known
+	// without one.
+	for _, deletedInGroup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clear state of deleted app,deletedInGroup=%t", deletedInGroup), func(t *testing.T) {
+			t.Parallel()
+			env := simulationtesting.PrepareSimulatorTest(t)
+			defer env.Close()
+
+			creator, optedIn, rekeyed, authorizer := env.Accounts[0], env.Accounts[1], env.Accounts[2], env.Accounts[3]
+			appID := env.CreateApp(creator.Addr, simulationtesting.AppParams{
+				ApprovalProgram:   "#pragma version 9\nint 1",
+				ClearStateProgram: "#pragma version 9\nint 1",
+			})
+			env.OptIntoApp(optedIn.Addr, appID)
+			env.Rekey(rekeyed.Addr, authorizer.Addr)
+
+			deleteApp := env.TxnInfo.NewTxn(txntest.Txn{
+				Type:          protocol.ApplicationCallTx,
+				Sender:        creator.Addr,
+				ApplicationID: appID,
+				OnCompletion:  transactions.DeleteApplicationOC,
+			})
+			var txns []*txntest.Txn
+			if deletedInGroup {
+				txns = append(txns, &deleteApp)
+			} else {
+				env.Txn(deleteApp.SignedTxn())
+			}
+
+			clearState := env.TxnInfo.NewTxn(txntest.Txn{
+				Type:          protocol.ApplicationCallTx,
+				Sender:        optedIn.Addr,
+				ApplicationID: appID,
+				OnCompletion:  transactions.ClearStateOC,
+				RekeyTo:       authorizer.Addr,
+			})
+			payRekeyedBefore := env.TxnInfo.NewTxn(txntest.Txn{
+				Type:     protocol.PaymentTx,
+				Sender:   rekeyed.Addr,
+				Receiver: rekeyed.Addr,
+			})
+			payRekeyedByClear := env.TxnInfo.NewTxn(txntest.Txn{
+				Type:     protocol.PaymentTx,
+				Sender:   optedIn.Addr,
+				Receiver: optedIn.Addr,
+			})
+			txns = append(txns, &clearState, &payRekeyedBefore, &payRekeyedByClear)
+
+			result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+				TxnGroups:            [][]transactions.SignedTxn{txntest.Group(txns...)},
+				AllowEmptySignatures: true,
+				FixSigners:           true,
+			})
+			require.NoError(t, err)
+			require.Empty(t, result.TxnGroups[0].FailureMessage)
+			results := result.TxnGroups[0].Txns
+			require.Equal(t, authorizer.Addr, results[len(results)-2].FixedSigner)
+			require.Equal(t, authorizer.Addr, results[len(results)-1].FixedSigner)
+		})
+	}
 
 	t.Run("fixed AuthAddr is sender address", func(t *testing.T) {
 		t.Parallel()
