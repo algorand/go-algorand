@@ -189,14 +189,19 @@ func TestHybridProofWorkflow(t *testing.T) {
 			require.True(t, slots[1].Blank())
 			require.False(t, slots[2].Blank())
 
-			// A second signer can use the embedded policy.
+			// A second signer can continue from the first partial proof.
 			c := signers[2]
-			c.policy, c.outfile = "", filepath.Join(dir, "sequential")
+			c.outfile = filepath.Join(dir, "sequential")
 			if program {
 				c.program, c.lsig = "", partials[0]
 			} else {
 				c.txfile = partials[0]
 			}
+			// The policy in the file does not stand in for the signer's own.
+			unnamed := c
+			unnamed.policy = ""
+			require.ErrorIs(t, runHybridSign(unnamed), os.ErrNotExist)
+			require.NoFileExists(t, c.outfile)
 			require.NoError(t, runHybridSign(c))
 			require.Equal(t, want, hybridBytes(t, c.outfile))
 
@@ -247,8 +252,6 @@ func TestHybridProofRefusals(t *testing.T) {
 	out := filepath.Join(dir, "refused")
 	bad := a
 	bad.outfile = out
-	bad.policy = ""
-	require.ErrorContains(t, runHybridSign(bad), "--policy")
 	bad.txfile = a.outfile
 	require.ErrorContains(t, runHybridSign(bad), "already signed")
 	bad.slot = "1"
@@ -258,6 +261,8 @@ func TestHybridProofRefusals(t *testing.T) {
 	require.ErrorContains(t, runHybridSign(bad), "policy")
 	require.NoFileExists(t, out)
 
+	require.ErrorContains(t, runHybridPrune(a.txfile, "", "", []string{"0"}, out, io.Discard), "no hybrid proof")
+	require.NoFileExists(t, out)
 	for _, keep := range [][]string{{"0"}, {"0", "0"}, {"1"}, {"3"}} {
 		require.Error(t, runHybridPrune(a.outfile, "", "", keep, out, io.Discard))
 		require.NoFileExists(t, out)
@@ -388,7 +393,7 @@ func TestHybridProofGroup(t *testing.T) {
 	b.outfile = filepath.Join(dir, "named")
 	require.NoError(t, runHybridSign(b))
 	// B naming the sender does not let A sign for it.
-	a.txfile, a.policy = b.outfile, ""
+	a.txfile = b.outfile
 	require.ErrorContains(t, runHybridSign(a), "--rekeyed")
 	require.NoFileExists(t, a.outfile)
 	a.rekeyed = b.rekeyed
@@ -508,7 +513,7 @@ func TestHybridDelegationSalt(t *testing.T) {
 	require.ErrorContains(t, runHybridMerge([]string{a.outfile, c.outfile}, true, "", out), "differs")
 	require.NoFileExists(t, out)
 
-	a.policy, a.program = "", ""
+	a.policy, a.program = c.policy, ""
 	a.lsig, a.outfile = c.outfile, out
 	require.NoError(t, runHybridSign(a))
 	var signed transactions.LogicSig

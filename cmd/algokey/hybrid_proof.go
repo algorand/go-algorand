@@ -69,8 +69,9 @@ func init() {
 		cmd.Flags().StringVarP(&opts.keyfile, "keyfile", "k", "", "Salted private key file")
 		cmd.Flags().StringVarP(&opts.mnemonic, "mnemonic", "m", "", schemeMnemonicUsage)
 		cmd.Flags().StringVarP(&opts.scheme, "scheme", "S", "", schemeUsage+" (only with --mnemonic)")
-		cmd.Flags().StringVarP(&opts.policy, "policy", "P", "", "Policy file, required to start a proof or select among hybrid accounts")
+		cmd.Flags().StringVarP(&opts.policy, "policy", "P", "", "Policy input file")
 		cmd.Flags().StringVar(&opts.slot, "slot", "", "Member slot shown by hybrid info")
+		mustMarkFlagRequired(cmd, "policy")
 		mustMarkFlagRequired(cmd, "slot")
 		hybridOutputFlag(cmd, &opts.outfile)
 	}
@@ -201,7 +202,7 @@ func (f *hybridFile) embeddedPolicy() (hybridPolicy, error) {
 		hs = candidate
 	}
 	if hs.Blank() {
-		return hybridPolicy{}, errors.New("no embedded hybrid policy, first signature requires --policy")
+		return hybridPolicy{}, errors.New("no hybrid proof in the file")
 	}
 	return decodeHybridPolicy(hs)
 }
@@ -347,7 +348,7 @@ func (f *hybridFile) write(outfile string) error {
 }
 
 func runHybridSign(opts hybridSignOptions) error {
-	account, err := optionalHybridPolicy(opts.policy)
+	account, err := readHybridPolicy(opts.policy)
 	if err != nil {
 		return err
 	}

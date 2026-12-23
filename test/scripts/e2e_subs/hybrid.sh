@@ -70,7 +70,7 @@ prepare_payment "$HYBRID_ADDR" 5555 pay.tx "$ED_SLOT:ed" "$M4_SLOT:m4"
 DIRECT_FEE=$FEE
 
 hybrid sign -P treasury.policy -t low-pay.tx --slot "$ED_SLOT" -k ed.sk -o low-ed.tx
-hybrid sign -t low-ed.tx --slot "$M4_SLOT" -k m4.sk -o low-signed.tx
+hybrid sign -P treasury.policy -t low-ed.tx --slot "$M4_SLOT" -k m4.sk -o low-signed.tx
 expect_rejection "fees is less than" gcmd clerk rawsend -f low-signed.tx
 
 # Independent approvals must merge in either order. Pruning Falcon restores its blank slot.
