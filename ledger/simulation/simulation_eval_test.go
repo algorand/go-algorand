@@ -7347,6 +7347,60 @@ func TestOptionalSignaturesIncorrect(t *testing.T) {
 	require.ErrorContains(t, err, "one signature didn't pass")
 }
 
+// TestOptionalSignaturesAuthAddrIsSender tests that a transaction without a signature fails when its
+// AuthAddr is its Sender, as it would once signed, unless FixSigners corrects the AuthAddr.
+func TestOptionalSignaturesAuthAddrIsSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	s := simulation.MakeSimulator(env.Ledger, false)
+	sender := env.Accounts[0]
+	ops, err := logic.AssembleString("int 1")
+	require.NoError(t, err)
+
+	placeholder := transactions.SaltedKeySig{Scheme: protocol.SigSchemeFalcon1024}
+	schemeFee, _ := saltedKeySigPlaceholderFeeUsage(t, env.TxnInfo.CurrentProtocolParams(), placeholder.Scheme)
+
+	for _, tc := range []struct {
+		name  string
+		sksig transactions.SaltedKeySig
+		lsig  transactions.LogicSig
+	}{
+		{name: "unsigned"},
+		{name: "placeholder", sksig: placeholder},
+		{name: "delegated placeholder", lsig: transactions.LogicSig{Logic: ops.Program, SKsig: placeholder}},
+	} {
+		for _, fixSigners := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s,FixSigners=%t", tc.name, fixSigners), func(t *testing.T) {
+				stxn := env.TxnInfo.NewTxn(txntest.Txn{
+					Type:     protocol.PaymentTx,
+					Sender:   sender.Addr,
+					Receiver: sender.Addr,
+					Fee:      schemeFee.Raw,
+				}).SignedTxn()
+				stxn.AuthAddr = sender.Addr
+				stxn.SKsig = tc.sksig
+				stxn.Lsig = tc.lsig
+
+				result, err := s.Simulate(simulation.Request{
+					TxnGroups:            [][]transactions.SignedTxn{{stxn}},
+					AllowEmptySignatures: true,
+					FixSigners:           fixSigners,
+				})
+				require.NoError(t, err)
+				if fixSigners {
+					require.Empty(t, result.TxnGroups[0].FailureMessage)
+					return
+				}
+				require.Contains(t, result.TxnGroups[0].FailureMessage, "AuthAddr must be different from Sender")
+				require.Equal(t, simulation.TxnPath{0}, result.TxnGroups[0].FailedAt)
+			})
+		}
+	}
+}
+
 func TestOptionalSignaturesProgramlessLogicSigContent(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
