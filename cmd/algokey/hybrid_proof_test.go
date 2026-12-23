@@ -538,8 +538,7 @@ func TestHybridProofGroup(t *testing.T) {
 
 	// plan and prune price the hybrid account's proof on its two transactions only,
 	// which is what a node requires of the signed group.
-	usage, _, err := transactions.SummarizeFees(signed, proto)
-	require.NoError(t, err)
+	usage, _ := transactions.SummarizeFees(signed, proto)
 	fee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
 	require.False(t, overflow)
 	want := fmt.Sprintf("Required fee: %d microAlgos", fee.Raw)

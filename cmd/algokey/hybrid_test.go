@@ -347,8 +347,7 @@ func TestHybridPlanFees(t *testing.T) {
 		hdr := bookkeeping.BlockHeader{UpgradeState: bookkeeping.UpgradeState{CurrentProtocol: hybridProtocol()}}
 		_, err = verify.TxnGroup(group, &hdr, nil, logic.NoHeaderLedger{})
 		require.NoError(t, err)
-		usage, _, err := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD(group), proto)
-		require.NoError(t, err)
+		usage, _ := transactions.SummarizeFees(transactions.WrapSignedTxnsWithAD(group), proto)
 		fee, _, overflow := proto.MinFee().FeeForUsage(usage, 1e6, 0)
 		require.False(t, overflow)
 		require.Contains(t, out.String(), fmt.Sprintf("Required fee: %d microAlgos", fee.Raw))

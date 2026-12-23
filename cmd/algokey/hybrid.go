@@ -32,6 +32,7 @@ import (
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/data/transactions/logic"
 	"github.com/algorand/go-algorand/protocol"
 )
 
@@ -444,10 +445,22 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 // Signed proofs are already priced by SummarizeFees. Add any planned
 // signatures before rounding the group's total to microAlgos.
 func reportHybridGroupFee(report io.Writer, group []transactions.SignedTxnWithAD, proto config.ConsensusParams, planned basics.Micros) error {
-	usage, paid, err := transactions.SummarizeFees(group, proto)
-	if err != nil {
-		return err
+	// SummarizeFees omits the surcharge for a proof it cannot price.
+	for i := range group {
+		stxn := &group[i].SignedTxn
+		var err error
+		switch {
+		case stxn.SKsig.Scheme == protocol.SigSchemeHybrid:
+			err = stxn.SKsig.Verify(proto, stxn.Txn, stxn.Authorizer())
+		case stxn.Lsig.SKsig.Scheme == protocol.SigSchemeHybrid:
+			msg := logic.SKsigDelegatedProgram{Addr: stxn.Authorizer(), Program: stxn.Lsig.Logic}
+			err = stxn.Lsig.SKsig.Verify(proto, msg, stxn.Authorizer())
+		}
+		if err != nil {
+			return fmt.Errorf("transaction %d: %w", i, err)
+		}
 	}
+	usage, paid := transactions.SummarizeFees(group, proto)
 	required, _, overflow := proto.MinFee().FeeForUsage(basics.AddSaturate(usage, planned), 1e6, 0)
 	if overflow {
 		return errors.New("group fee overflow")
