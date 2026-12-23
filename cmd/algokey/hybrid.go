@@ -119,6 +119,10 @@ func runHybridNew(thresholdText string, members []string, outfile string, out, w
 		if err != nil {
 			return fmt.Errorf("member %d: %w", i, err)
 		}
+		// algokey refuses keys with an on-curve address, so it could not sign for this slot.
+		if !addr.IsOffEd25519Curve() {
+			return fmt.Errorf("member %d: %s is on the Ed25519 curve, want an off-curve salted address", i, addr)
+		}
 		member := transactions.HybridMember{Address: addr}
 		if weighted {
 			w, err := strconv.ParseUint(weight, 10, 64)

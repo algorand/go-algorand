@@ -87,11 +87,14 @@ func TestHybridNewRejectsInvalidPolicy(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	a := basics.Address{1}.String()
+	a := basics.Address{2}.String()
+	plain := basics.Address(crypto.GenerateSignatureSecrets(crypto.Seed{1}).SignatureVerifier).String()
 	filename := filepath.Join(t.TempDir(), "bad.policy")
-	members := make([]string, 256)
-	for i := range members {
-		members[i] = basics.Address{1, byte(i)}.String()
+	var members []string
+	for i := 0; len(members) < 256; i++ {
+		if m := (basics.Address{1, byte(i >> 8), byte(i)}); m.IsOffEd25519Curve() {
+			members = append(members, m.String())
+		}
 	}
 	for _, tc := range []struct {
 		threshold string
@@ -102,7 +105,8 @@ func TestHybridNewRejectsInvalidPolicy(t *testing.T) {
 		{"18446744073709551616", []string{a}, "threshold"},
 		{"010", []string{a + ":8"}, "below threshold 10"},
 		{"1", []string{"bad"}, "address"},
-		{"1", []string{basics.Address{}.String()}, "nonzero"},
+		{"1", []string{basics.Address{}.String()}, "Ed25519 curve"},
+		{"1", []string{a, plain}, "member 1: " + plain + " is on the Ed25519 curve"},
 		{"1", []string{a + ":0"}, "invalid weight"},
 		{"1", []string{a + ":18446744073709551616"}, "invalid weight"},
 		{"1", []string{a, members[1], a + ":2"}, "strictly increasing"},
@@ -141,6 +145,7 @@ func TestHybridInfoWarnsAboutImpossibleThreshold(t *testing.T) {
 	require.NoError(t, runHybridInfo(filename, &out, &warnings))
 	require.Contains(t, out.String(), addr.String())
 	require.Contains(t, warnings.String(), "threshold requires at least 27142 logical bytes, limit is 27050")
+	require.Contains(t, warnings.String(), "slot 0 is on the Ed25519 curve")
 }
 
 func TestHybridMemberOrder(t *testing.T) {
@@ -148,7 +153,7 @@ func TestHybridMemberOrder(t *testing.T) {
 	t.Parallel()
 
 	// The address starting with "2" sorts before "A" as text.
-	a, b := basics.Address{1}, basics.Address{0xd0}
+	a, b := basics.Address{2}, basics.Address{0xd0}
 	filename := filepath.Join(t.TempDir(), "sorted.policy")
 	require.NoError(t, runHybridNew("2", []string{b.String() + ":2", a.String()}, filename, io.Discard, io.Discard))
 	p, err := readHybridPolicy(filename)
@@ -168,7 +173,7 @@ func TestHybridReadPolicy(t *testing.T) {
 	t.Parallel()
 
 	filename := filepath.Join(t.TempDir(), "member.policy")
-	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, filename, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("1", []string{basics.Address{2}.String()}, filename, io.Discard, io.Discard))
 	p, err := readHybridPolicy(filename)
 	require.NoError(t, err)
 	hs := p.envelope
@@ -319,7 +324,7 @@ func TestHybridPlanProgramArgs(t *testing.T) {
 		txfile:  filepath.Join(dir, "pay.txn"),
 		program: filepath.Join(dir, "delegate.tok"),
 	}
-	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, opts.policy, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("1", []string{basics.Address{7}.String()}, opts.policy, io.Discard, io.Discard))
 	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
 	stxn := saltedTestTxn(p.envelope.Address())
@@ -367,7 +372,7 @@ func TestHybridPlanSelection(t *testing.T) {
 
 	dir := t.TempDir()
 	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), program: filepath.Join(dir, "delegate.tok")}
-	members := []string{basics.Address{1}.String(), basics.Address{2}.String() + ":2", basics.Address{3}.String(), basics.Address{4}.String()}
+	members := []string{basics.Address{2}.String(), basics.Address{7}.String() + ":2", basics.Address{8}.String(), basics.Address{0xd0}.String()}
 	require.NoError(t, runHybridNew("2", members, opts.policy, io.Discard, io.Discard))
 	// This compiled program consists entirely of whitespace and printable ASCII.
 	ops, err := logic.AssembleString("#pragma version 10\ntxn ConfigAssetTotal")
@@ -407,7 +412,7 @@ func TestHybridPlanGroupRounding(t *testing.T) {
 
 	dir := t.TempDir()
 	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "group.txn")}
-	members := []string{basics.Address{1}.String(), basics.Address{2}.String() + ":2", basics.Address{3}.String()}
+	members := []string{basics.Address{2}.String(), basics.Address{7}.String() + ":2", basics.Address{8}.String()}
 	require.NoError(t, runHybridNew("2", members, opts.policy, io.Discard, io.Discard))
 	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
@@ -439,7 +444,7 @@ func TestHybridPlanRekey(t *testing.T) {
 
 	dir := t.TempDir()
 	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "pay.txn")}
-	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, opts.policy, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("1", []string{basics.Address{7}.String()}, opts.policy, io.Discard, io.Discard))
 	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
 	stxn := saltedTestTxn(basics.Address{2})
@@ -468,7 +473,7 @@ func TestHybridPlanMixedRekey(t *testing.T) {
 
 	dir := t.TempDir()
 	opts := hybridPlanOptions{policy: filepath.Join(dir, "a.policy"), txfile: filepath.Join(dir, "group.txn")}
-	require.NoError(t, runHybridNew("1", []string{basics.Address{1}.String()}, opts.policy, io.Discard, io.Discard))
+	require.NoError(t, runHybridNew("1", []string{basics.Address{7}.String()}, opts.policy, io.Discard, io.Discard))
 	p, err := readHybridPolicy(opts.policy)
 	require.NoError(t, err)
 	addr, other := p.envelope.Address(), basics.Address{2}
