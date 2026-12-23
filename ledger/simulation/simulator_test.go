@@ -23,9 +23,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data"
 	"github.com/algorand/go-algorand/data/basics"
+	basics_testing "github.com/algorand/go-algorand/data/basics/testing"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/transactions/logic"
@@ -37,6 +39,76 @@ import (
 	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
+
+func TestCheckHybridPlan(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	var keys [3]basics_testing.SaltedKeySigTestAccount
+	policy := transactions.HybridPolicy{Threshold: 2, Members: make([]transactions.HybridMember, len(keys))}
+	for i, seed := range [...]byte{2, 3, 1} {
+		keys[i] = basics_testing.MakeSaltedKeySigTestAccount(t, seed, protocol.SigSchemeEd25519)
+		policy.Members[i].Address = keys[i].Address
+	}
+	pk, err := policy.Encode()
+	require.NoError(t, err)
+	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Salt: 7, PublicKey: pk}
+	root := hs.Address()
+	want := &hybridPlan{root, transactions.SigCost{Bytes: 310, OpBudget: 3444}}
+	for _, delegated := range []bool{false, true} {
+		// The sender is rekeyed to root, but FixSigners has not run yet.
+		txn := txntest.Txn{Type: protocol.PaymentTx, Sender: basics.Address{1}, Receiver: basics.Address{2}}.SignedTxn()
+		var message crypto.Hashable = txn.Txn
+		proof := &txn.SKsig
+		if delegated {
+			txn.Lsig.Logic = logic.MustAssemble("#pragma version 2\nint 1")
+			message = logic.SKsigDelegatedProgram{Addr: root, Program: txn.Lsig.Logic}
+			proof = &txn.Lsig.SKsig
+		}
+		*proof = hs
+		slots := make([]transactions.SaltedKeySig, len(keys))
+		for _, i := range []int{0, 2} {
+			k := keys[i]
+			slots[i] = transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey}
+		}
+		check := func(expected *hybridPlan) {
+			t.Helper()
+			proof.Signature, err = transactions.EncodeHybridProof(slots)
+			require.NoError(t, err)
+			plan, planErr := checkHybridPlan(proto, &txn)
+			require.NoError(t, planErr)
+			require.Equal(t, expected, plan)
+		}
+		check(want)
+		slots[0].Signature, err = keys[0].Signer.Sign(message)
+		require.NoError(t, err)
+		check(want)
+		_, err = txn.FeeFactor(proto)
+		require.ErrorContains(t, err, "signature is empty")
+		_, _, err = transactions.SummarizeFees([]transactions.SignedTxnWithAD{txn.WithAD()}, proto)
+		require.ErrorContains(t, err, "signature is empty")
+
+		changed := txn
+		if delegated {
+			changed.Lsig.SKsig.Salt++
+		} else {
+			changed.Txn.Amount.Raw++
+		}
+		plan, err := checkHybridPlan(proto, &changed)
+		require.ErrorIs(t, err, crypto.ErrBatchHasFailedSigs)
+		require.Nil(t, plan)
+
+		conflict := txn
+		conflict.Sig[0] = 1
+		plan, err = checkHybridPlan(proto, &conflict)
+		require.NoError(t, err)
+		require.Nil(t, plan)
+		slots[2].Signature, err = keys[2].Signer.Sign(message)
+		require.NoError(t, err)
+		check(nil)
+	}
+}
 
 func TestTxnNeedsSyntheticSignatureLogicSigContent(t *testing.T) {
 	partitiontest.PartitionTest(t)

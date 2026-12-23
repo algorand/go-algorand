@@ -143,7 +143,11 @@ func isPlaceholderEnvelope(sig transactions.SaltedKeySig) bool {
 // proxy signature. Nothing is missing from it, either, since the address
 // commits to the program and the program is what the fee is charged for.
 func isPlaceholderSaltedKeySig(txn transactions.SignedTxn) bool {
-	return txn.Sig.Blank() && txn.Msig.Blank() && txn.Lsig.Blank() && isPlaceholderEnvelope(txn.SKsig)
+	return canUseDirectSKsig(&txn) && isPlaceholderEnvelope(txn.SKsig)
+}
+
+func canUseDirectSKsig(txn *transactions.SignedTxn) bool {
+	return txn.Sig.Blank() && txn.Msig.Blank() && txn.Lsig.Blank()
 }
 
 func validatePlaceholderSaltedKeySig(proto config.ConsensusParams, sksig transactions.SaltedKeySig, authorizer basics.Address, fixSigners bool) error {
@@ -163,10 +167,43 @@ func validatePlaceholderSaltedKeySig(proto config.ConsensusParams, sksig transac
 // placeholder would let simulation succeed for a transaction that can never be
 // valid.
 func isPlaceholderDelegatedSaltedKeySig(txn transactions.SignedTxn) bool {
+	return canUseDelegatedSKsig(&txn) && isPlaceholderEnvelope(txn.Lsig.SKsig)
+}
+
+func canUseDelegatedSKsig(txn *transactions.SignedTxn) bool {
 	return txn.Sig.Blank() && txn.Msig.Blank() && txn.SKsig.Blank() &&
 		txn.Lsig.HasProgram() && txn.Lsig.Sig.Blank() &&
-		txn.Lsig.Msig.Blank() && txn.Lsig.LMsig.Blank() &&
-		isPlaceholderEnvelope(txn.Lsig.SKsig)
+		txn.Lsig.Msig.Blank() && txn.Lsig.LMsig.Blank()
+}
+
+type hybridPlan struct {
+	root basics.Address
+	cost transactions.SigCost
+}
+
+// checkHybridPlan leaves complete proofs and conflicting authorizations to the group verifier.
+func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) (*hybridPlan, error) {
+	var sig transactions.SaltedKeySig
+	switch {
+	case txn.SKsig.Scheme == protocol.SigSchemeHybrid && canUseDirectSKsig(txn):
+		sig = txn.SKsig
+	case txn.Lsig.SKsig.Scheme == protocol.SigSchemeHybrid && canUseDelegatedSKsig(txn):
+		sig = txn.Lsig.SKsig
+	default:
+		return nil, nil
+	}
+
+	root := sig.Address()
+	var message crypto.Hashable = &txn.Txn
+	if txn.Lsig.HasProgram() {
+		// FixSigners may correct AuthAddr, but the delegation commits to this root.
+		message = logic.SKsigDelegatedProgram{Addr: root, Program: txn.Lsig.Logic}
+	}
+	cost, planned, err := sig.CheckHybridPlan(proto, message)
+	if err != nil || !planned {
+		return nil, err
+	}
+	return &hybridPlan{root, cost}, nil
 }
 
 func txnNeedsSyntheticSignature(txn transactions.SignedTxn) bool {

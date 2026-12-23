@@ -1677,6 +1677,18 @@ func TestHybridBlock(t *testing.T) {
 	block := bookkeeping.MakeBlock(genesis.Block.BlockHeader)
 	eval, err := l.StartEvaluator(block.BlockHeader, 2, 0, nil)
 	require.NoError(t, err)
+	for _, txn := range []transactions.SignedTxn{direct, delegated} {
+		proof := &txn.SKsig
+		if txn.Lsig.HasProgram() {
+			proof = &txn.Lsig.SKsig
+		}
+		slots, err := transactions.DecodeHybridProof(proof.Signature, n)
+		require.NoError(t, err)
+		slots[n-1].Signature = nil
+		proof.Signature, err = transactions.EncodeHybridProof(slots)
+		require.NoError(t, err)
+		require.ErrorContains(t, eval.TransactionGroup(txn.WithAD()), "signature is empty")
+	}
 	require.NoError(t, eval.TransactionGroup(direct.WithAD()))
 	require.NoError(t, eval.TransactionGroup(delegated.WithAD()))
 	unfinished, err := eval.GenerateBlock(nil)
