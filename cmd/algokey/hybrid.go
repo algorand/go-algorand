@@ -55,8 +55,7 @@ func init() {
 	}
 	create.Flags().StringVarP(&threshold, "threshold", "T", "", "Minimum signed weight (decimal)")
 	mustMarkFlagRequired(create, "threshold")
-	create.Flags().StringVarP(&outfile, "outfile", "o", "", "New output file (must not exist), or - for stdout")
-	mustMarkFlagRequired(create, "outfile")
+	hybridOutputFlag(create, &outfile)
 
 	var infoFile string
 	info := &cobra.Command{
@@ -155,6 +154,11 @@ func runHybridNew(thresholdText string, members []string, outfile string, out, w
 		out = warnings
 	}
 	return p.print(out, warnings)
+}
+
+func hybridOutputFlag(cmd *cobra.Command, filename *string) {
+	cmd.Flags().StringVarP(filename, "outfile", "o", "", "New output file (must not exist), or - for stdout")
+	mustMarkFlagRequired(cmd, "outfile")
 }
 
 func writeHybridFile(filename string, data []byte, out io.Writer) error {
@@ -370,17 +374,15 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 		}
 		for i := range group {
 			stxn := &group[i].SignedTxn
-			if !hybridSends(stxn.Txn.Sender, addr, rekeyed) {
-				if stxn.AuthAddr == addr && !stxn.HasSignature() {
-					return fmt.Errorf("transaction %d names this hybrid address as authorizer. Use --rekeyed %s", i, stxn.Txn.Sender)
-				}
+			selected, selectErr := hybridSigningTarget(stxn, addr, rekeyed)
+			if selectErr != nil {
+				return fmt.Errorf("transaction %d: %w", i, selectErr)
+			}
+			if !selected {
 				continue
 			}
 			if stxn.HasSignature() {
 				return fmt.Errorf("transaction %d already has a signature", i)
-			}
-			if err = checkHybridAuthorizer(stxn, addr); err != nil {
-				return err
 			}
 			stxn.Lsig = delegation
 			planned++
@@ -496,8 +498,15 @@ func parseHybridRekeyed(args []string) ([]basics.Address, error) {
 // A member approval signs the bare transaction, so it also authorizes a sender
 // that is the member's own account. Senders other than the hybrid account are
 // therefore named one by one, and the rest of a group is left to other signers.
-func hybridSends(sender, addr basics.Address, rekeyed []basics.Address) bool {
-	return sender == addr || slices.Contains(rekeyed, sender)
+func hybridSigningTarget(stxn *transactions.SignedTxn, addr basics.Address, rekeyed []basics.Address) (bool, error) {
+	sender := stxn.Txn.Sender
+	if sender == addr || slices.Contains(rekeyed, sender) {
+		return true, checkHybridAuthorizer(stxn, addr)
+	}
+	if stxn.AuthAddr == addr && !stxn.HasSignature() {
+		return false, fmt.Errorf("use --rekeyed %s to confirm the hybrid authorizer", sender)
+	}
+	return false, nil
 }
 
 func errNoHybridTransaction(addr basics.Address) error {
