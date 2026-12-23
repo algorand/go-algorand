@@ -92,6 +92,9 @@ func (l *List[T]) Back() *ListNode[T] {
 // Remove removes e from l if e is an element of list l.
 // The element must not be nil.
 func (l *List[T]) Remove(e *ListNode[T]) {
+	if e.prev == nil || e.next == nil {
+		return
+	}
 	e.prev.next = e.next
 	e.next.prev = e.prev
 	e.next = nil // avoid memory leaks
@@ -122,7 +125,7 @@ func (l *List[T]) insertValue(newNode *ListNode[T], at *ListNode[T]) *ListNode[T
 // If e is not an element of l, the list is not modified.
 // The element must not be nil.
 func (l *List[T]) MoveToFront(e *ListNode[T]) {
-	if l.root.next == e {
+	if e.prev == nil || e.next == nil || l.root.next == e {
 		return
 	}
 	l.move(e, &l.root)
