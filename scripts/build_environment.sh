@@ -111,12 +111,23 @@ fi
 CC=$(go env CC)
 CXX=$(go env CXX)
 
+# On macOS, /usr/bin/clang and /usr/bin/clang++ are one shim that runs the
+# selected Xcode's compiler, so the shim's hash is the same for every Xcode.
+# xcrun -f prints the path of the compiler the shim runs.
+compiler_path() {
+    if [ "$(uname -s)" = Darwin ] && [[ "$1" != /* ]] && command -v xcrun >/dev/null 2>&1; then
+        xcrun -f "$1" 2>/dev/null || echo "$1"
+    else
+        echo "$1"
+    fi
+}
+
 # gcc reports bare names for programs found on PATH and absolute paths for its
 # own internals; clang does the same for ld. Names a compiler does not know
 # (cc1 under clang) come back unchanged and are skipped by entry().
 tool_entries() {
-    entry cc "${CC}"
-    entry cxx "${CXX}"
+    entry cc "$(compiler_path "${CC}")"
+    entry cxx "$(compiler_path "${CXX}")"
     entry cc1 "$(${CC} -print-prog-name=cc1)"
     entry cc1plus "$(${CXX} -print-prog-name=cc1plus)"
     entry as "$(${CC} -print-prog-name=as)"

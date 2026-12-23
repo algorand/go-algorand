@@ -102,9 +102,10 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
 
-          # Commit time as the fixed timestamp for reproducible output; also
-          # switches the Makefile to its reproducible link flags.
+          # Commit time as the fixed timestamp for reproducible output.
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          # Selects the Makefile's reproducible link flags.
+          echo "REPRODUCIBLE_BUILD=1" >> "$GITHUB_ENV"
 
           echo "Windows Release Configuration:"
           echo "  Version: ${VERSION}"
@@ -154,9 +155,52 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  finalize:
-    name: Finalize (SBOM, Attestation)
+  # syft is downloaded and run when the workflow runs, so the SBOM is generated
+  # in a job that cannot mint OIDC tokens. finalize signs the file this job
+  # uploads.
+  sbom:
+    name: SBOM
     needs: build
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: build-windows-amd64
+          path: dist/
+
+      # The SBOM describes the shipped binaries rather than the source tree.
+      # sbom/ is created here because anchore/sbom-action writes output-file
+      # without creating its directory.
+      - name: Extract shipped binaries
+        run: |
+          mkdir -p extracted sbom
+          unzip -q dist/*.zip -d extracted
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          # Pinned so the SBOM generator does not change between releases.
+          syft-version: v1.57.2
+          path: extracted
+          format: spdx-json
+          output-file: sbom/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-windows-amd64
+          path: sbom/
+          retention-days: 7
+          if-no-files-found: error
+
+  finalize:
+    name: Finalize (Attestation)
+    needs: [build, sbom]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -172,24 +216,14 @@ jobs:
           name: build-windows-amd64
           path: dist/
 
+      - name: Download SBOM
+        uses: actions/download-artifact@v7
+        with:
+          name: sbom-windows-amd64
+          path: dist/
+
       - name: List artifacts
         run: find dist -type f | sort
-
-      # The SBOM describes the shipped binaries rather than the source tree.
-      - name: Extract shipped binaries
-        run: |
-          mkdir -p extracted
-          unzip -q dist/*.zip -d extracted
-
-      - name: Generate SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          # Pinned so the SBOM generator does not change between releases.
-          syft-version: v1.57.2
-          path: extracted
-          format: spdx-json
-          output-file: dist/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
-          upload-artifact: false
 
       - name: Attest build provenance
         uses: actions/attest@v4

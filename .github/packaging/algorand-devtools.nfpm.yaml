@@ -30,11 +30,6 @@ description: |
 depends:
   - ${PKG_NAME} (>= ${VERSION})
 
-replaces:
-  - ${CONFLICTS_DEVTOOLS_PKG_NAME_1}
-  - ${CONFLICTS_DEVTOOLS_PKG_NAME_2}
-  - ${CONFLICTS_DEVTOOLS_PKG_NAME_3}
-
 conflicts:
   - ${CONFLICTS_DEVTOOLS_PKG_NAME_1}
   - ${CONFLICTS_DEVTOOLS_PKG_NAME_2}
@@ -79,6 +74,14 @@ rpm:
   summary: Algorand development tools
 
 overrides:
+  deb:
+    # Replaces is deb only. nFPM writes it to an rpm as an unversioned
+    # Obsoletes, which makes dnf upgrade move a host to another channel's
+    # package whenever a repository that carries one is enabled.
+    replaces:
+      - ${CONFLICTS_DEVTOOLS_PKG_NAME_1}
+      - ${CONFLICTS_DEVTOOLS_PKG_NAME_2}
+      - ${CONFLICTS_DEVTOOLS_PKG_NAME_3}
   rpm:
     depends:
       - ${PKG_NAME} >= ${VERSION}

@@ -90,7 +90,7 @@ GOMODCACHE=$(rec go.GOMODCACHE)
 export CHANNEL DEFAULTNETWORK=${NETWORK} VERSION FULLVERSION=${VERSION} TRAVIS_BRANCH='' BRANCH='' \
     ALGORAND_DEADLOCK=disable KMD_NOUSB=true BUILD_CONTAINER_IMAGE='' \
     GOMODCACHE GOBIN=${W}/gobin GOCACHE=${W}/gocache
-SOURCE_DATE_EPOCH=$(git log -1 --format=%ct); export SOURCE_DATE_EPOCH
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct); export SOURCE_DATE_EPOCH REPRODUCIBLE_BUILD=1
 echo "Building; log in ${W}/build.log"
 make ci-build-universal > "${W}/build.log" 2>&1
 

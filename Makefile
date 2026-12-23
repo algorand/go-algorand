@@ -32,17 +32,22 @@ GOLANG_VERSION_SUPPORT     := $(shell echo $(GOLANG_VERSION_MIN) | cut -d'.' -f1
 # If VERSION is set (e.g., VERSION=1.2.3), parse it to override version components.
 # This allows setting the full semantic version at build time.
 # VERSION must be numeric major.minor.patch (e.g., 4.5.0). Pre-release suffixes
-# like 1.2.3-beta are not accepted — the channel is set separately via CHANNEL.
+# like 1.2.3-beta are not accepted: the channel is set separately via CHANNEL.
 ifdef VERSION
-  # Validate format: must match N.N.N where each component is numeric
+  # Validate format: must match N.N.N where each component is numeric.
+  # VERSION is a common name for unrelated environment variables, so a bad
+  # value is reported by check-version, which only the build targets depend
+  # on, and targets such as fmt and clean still run.
   ifeq ($(shell echo '$(VERSION)' | grep -cE '^[0-9]+\.[0-9]+\.[0-9]+$$'),0)
-    $(error VERSION must be in major.minor.patch format (e.g., 4.5.0), got: $(VERSION))
+    VERSION_INVALID := 1
   endif
   VERSION_MAJOR := $(word 1,$(subst ., ,$(VERSION)))
   VERSION_MINOR := $(word 2,$(subst ., ,$(VERSION)))
   VERSION_PATCH := $(word 3,$(subst ., ,$(VERSION)))
   # Use patch as build number when VERSION is explicitly set
   BUILDNUMBER   := $(VERSION_PATCH)
+  # build_packages.sh names the tarballs from FULLVERSION.
+  export FULLVERSION ?= $(VERSION)
 endif
 
 # If build number already set, use it - to ensure same build number across multiple platforms being built
@@ -102,15 +107,17 @@ else
   VERSION_LDFLAGS :=
 endif
 
-# For reproducible release builds (signalled by SOURCE_DATE_EPOCH), clear the Go
-# build ID: it hashes the absolute cgo -I/-L paths and so differs per checkout
+# For reproducible release builds (REPRODUCIBLE_BUILD=1), clear the Go build
+# ID: it hashes the absolute cgo -I/-L paths and so differs per checkout
 # location. Left alone otherwise, since go install uses it to skip relinking.
+# SOURCE_DATE_EPOCH does not select this because Nix and distro build tooling
+# export it in ordinary developer shells.
 #
 # On darwin, without a build ID the Mach-O UUID is ld's, which hashes the debug
 # map's paths into Go's randomly named temp dir. -w and -Wl,-S drop the debug
 # map so the UUID depends only on content. External linking gives pure-Go
 # binaries a UUID too, which macOS expects (Apple TN3178).
-ifdef SOURCE_DATE_EPOCH
+ifeq ($(REPRODUCIBLE_BUILD),1)
   REPRO_LDFLAGS := -buildid=
   ifeq ($(OS_TYPE),darwin)
     REPRO_LDFLAGS += -w -linkmode=external
@@ -359,15 +366,20 @@ ifeq ($(OS_TYPE),windows)
 NODE_EXPORTER_DEP :=
 endif
 
-buildsrc: check-go-version crypto/libs/$(OS_TYPE)/$(ARCH)/lib/libsodium.a $(NODE_EXPORTER_DEP) NONGO_BIN
+buildsrc: check-version check-go-version crypto/libs/$(OS_TYPE)/$(ARCH)/lib/libsodium.a $(NODE_EXPORTER_DEP) NONGO_BIN
 	$(GO_INSTALL) -trimpath $(GOTAGS) $(GOBUILDMODE) -ldflags="$(GOLDFLAGS)" ./...
 
-buildsrc-special:
+buildsrc-special: check-version
 	cd tools/block-generator && \
 	$(GO_INSTALL) -trimpath $(GOTAGS) $(GOBUILDMODE) -ldflags="$(GOLDFLAGS)" ./...
 
 check-go-version:
 	./scripts/check_golang_version.sh build
+
+check-version:
+ifdef VERSION_INVALID
+	$(error VERSION must be in major.minor.patch format (e.g., 4.5.0), got: $(VERSION))
+endif
 
 ## Build binaries with the race detector enabled in them.
 ## This allows us to run e2e tests with race detection.
@@ -379,7 +391,7 @@ build-race: build
 	cp $(GOBIN)/kmd $(GOBIN)-race
 
 # Build binaries needed for e2e/integration tests
-build-e2e: check-go-version crypto/libs/$(OS_TYPE)/$(ARCH)/lib/libsodium.a
+build-e2e: check-version check-go-version crypto/libs/$(OS_TYPE)/$(ARCH)/lib/libsodium.a
 	@mkdir -p $(GOBIN)-race
 	# Build regular binaries (kmd, algod, goal) and race binaries in parallel
 	$(GO_INSTALL) -trimpath $(GOTAGS) $(GOBUILDMODE) -ldflags="$(GOLDFLAGS)" ./cmd/kmd ./cmd/algod ./cmd/goal & \
@@ -501,7 +513,7 @@ dump: $(addprefix gen/,$(addsuffix /genesis.dump, $(NETWORKS)))
 install: build
 	scripts/dev_install.sh -p $(GOBIN)
 
-.PHONY: default fmt lint check_shell sanity cover prof build build-race build-e2e test fulltest shorttest x-repo-types clean cleango deploy node_exporter install %gen gen NONGO_BIN check-go-version rebuild_kmd_swagger universal libsodium modernize
+.PHONY: default fmt lint check_shell sanity cover prof build build-race build-e2e test fulltest shorttest x-repo-types clean cleango deploy node_exporter install %gen gen NONGO_BIN check-go-version check-version rebuild_kmd_swagger universal libsodium modernize
 
 ###### TARGETS FOR CICD PROCESS ######
 include ./scripts/release/mule/Makefile.mule

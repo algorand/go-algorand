@@ -30,10 +30,6 @@ depends:
   - systemd
 recommends:
   - unattended-upgrades
-replaces:
-  - ${CONFLICTS_PKG_NAME_1}
-  - ${CONFLICTS_PKG_NAME_2}
-  - ${CONFLICTS_PKG_NAME_3}
 conflicts:
   - ${CONFLICTS_PKG_NAME_1}
   - ${CONFLICTS_PKG_NAME_2}
@@ -218,6 +214,13 @@ rpm:
 # arguments, and a host can have both tools installed.
 overrides:
   deb:
+    # Replaces is deb only. nFPM writes it to an rpm as an unversioned
+    # Obsoletes, which makes dnf upgrade move a host to another channel's
+    # package whenever a repository that carries one is enabled.
+    replaces:
+      - ${CONFLICTS_PKG_NAME_1}
+      - ${CONFLICTS_PKG_NAME_2}
+      - ${CONFLICTS_PKG_NAME_3}
     scripts:
       preinstall: .github/packaging/scripts/deb/preinst.sh
       postinstall: .github/packaging/scripts/deb/postinst.sh

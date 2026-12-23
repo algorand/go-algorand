@@ -164,6 +164,8 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       FULLVERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.source_date_epoch }}
+      # Selects the Makefile's reproducible link flags.
+      REPRODUCIBLE_BUILD: 1
       # These are used by compute_branch_channel.sh and other scripts
       TRAVIS_BRANCH: ''
       BRANCH: ''
@@ -596,12 +598,62 @@ jobs:
             echo 'RPM devtools package test passed!'
           "
 
+  # syft is downloaded and run when the workflow runs, so the SBOM is generated
+  # in a job that cannot mint OIDC tokens. attest-platform signs the file this
+  # job uploads.
+  sbom-platform:
+    name: SBOM ${{ matrix.platform }}
+    needs: [prepare, package-linux, package-darwin, test-packages]
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-amd64, linux-arm64, darwin-universal]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+    steps:
+      - name: Download all package artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: packages-*
+          path: packages/
+          merge-multiple: true
+
+      # The .deb and .rpm packages hold the same binaries as the tarballs.
+      # sbom/ is created here because anchore/sbom-action writes output-file
+      # without creating its directory.
+      - name: Extract shipped binaries
+        run: |
+          mkdir -p extracted sbom
+          for f in packages/*_${{ matrix.platform }}_*.tar.gz; do
+            tar -xzf "$f" -C extracted
+          done
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          # Pinned so the SBOM generator does not change between releases.
+          syft-version: v1.57.2
+          path: extracted
+          format: spdx-json
+          output-file: sbom/sbom_${{ env.CHANNEL }}_${{ matrix.platform }}_${{ env.VERSION }}.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ matrix.platform }}
+          path: sbom/
+          retention-days: 7
+          if-no-files-found: error
+
   # The SBOM and build-environment attestations are made per platform, so each
   # artifact is bound to a description of the binaries it ships and of the
   # toolchain that built them, rather than to the source tree.
   attest-platform:
     name: Attest ${{ matrix.platform }} (SBOM, build environment)
-    needs: [prepare, package-linux, package-darwin, test-packages]
+    needs: [prepare, package-linux, package-darwin, test-packages, sbom-platform]
     strategy:
       fail-fast: false
       matrix:
@@ -635,25 +687,11 @@ jobs:
           path: packages/
           merge-multiple: true
 
-      # The .deb and .rpm packages hold the same binaries as the tarballs.
-      # sbom/ is created here because anchore/sbom-action writes output-file
-      # without creating its directory.
-      - name: Extract shipped binaries
-        run: |
-          mkdir -p extracted sbom
-          for f in packages/*_${{ matrix.platform }}_*.tar.gz; do
-            tar -xzf "$f" -C extracted
-          done
-
-      - name: Generate SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Download SBOM
+        uses: actions/download-artifact@v7
         with:
-          # Pinned so the SBOM generator does not change between releases.
-          syft-version: v1.57.2
-          path: extracted
-          format: spdx-json
-          output-file: sbom/sbom_${{ env.CHANNEL }}_${{ matrix.platform }}_${{ env.VERSION }}.spdx.json
-          upload-artifact: false
+          name: sbom-${{ matrix.platform }}
+          path: sbom/
 
       - name: Attest SBOM
         uses: actions/attest@v4
@@ -667,14 +705,6 @@ jobs:
           subject-path: ${{ matrix.subjects }}
           predicate-type: https://github.com/algorand/go-algorand/build-environment/v1
           predicate-path: packages/build-environment_${{ env.CHANNEL }}_${{ matrix.platform }}_${{ env.VERSION }}.json
-
-      - name: Upload SBOM
-        uses: actions/upload-artifact@v7
-        with:
-          name: sbom-${{ matrix.platform }}
-          path: sbom/
-          retention-days: 7
-          if-no-files-found: error
 
   finalize:
     name: Finalize (Provenance)
@@ -781,10 +811,10 @@ jobs:
           # We can't easily compute the base score from the vector in jq,
           # so we check two reliable sources:
           #
-          # 1. database_specific.severity — used by GitHub Advisory DB and
+          # 1. database_specific.severity: used by GitHub Advisory DB and
           #    Go Vulnerability DB. Values: "CRITICAL", "HIGH", "MODERATE", "LOW".
           #
-          # 2. database_specific.cvss_score — numeric score included by some
+          # 2. database_specific.cvss_score: numeric score included by some
           #    advisory sources. Critical = >= 9.0.
           #
           # 3. groups[].max_severity: osv-scanner's own highest CVSS base

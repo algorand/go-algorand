@@ -83,15 +83,16 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive UBUNTU_SNAPSHOT=${UBUNTU_SNAPSHOT} GITHUB_WORKSPACE=/rebuild/src
 bash /w/steps/install_pinned_linux_toolchain.sh > /w/out/apt.log 2>&1
 tar -C /usr/local -xzf /w/${GO_TGZ}
-export PATH=/usr/local/go/bin:/root/go/bin:\$PATH
+export PATH=/usr/local/go/bin:/root/go/bin:\$PATH GOTOOLCHAIN=local
+[ "\$(go env GOVERSION)" = "${GOVERSION}" ] || { echo "Go is \$(go env GOVERSION), the record says ${GOVERSION}" >&2; exit 1; }
 git config --global --add safe.directory /w/repo.git
 git clone -q /w/repo.git /rebuild/src && cd /rebuild/src && git checkout -q ${TAG}
 export CHANNEL=${CHANNEL} DEFAULTNETWORK=${NETWORK} VERSION=${VERSION} FULLVERSION=${VERSION} TRAVIS_BRANCH= BRANCH= \\
     ALGORAND_DEADLOCK=disable KMD_NOUSB=true BUILD_CONTAINER_IMAGE=${IMAGE} GOMODCACHE=${GOMODCACHE}
-export SOURCE_DATE_EPOCH=\$(git log -1 --format=%ct)
+export SOURCE_DATE_EPOCH=\$(git log -1 --format=%ct) REPRODUCIBLE_BUILD=1
 make libsodium > /w/out/build.log 2>&1
 make ci-build >> /w/out/build.log 2>&1
-GOTOOLCHAIN=local go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION} >> /w/out/build.log 2>&1
+go install github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION} >> /w/out/build.log 2>&1
 export GOARCH=${ARCH}
 export \$(.github/packaging/package-names.sh "${CHANNEL}")
 export BINDIR=\$(cd "\$(find tmp/node_pkgs -type d -name bin | head -1)" && pwd)

@@ -51,7 +51,7 @@ else
 fi
 if [[ -n "${GOBIN:-}" ]]; then
     : # use the GOBIN provided by the environment
-elif [[ -n "$(go env GOBIN)" ]]; then
+elif [[ -n "$(go env -changed GOBIN)" ]]; then
     GOBIN=$(go env GOBIN)
 else
     GOBIN=${GOPATH1}/bin
