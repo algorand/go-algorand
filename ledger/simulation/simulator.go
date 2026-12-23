@@ -327,8 +327,9 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 				}
 			}
 
-			// Stop processing transactions after the first application because auth addr correction will be done in AfterProgram
-			if stxn.Txn.Type == protocol.ApplicationCallTx {
+			// Stop at the first application call that is sure to run a program, because AfterProgram
+			// corrects the rest. A ClearState call runs none if the app was deleted.
+			if stxn.Txn.Type == protocol.ApplicationCallTx && stxn.Txn.OnCompletion != transactions.ClearStateOC {
 				break
 			}
 
