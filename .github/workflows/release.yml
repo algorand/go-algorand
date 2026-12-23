@@ -141,6 +141,12 @@ jobs:
             container: ''
             xcode: '26.6'
     runs-on: ${{ matrix.runner }}
+    # One output per matrix leg: legs that set the same output overwrite each
+    # other.
+    outputs:
+      sha256sums_linux_amd64: ${{ steps.digests.outputs.sha256sums_linux_amd64 }}
+      sha256sums_linux_arm64: ${{ steps.digests.outputs.sha256sums_linux_arm64 }}
+      sha256sums_darwin_universal: ${{ steps.digests.outputs.sha256sums_darwin_universal }}
     # An empty image (macOS) runs the job directly on the runner.
     container:
       image: ${{ matrix.container }}
@@ -226,6 +232,24 @@ jobs:
           echo "Build artifacts:"
           find tmp/node_pkgs -type f | head -50 || echo "No artifacts found"
 
+      # The packaging jobs check the downloaded files against this list. Every
+      # file is listed, hidden ones included, so one added to the artifact
+      # later is caught too.
+      - name: Record build digests
+        id: digests
+        run: |
+          sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+          }
+          cd tmp/node_pkgs
+          {
+            echo "sha256sums_${{ matrix.os }}_${{ matrix.arch }}<<END_OF_SHA256SUMS"
+            find . ! -type d | LC_ALL=C sort | while read -r f; do
+              echo "$(sha256 "$f")  $f"
+            done
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -276,6 +300,19 @@ jobs:
         with:
           name: build-linux-${{ matrix.arch }}
           path: tmp/node_pkgs/
+
+      # Artifacts are downloaded by name, and jobs that run third-party tools
+      # (vulnerability-scan, the Windows sbom job) share this run. The build
+      # job recorded these digests as a job output, so a build artifact that
+      # was replaced or added to since then fails here instead of being
+      # packaged.
+      - name: Verify build digests
+        env:
+          EXPECTED: ${{ needs.build.outputs[format('sha256sums_linux_{0}', matrix.arch)] }}
+        run: |
+          cd tmp/node_pkgs
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Install nFPM
         run: |
@@ -417,7 +454,9 @@ jobs:
           cd dist
           {
             echo "sha256sums_${{ matrix.arch }}<<END_OF_SHA256SUMS"
-            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            find . ! -type d | LC_ALL=C sort | while read -r f; do
+              echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"
+            done
             echo "END_OF_SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
 
@@ -445,6 +484,19 @@ jobs:
         with:
           name: build-darwin-universal
           path: tmp/node_pkgs/
+
+      # Artifacts are downloaded by name, and jobs that run third-party tools
+      # (vulnerability-scan, the Windows sbom job) share this run. The build
+      # job recorded these digests as a job output, so a build artifact that
+      # was replaced or added to since then fails here instead of being
+      # packaged.
+      - name: Verify build digests
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256sums_darwin_universal }}
+        run: |
+          cd tmp/node_pkgs
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Organize Darwin packages
         run: |
@@ -476,7 +528,9 @@ jobs:
           cd dist
           {
             echo "sha256sums<<END_OF_SHA256SUMS"
-            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            find . ! -type d | LC_ALL=C sort | while read -r f; do
+              echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"
+            done
             echo "END_OF_SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
 
@@ -718,10 +772,18 @@ jobs:
           path: packages/
           merge-multiple: true
 
+      - name: Download SBOM
+        uses: actions/download-artifact@v7
+        with:
+          name: sbom-${{ matrix.platform }}
+          path: sbom/
+
       # Artifacts are downloaded by name, and sbom-platform ran after they were
       # uploaded. The packaging jobs recorded these digests as job outputs
       # first, so a package artifact that was replaced or added to since then
-      # fails here instead of being signed.
+      # fails here instead of being signed. Every file is listed, hidden ones
+      # included, because subject-path globs match those too. This is the last
+      # step before signing so that nothing is written to packages/ after it.
       - name: Verify package digests
         env:
           EXPECTED: |
@@ -731,13 +793,7 @@ jobs:
         run: |
           cd packages
           diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
-               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
-
-      - name: Download SBOM
-        uses: actions/download-artifact@v7
-        with:
-          name: sbom-${{ matrix.platform }}
-          path: sbom/
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Attest SBOM
         uses: actions/attest@v4
@@ -775,7 +831,9 @@ jobs:
       # Artifacts are downloaded by name, and sbom-platform ran after they were
       # uploaded. The packaging jobs recorded these digests as job outputs
       # first, so a package artifact that was replaced or added to since then
-      # fails here instead of being signed.
+      # fails here instead of being signed. Every file is listed, hidden ones
+      # included, because subject-path globs match those too. This is the last
+      # step before signing so that nothing is written to packages/ after it.
       - name: Verify package digests
         env:
           EXPECTED: |
@@ -785,7 +843,7 @@ jobs:
         run: |
           cd packages
           diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
-               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Attest build provenance
         uses: actions/attest@v4

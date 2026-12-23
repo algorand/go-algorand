@@ -156,7 +156,9 @@ jobs:
           cd dist
           {
             echo "sha256sums<<END_OF_SHA256SUMS"
-            for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done
+            find . ! -type d | LC_ALL=C sort | while read -r f; do
+              echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"
+            done
             echo "END_OF_SHA256SUMS"
           } >> "$GITHUB_OUTPUT"
 
@@ -231,18 +233,6 @@ jobs:
           name: build-windows-amd64
           path: dist/
 
-      # Artifacts are downloaded by name, and the sbom job ran after this one
-      # was uploaded. The build job recorded these digests as a job output
-      # first, so a build artifact that was replaced or added to since then
-      # fails here instead of being signed.
-      - name: Verify package digests
-        env:
-          EXPECTED: ${{ needs.build.outputs.sha256sums }}
-        run: |
-          cd dist
-          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
-               <(for f in *; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
-
       # Kept out of dist/ until the attest steps are done, so no file from the
       # sbom job can match their subject-path.
       - name: Download SBOM
@@ -250,6 +240,20 @@ jobs:
         with:
           name: windows-sbom-amd64
           path: sbom/
+
+      # Artifacts are downloaded by name, and the sbom job ran after this one
+      # was uploaded. The build job recorded these digests as a job output
+      # first, so a build artifact that was replaced or added to since then
+      # fails here instead of being signed. Every file is listed, hidden ones
+      # included, because subject-path globs match those too. This is the last
+      # step before signing so that nothing is written to dist/ after it.
+      - name: Verify package digests
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          cd dist
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
 
       - name: Attest build provenance
         uses: actions/attest@v4
