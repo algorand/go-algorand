@@ -1012,27 +1012,29 @@ func main() {
 	}
 
 	if *oas2Path != "" {
-		var err error
-		if oas3Bytes == nil {
-			if *oas3Path != "" {
-				oas3Bytes, err = os.ReadFile(*oas3Path)
-			} else if *restPath != "" {
-				oas3Bytes, err = os.ReadFile(*restPath)
-			} else {
-				fmt.Fprintln(os.Stderr, "specgen: -oas3 or -rest is required when generating -oas2")
-				os.Exit(1)
-			}
+		if *restPath == "" {
+			fmt.Fprintln(os.Stderr, "specgen: -rest is required when generating -oas2")
+			os.Exit(1)
+		}
+		if protoBytes == nil {
+			var err error
+			protoBytes, err = GenerateProtocol(*metaPath)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 				os.Exit(1)
 			}
 		}
-		oas3Doc, err := decodeJSONObject(oas3Bytes, "OAS 3.1 spec")
+		restDoc, err := readJSONObject(*restPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 			os.Exit(1)
 		}
-		oas2Doc, err := ConvertAlgodOAS3ToOAS2(oas3Doc)
+		protoDoc, err := decodeJSONObject(protoBytes, "protocol spec")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
+			os.Exit(1)
+		}
+		oas2Doc, err := ConvertAlgodRESTToOAS2(restDoc, protoDoc)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
 			os.Exit(1)

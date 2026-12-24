@@ -48,15 +48,19 @@ var (
 	oas3OnlySchemaKeys = setOf("examples", "deprecated", "writeOnly")
 	// Validation keywords OAS 2.0 cannot represent; fail instead of silently dropping.
 	unsupportedOAS3SchemaKeys = setOf(
-		"contentEncoding", "contentMediaType", "oneOf", "anyOf", "not", "discriminator",
+		"contentEncoding", "contentMediaType", "oneOf", "anyOf", "allOf", "not", "discriminator",
 		"prefixItems", "contains", "minContains", "maxContains", "if", "then", "else",
 		"patternProperties", "propertyNames", "dependentSchemas", "dependentRequired",
 		"unevaluatedProperties", "unevaluatedItems", "$defs", "$id", "$schema", "$anchor",
-		"$dynamicRef", "$dynamicAnchor", "$vocabulary", "const",
+		"$dynamicRef", "$dynamicAnchor", "$vocabulary", "const", "nullable",
 	)
 	// Non-semantic $ref siblings dropped in OAS 2.0. readOnly is excluded because OAS 2.0
 	// supports it and forbids $ref siblings.
 	droppableRefSiblings = setOf("description", "title", "deprecated", "example", "examples", "writeOnly")
+
+	// Protocol schemas pulled into algod.oas2.json from protocol.oas3.yml.
+	// All other protocol boundary schemas stay opaque stubs from algod.rest.oas3.yml.
+	oas2ProtocolSchemas = []string{"Genesis", "GenesisAccountData", "GenesisAllocation", "SigType"}
 )
 
 type paramKey struct {
@@ -64,8 +68,13 @@ type paramKey struct {
 }
 
 type oas2Options struct {
-	namedOpaqueSchemas    map[string]bool
-	untypedSchemas        map[string]bool
+	// Schemas inlined at every $ref site as their type (+ x-algorand-format, if any)
+	// and removed from definitions.
+	inlinedOpaqueSchemas map[string]bool
+	// Schemas inlined at every $ref site as their type alone and removed from definitions.
+	inlinedUntypedSchemas map[string]bool
+	// Enum schemas inlined at every $ref site (without schema-level enum docs/varnames)
+	// and removed from definitions.
 	inlinedEnumSchemas    map[string]bool
 	dropGoTypedIntFormats bool
 	keptGoTypedIntParams  map[paramKey]bool
@@ -74,12 +83,12 @@ type oas2Options struct {
 }
 
 var algodOAS2Options = oas2Options{
-	namedOpaqueSchemas: setOf("LedgerStateDelta"),
-	untypedSchemas:     setOf("SourceMap"),
+	inlinedOpaqueSchemas:  setOf("Block", "BlockCertificate", "SignedTransaction"),
+	inlinedUntypedSchemas: setOf("SourceMap"),
 	inlinedEnumSchemas: setOf(
 		"AccountApplicationsInclude", "AccountInformationExclude", "AccountStatus",
 		"BoxesInclude", "JsonResponseFormat", "PeerStatusConnectionType",
-		"PeerStatusNetworkType", "ProofHashType", "ResponseFormat", "SigType", "TransactionType",
+		"PeerStatusNetworkType", "ProofHashType", "ResponseFormat", "SigType",
 	),
 	dropGoTypedIntFormats: true,
 	keptGoTypedIntParams: map[paramKey]bool{
@@ -122,9 +131,21 @@ var algodOAS2Options = oas2Options{
 	},
 }
 
-// ConvertAlgodOAS3ToOAS2 converts algod's OpenAPI 3.1 document to the legacy OpenAPI 2.0 document.
-func ConvertAlgodOAS3ToOAS2(oas3 map[string]any) (map[string]any, error) {
-	return convertOAS3ToOAS2(oas3, algodOAS2Options)
+// ConvertAlgodRESTToOAS2 converts algod.rest.oas3.yml (augmented only with the protocol schemas
+// that OAS 2.0 exposes: Genesis* and SigType) directly to algod.oas2.json, avoiding the need to
+// merge and then strip the remaining 79 protocol schemas.
+func ConvertAlgodRESTToOAS2(restDoc, protoDoc map[string]any) (map[string]any, error) {
+	doc := cloneMap(restDoc)
+	restSchemas, _ := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	protoSchemas, _ := protoDoc["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, name := range oas2ProtocolSchemas {
+		s, ok := protoSchemas[name]
+		if !ok {
+			return nil, fmt.Errorf("protocol spec missing required OAS 2.0 schema %q", name)
+		}
+		restSchemas[name] = cloneAny(s)
+	}
+	return convertOAS3ToOAS2(doc, algodOAS2Options)
 }
 
 func convertOAS3ToOAS2(src map[string]any, opts oas2Options) (map[string]any, error) {
@@ -137,35 +158,19 @@ func convertOAS3ToOAS2(src map[string]any, opts oas2Options) (map[string]any, er
 	}
 
 	origSchemas, _ := origComponents["schemas"].(map[string]any)
-	reachableBefore := reachableSchemas(
-		[]any{mapWithout(src, "components"), mapWithout(origComponents, "schemas")},
-		origSchemas, schemaRefPrefix,
-	)
-
-	inlinedOpaque, namedOpaque, err := partitionOpaqueSchemas(origSchemas, opts.untypedSchemas, opts.namedOpaqueSchemas)
+	inlined, err := buildInlinedSchemas(origSchemas, opts)
 	if err != nil {
 		return nil, err
 	}
-	inlinedEnums := map[string]map[string]any{}
-	for name := range opts.inlinedEnumSchemas {
-		s, _ := origSchemas[name].(map[string]any)
-		if s == nil || s["enum"] == nil || s["x-algorand-format"] != nil {
-			return nil, fmt.Errorf("inlined enum schema %q is not a component enum schema without x-algorand-format", name)
-		}
-		inlinedEnums[name] = s
-	}
 
-	// Single cloning walk that inlines both opaque and enum schema references.
-	rewritten, err := inlineSchemaRefs(src, inlinedOpaque, inlinedEnums)
+	// Single cloning walk that inlines opaque, untyped, and enum schema references.
+	rewritten, err := inlineSchemaRefs(src, inlined)
 	if err != nil {
 		return nil, err
 	}
 	oas3 := rewritten.(map[string]any)
 	components, _ := oas3["components"].(map[string]any)
 	componentSchemas, _ := components["schemas"].(map[string]any)
-	for name, s := range namedOpaque {
-		componentSchemas[name] = s
-	}
 	componentResponses, _ := components["responses"].(map[string]any)
 
 	rawServers, _ := oas3["servers"].([]any)
@@ -229,6 +234,9 @@ func convertOAS3ToOAS2(src map[string]any, opts oas2Options) (map[string]any, er
 	if componentSchemas != nil {
 		defs := make(map[string]any, len(componentSchemas))
 		for name, rawSchema := range componentSchemas {
+			if _, wasInlined := inlined[name]; wasInlined {
+				continue
+			}
 			if defs[name], err = convertSchema(rawSchema); err != nil {
 				return nil, fmt.Errorf("schema %s: %w", name, err)
 			}
@@ -267,15 +275,6 @@ func convertOAS3ToOAS2(src map[string]any, opts oas2Options) (map[string]any, er
 		}
 	}
 
-	if defs, ok := oas2["definitions"].(map[string]any); ok {
-		reachable := reachableSchemas([]any{mapWithout(oas2, "definitions")}, defs, "#/definitions/")
-		for name := range defs {
-			if !reachable[name] && reachableBefore[name] {
-				delete(defs, name)
-			}
-		}
-	}
-
 	if opts.dropGoTypedIntFormats {
 		kept := map[uintptr]bool{}
 		for pk := range opts.keptGoTypedIntParams {
@@ -293,14 +292,82 @@ func convertOAS3ToOAS2(src map[string]any, opts oas2Options) (map[string]any, er
 	return oas2, nil
 }
 
-func mapWithout(m map[string]any, skip string) map[string]any {
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		if k != skip {
-			out[k] = v
+// buildInlinedSchemas constructs the replacement schema for every component schema that
+// algod.oas2.json inlines at its reference sites instead of emitting as a named definition.
+func buildInlinedSchemas(schemas map[string]any, opts oas2Options) (map[string]map[string]any, error) {
+	out := map[string]map[string]any{}
+	for name := range opts.inlinedOpaqueSchemas {
+		s, _ := schemas[name].(map[string]any)
+		if s == nil || s["x-algorand-format"] == nil || s["type"] == nil {
+			return nil, fmt.Errorf("inlined opaque schema %q must have type and x-algorand-format", name)
 		}
+		out[name] = map[string]any{"type": s["type"], "x-algorand-format": s["x-algorand-format"]}
 	}
-	return out
+	for name := range opts.inlinedUntypedSchemas {
+		s, _ := schemas[name].(map[string]any)
+		if s == nil || s["type"] == nil || s["x-algorand-format"] != nil {
+			return nil, fmt.Errorf("inlined untyped schema %q must have type and no x-algorand-format", name)
+		}
+		out[name] = map[string]any{"type": s["type"]}
+	}
+	for name := range opts.inlinedEnumSchemas {
+		s, _ := schemas[name].(map[string]any)
+		if s == nil || s["enum"] == nil || s["x-algorand-format"] != nil {
+			return nil, fmt.Errorf("inlined enum schema %q must be an enum without x-algorand-format", name)
+		}
+		stripped := map[string]any{}
+		for k, v := range s {
+			if k != "description" && k != "x-enum-descriptions" && k != "x-enum-varnames" {
+				stripped[k] = cloneAny(v)
+			}
+		}
+		out[name] = stripped
+	}
+	return out, nil
+}
+
+func inlineSchemaRefs(node any, inlined map[string]map[string]any) (any, error) {
+	switch v := node.(type) {
+	case []any:
+		out := make([]any, len(v))
+		for i, elem := range v {
+			c, err := inlineSchemaRefs(elem, inlined)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = c
+		}
+		return out, nil
+	case map[string]any:
+		if ref, ok := v["$ref"].(string); ok {
+			if name, ok := strings.CutPrefix(ref, schemaRefPrefix); ok {
+				if target, found := inlined[name]; found {
+					if err := checkRefSiblings(v); err != nil {
+						return nil, err
+					}
+					out := cloneMap(target)
+					// Preserve $ref siblings (description, x-* hints) on the inlined schema.
+					for k, val := range v {
+						if k == "description" || (strings.HasPrefix(k, "x-") && target["enum"] != nil) {
+							out[k] = cloneAny(val)
+						}
+					}
+					return out, nil
+				}
+			}
+		}
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			c, err := inlineSchemaRefs(val, inlined)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = c
+		}
+		return out, nil
+	default:
+		return node, nil
+	}
 }
 
 func unsupportedKeys(m map[string]any, allowed map[string]bool, allowExtensions bool) []string {
@@ -347,56 +414,10 @@ func refWithDescription(ref string, siblings map[string]any) (map[string]any, er
 	return out, nil
 }
 
-// nullableRef extracts the $ref of `anyOf: [{$ref}, {type: "null"}]` (in either order).
-func nullableRef(schema map[string]any) (string, bool, error) {
-	branches, ok := schema["anyOf"].([]any)
-	if !ok || len(branches) != 2 {
-		return "", false, nil
-	}
-	var nullCount int
-	var refBranch map[string]any
-	for _, raw := range branches {
-		b, ok := raw.(map[string]any)
-		if !ok {
-			return "", false, nil
-		}
-		if len(b) == 1 && b["type"] == "null" {
-			nullCount++
-		} else if _, hasRef := b["$ref"]; hasRef && refBranch == nil {
-			refBranch = b
-		}
-	}
-	if nullCount != 1 || refBranch == nil {
-		return "", false, nil
-	}
-	if err := checkRefSiblings(refBranch); err != nil {
-		return "", false, err
-	}
-	ref, _ := refBranch["$ref"].(string)
-	return ref, true, nil
-}
-
 func convertSchema(raw any) (any, error) {
 	schema, ok := raw.(map[string]any)
 	if !ok {
 		return raw, nil
-	}
-	if ref, ok, err := nullableRef(schema); err != nil {
-		return nil, err
-	} else if ok {
-		siblings := mapWithout(schema, "anyOf")
-		if _, hasRef := siblings["$ref"]; hasRef {
-			return nil, fmt.Errorf("OAS 3.1 schema with both $ref and anyOf cannot be represented in OAS 2.0")
-		}
-		if err := checkRefSiblings(siblings); err != nil {
-			return nil, err
-		}
-		out, err := refWithDescription(ref, siblings)
-		if err != nil {
-			return nil, err
-		}
-		out["x-nullable"] = true
-		return out, nil
 	}
 	if rawRef, hasRef := schema["$ref"]; hasRef {
 		if err := checkRefSiblings(schema); err != nil {
@@ -415,34 +436,16 @@ func convertSchema(raw any) (any, error) {
 			continue
 		}
 		switch k {
-		case "nullable":
-			if b, _ := v.(bool); b {
-				out["x-nullable"] = true
+		case "type":
+			if _, isList := v.([]any); isList {
+				return nil, fmt.Errorf("OAS 3.1 type list %v cannot be represented in OAS 2.0", v)
 			}
+			out[k] = v
 		case "exclusiveMinimum", "exclusiveMaximum":
 			if _, isBool := v.(bool); !isBool {
 				return nil, fmt.Errorf("OAS 3.1 numeric %q cannot be represented in OAS 2.0", k)
 			}
 			out[k] = v
-		case "type":
-			list, isList := v.([]any)
-			if !isList {
-				out[k] = v
-				continue
-			}
-			var nonNull []string
-			for _, item := range list {
-				if s, _ := item.(string); s != "null" {
-					nonNull = append(nonNull, s)
-				}
-			}
-			if len(nonNull) != 1 {
-				return nil, fmt.Errorf("OAS 3.1 type list %v cannot be represented in OAS 2.0", list)
-			}
-			out["type"] = nonNull[0]
-			if len(nonNull) != len(list) {
-				out["x-nullable"] = true
-			}
 		case "properties":
 			props, ok := v.(map[string]any)
 			if !ok {
@@ -474,21 +477,6 @@ func convertSchema(raw any) (any, error) {
 				return nil, err
 			}
 			out[k] = cv
-		case "allOf":
-			list, ok := v.([]any)
-			if !ok {
-				out[k] = v
-				continue
-			}
-			convList := make([]any, len(list))
-			for i, item := range list {
-				cv, err := convertSchema(item)
-				if err != nil {
-					return nil, err
-				}
-				convList[i] = cv
-			}
-			out[k] = convList
 		default:
 			out[k] = v
 		}
@@ -496,164 +484,25 @@ func convertSchema(raw any) (any, error) {
 	return out, nil
 }
 
-func partitionOpaqueSchemas(schemas map[string]any, untyped, named map[string]bool) (inlined, kept map[string]map[string]any, err error) {
-	all := map[string]map[string]any{}
-	for name := range untyped {
-		s, _ := schemas[name].(map[string]any)
-		if s == nil || s["x-algorand-format"] != nil || s["type"] == nil {
-			return nil, nil, fmt.Errorf("untyped schema %q is not a typed component schema without x-algorand-format", name)
-		}
-		all[name] = map[string]any{"type": s["type"]}
-	}
-	for name, raw := range schemas {
-		s, _ := raw.(map[string]any)
-		if s == nil || s["x-algorand-format"] == nil {
-			continue
-		}
-		if s["type"] == nil {
-			return nil, nil, fmt.Errorf("schema %q has x-algorand-format but no type", name)
-		}
-		all[name] = map[string]any{"type": s["type"], "x-algorand-format": s["x-algorand-format"]}
-	}
-	inlined, kept = map[string]map[string]any{}, map[string]map[string]any{}
-	for name := range named {
-		if _, ok := all[name]; !ok || untyped[name] {
-			return nil, nil, fmt.Errorf("named opaque schema %q is not a component schema with x-algorand-format", name)
-		}
-	}
-	for name, s := range all {
-		if named[name] {
-			cp := cloneMap(s)
-			if orig, ok := schemas[name].(map[string]any); ok {
-				if desc, ok := orig["description"]; ok {
-					cp["description"] = desc
-				}
-			}
-			kept[name] = cp
-		} else {
-			inlined[name] = s
-		}
-	}
-	return inlined, kept, nil
-}
-
-func inlineSchemaRefs(node any, opaque, enums map[string]map[string]any) (any, error) {
-	switch v := node.(type) {
-	case []any:
-		out := make([]any, len(v))
-		for i, elem := range v {
-			c, err := inlineSchemaRefs(elem, opaque, enums)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = c
-		}
-		return out, nil
-	case map[string]any:
-		if ref, ok, err := nullableRef(v); err != nil {
-			return nil, err
-		} else if ok && strings.HasPrefix(ref, schemaRefPrefix) {
-			if target, found := opaque[strings.TrimPrefix(ref, schemaRefPrefix)]; found {
-				siblings := mapWithout(v, "anyOf")
-				if err := checkRefSiblings(siblings); err != nil {
-					return nil, err
-				}
-				out := cloneMap(target)
-				out["type"] = []any{target["type"], "null"}
-				if desc, ok := siblings["description"]; ok {
-					out["description"] = desc
-				}
-				return out, nil
-			}
-		}
-		if ref, ok := v["$ref"].(string); ok && strings.HasPrefix(ref, schemaRefPrefix) {
-			name := strings.TrimPrefix(ref, schemaRefPrefix)
-			if target, found := opaque[name]; found {
-				if err := checkRefSiblings(v); err != nil {
-					return nil, err
-				}
-				out := cloneMap(target)
-				if desc, ok := v["description"]; ok {
-					out["description"] = desc
-				}
-				return out, nil
-			}
-			if enumSchema, found := enums[name]; found {
-				if err := checkRefSiblings(v); err != nil {
-					return nil, err
-				}
-				out := map[string]any{}
-				for k, val := range enumSchema {
-					if k != "description" && k != "x-enum-descriptions" && k != "x-enum-varnames" {
-						out[k] = cloneAny(val)
-					}
-				}
-				for k, val := range v {
-					if k != "$ref" {
-						out[k] = cloneAny(val)
-					}
-				}
-				return out, nil
-			}
-		}
-		out := make(map[string]any, len(v))
-		for k, val := range v {
-			c, err := inlineSchemaRefs(val, opaque, enums)
-			if err != nil {
-				return nil, err
-			}
-			out[k] = c
-		}
-		return out, nil
-	default:
-		return node, nil
-	}
-}
-
-func collectRefs(node any, refs map[string]bool) {
+func containsRef(node any) string {
 	switch v := node.(type) {
 	case map[string]any:
 		if ref, ok := v["$ref"].(string); ok {
-			refs[ref] = true
+			return ref
 		}
 		for _, child := range v {
-			collectRefs(child, refs)
+			if ref := containsRef(child); ref != "" {
+				return ref
+			}
 		}
 	case []any:
 		for _, child := range v {
-			collectRefs(child, refs)
-		}
-	}
-}
-
-func reachableSchemas(roots []any, schemas map[string]any, prefix string) map[string]bool {
-	refs := map[string]bool{}
-	for _, r := range roots {
-		collectRefs(r, refs)
-	}
-	var pending []string
-	for r := range refs {
-		if name, ok := strings.CutPrefix(r, prefix); ok {
-			pending = append(pending, name)
-		}
-	}
-	seen := map[string]bool{}
-	for len(pending) > 0 {
-		name := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if seen[name] || schemas[name] == nil {
-			continue
-		}
-		seen[name] = true
-		childRefs := map[string]bool{}
-		collectRefs(schemas[name], childRefs)
-		for r := range childRefs {
-			if next, ok := strings.CutPrefix(r, prefix); ok {
-				pending = append(pending, next)
+			if ref := containsRef(child); ref != "" {
+				return ref
 			}
 		}
 	}
-	return seen
+	return ""
 }
 
 func convertParamList(params []any, componentSchemas map[string]any) ([]any, error) {
@@ -716,10 +565,8 @@ func convertParameter(param, componentSchemas map[string]any) (map[string]any, e
 		if err != nil {
 			return nil, err
 		}
-		refs := map[string]bool{}
-		collectRefs(conv, refs)
-		if len(refs) > 0 {
-			return nil, fmt.Errorf("non-body parameter %v resolves to schema $ref %q, which OAS 2.0 cannot represent", param["name"], slices.Sorted(maps.Keys(refs))[0])
+		if ref := containsRef(conv); ref != "" {
+			return nil, fmt.Errorf("non-body parameter %v resolves to schema $ref %q, which OAS 2.0 cannot represent", param["name"], ref)
 		}
 		if convMap, ok := conv.(map[string]any); ok {
 			for sk, sv := range convMap {

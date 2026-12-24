@@ -242,13 +242,8 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
 				refs[ref] = true
 				if isOAS2 {
-					// specgen emits only x-nullable, for an OAS3 nullable reference, and the
-					// description written next to the reference.
+					// specgen preserves only the description sibling written next to a $ref.
 					for k, sibling := range node {
-						if k == "x-nullable" {
-							require.Equal(t, true, sibling, "OAS2 x-nullable at %s must be true", path)
-							continue
-						}
 						if k == "description" {
 							require.IsType(t, "", sibling, "OAS2 $ref description at %s must be a string", path)
 							continue
@@ -259,7 +254,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				}
 			}
 			if rawAnyOf, hasAnyOf := node["anyOf"]; hasAnyOf && !isOAS2 && !strings.HasSuffix(path, ".properties") {
-				// specgen converts only a nullable reference: anyOf [{$ref}, {type: null}].
+				// Protocol schemas only use anyOf for a nullable reference: anyOf [{$ref}, {type: null}].
 				branches, ok := rawAnyOf.([]any)
 				require.True(t, ok, "anyOf at %s must be a list", path)
 				require.Len(t, branches, 2, "anyOf at %s must have a $ref branch and a null branch", path)
@@ -303,7 +298,7 @@ func TestOpenAPISpecValidity(t *testing.T) {
 					require.False(t, hasProps, "OAS2 schema with x-algorand-format at %s must be opaque", path)
 				} else if typ == "object" && !isOAS2 {
 					// Checking OAS3 covers the OAS2 objects converted from it. The only OAS2 objects
-					// that declare neither are the untyped values specgen emits for untypedSchemas.
+					// that declare neither are the untyped values specgen emits for inlinedUntypedSchemas.
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]

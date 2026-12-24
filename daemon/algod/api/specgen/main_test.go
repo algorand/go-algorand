@@ -78,12 +78,16 @@ func TestSpecUpToDate(t *testing.T) {
 		t.Fatalf("%s is stale; run `make -C daemon/algod/api generate`", combinedPath)
 	}
 
-	// Verify algod.oas2.json is up to date with algod.oas3.yml.
-	oas3Doc, err := decodeJSONObject(wantCombined, combinedPath)
+	// Verify algod.oas2.json is up to date with algod.rest.oas3.yml + protocol.oas3.yml.
+	restDoc, err := readJSONObject(restPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oas2Doc, err := ConvertAlgodOAS3ToOAS2(oas3Doc)
+	protoDoc, err := decodeJSONObject(wantProto, protoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oas2Doc, err := ConvertAlgodRESTToOAS2(restDoc, protoDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +104,7 @@ func TestSpecUpToDate(t *testing.T) {
 	}
 }
 
-func TestConvertOAS3ToOAS2_RefsAndNullability(t *testing.T) {
+func TestConvertOAS3ToOAS2_RefsAndParams(t *testing.T) {
 	doc := map[string]any{
 		"openapi": "3.1.0",
 		"info":    map[string]any{"title": "t", "version": "1"},
@@ -133,7 +137,7 @@ func TestConvertOAS3ToOAS2_RefsAndNullability(t *testing.T) {
 				},
 			},
 			"schemas": map[string]any{
-				"Inner": map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": []any{"string", "null"}}}},
+				"Inner": map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}},
 				"W": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -142,13 +146,6 @@ func TestConvertOAS3ToOAS2_RefsAndNullability(t *testing.T) {
 							"description": "kept",
 							"title":       "dropped",
 							"x-go-name":   "Dropped",
-						},
-						"nullref": map[string]any{
-							"description": "nullable ref",
-							"anyOf": []any{
-								map[string]any{"$ref": "#/components/schemas/Inner"},
-								map[string]any{"type": "null"},
-							},
 						},
 					},
 				},
@@ -165,13 +162,6 @@ func TestConvertOAS3ToOAS2_RefsAndNullability(t *testing.T) {
 	wProps := defs["W"].(map[string]any)["properties"].(map[string]any)
 	if !reflect.DeepEqual(wProps["ref"], map[string]any{"$ref": "#/definitions/Inner", "description": "kept"}) {
 		t.Fatalf("unexpected ref: %#v", wProps["ref"])
-	}
-	if !reflect.DeepEqual(wProps["nullref"], map[string]any{"$ref": "#/definitions/Inner", "description": "nullable ref", "x-nullable": true}) {
-		t.Fatalf("unexpected nullref: %#v", wProps["nullref"])
-	}
-	innerA := defs["Inner"].(map[string]any)["properties"].(map[string]any)["a"].(map[string]any)
-	if innerA["type"] != "string" || innerA["x-nullable"] != true {
-		t.Fatalf("unexpected nullable string: %#v", innerA)
 	}
 
 	getOp := oas2["paths"].(map[string]any)["/x"].(map[string]any)["get"].(map[string]any)
@@ -217,18 +207,14 @@ func TestConvertOAS3ToOAS2_OpaqueAndEnumInlining(t *testing.T) {
 				"SignedTxn": map[string]any{
 					"type":              "object",
 					"x-algorand-format": "SignedTransaction",
-					"properties":        map[string]any{"h": map[string]any{"$ref": "#/components/schemas/Hidden"}},
 				},
-				"Hidden": map[string]any{"type": "object", "properties": map[string]any{"x": map[string]any{"type": "string"}}},
 				"Delta": map[string]any{
 					"type":              "object",
 					"description":       "delta desc",
 					"x-algorand-format": "StateDelta",
-					"properties":        map[string]any{"a": map[string]any{"type": "integer"}},
 				},
 				"SourceMap": map[string]any{
-					"type":       "object",
-					"properties": map[string]any{"version": map[string]any{"type": "integer"}},
+					"type": "object",
 				},
 				"Kind": map[string]any{
 					"type":                "string",
@@ -242,18 +228,18 @@ func TestConvertOAS3ToOAS2_OpaqueAndEnumInlining(t *testing.T) {
 	}
 
 	oas2, err := convertOAS3ToOAS2(doc, oas2Options{
-		namedOpaqueSchemas: map[string]bool{"Delta": true},
-		untypedSchemas:     map[string]bool{"SourceMap": true},
-		inlinedEnumSchemas: map[string]bool{"Kind": true},
+		inlinedOpaqueSchemas:  setOf("SignedTxn"),
+		inlinedUntypedSchemas: setOf("SourceMap"),
+		inlinedEnumSchemas:    setOf("Kind"),
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	defs := oas2["definitions"].(map[string]any)
-	for _, dropped := range []string{"SignedTxn", "Hidden", "SourceMap", "Kind"} {
+	for _, dropped := range []string{"SignedTxn", "SourceMap", "Kind"} {
 		if _, exists := defs[dropped]; exists {
-			t.Fatalf("expected unreachable definition %q to be pruned", dropped)
+			t.Fatalf("expected inlined definition %q to be removed", dropped)
 		}
 	}
 	if !reflect.DeepEqual(defs["Delta"], map[string]any{
