@@ -58,7 +58,7 @@ var (
 	// supports it and forbids $ref siblings.
 	droppableRefSiblings = setOf("description", "title", "deprecated", "example", "examples", "writeOnly")
 
-	// Protocol schemas pulled into algod.oas2.json from protocol.oas3.yml.
+	// Protocol schemas pulled into algod.oas2.json from the Go-reflected protocol schemas.
 	// All other protocol boundary schemas stay opaque stubs from algod.rest.oas3.yml.
 	oas2ProtocolSchemas = []string{"Genesis", "GenesisAccountData", "GenesisAllocation", "SigType"}
 )
@@ -704,7 +704,10 @@ func convertOperation(op, componentResponses, componentSchemas map[string]any) (
 		if err != nil {
 			return nil, err
 		}
-		bodyName, _ := rb["x-body-name"].(string)
+		bodyName, _ := op["x-codegen-request-body-name"].(string)
+		if bodyName == "" {
+			bodyName, _ = rb["x-body-name"].(string)
+		}
 		if bodyName == "" {
 			bodyName = "body"
 		}

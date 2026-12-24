@@ -17,7 +17,6 @@
 package test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -38,18 +37,12 @@ import (
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
-func loadSpecRawAndJSON(t *testing.T, relPath string) ([]byte, map[string]any) {
+func loadSpecJSON(t *testing.T, relPath string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", relPath))
 	require.NoError(t, err)
 	var spec map[string]any
 	require.NoError(t, json.Unmarshal(data, &spec))
-	return data, spec
-}
-
-func loadSpecJSON(t *testing.T, relPath string) map[string]any {
-	t.Helper()
-	_, spec := loadSpecRawAndJSON(t, relPath)
 	return spec
 }
 
@@ -139,58 +132,19 @@ func TestOpenAPIRestEnumsInSync(t *testing.T) {
 	require.Equal(t, expected, enumStrings(t, statusSchema), "AccountStatus enum out of sync with basics.Status")
 }
 
-func mapKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
 var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch"}
 
-// TestOpenAPISpecValidity enforces typing and structural invariants on both
-// algod.oas3.yml (combined OpenAPI 3.1 spec) and generated algod.oas2.json.
+// TestOpenAPISpecValidity enforces typing, reference, and route-coverage invariants on
+// algod.oas3.yml. Canonical formatting and OAS 2.0 conversion are tested in specgen.
 func TestOpenAPISpecValidity(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
 
-	oas3Raw, oas3 := loadSpecRawAndJSON(t, "algod.oas3.yml")
-	oas2 := loadSpecJSON(t, "algod.oas2.json")
-
-	// algod.oas3.yml must be formatted as canonical JSON (2-space indent, sorted keys, trailing newline).
-	var canonicalBuf bytes.Buffer
-	enc := json.NewEncoder(&canonicalBuf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	require.NoError(t, enc.Encode(oas3))
-	require.Equal(t, canonicalBuf.String(), string(oas3Raw), "algod.oas3.yml must be canonical JSON")
-
+	oas3 := loadSpecJSON(t, "algod.oas3.yml")
 	require.Equal(t, "3.1.0", oas3["openapi"])
 	require.NotContains(t, oas3, "x-original-swagger-version")
-	require.Equal(t, "2.0", oas2["swagger"])
 
-	// Verify OAS3 and generated OAS2 have matching top-level collections.
 	oas3Paths := nestedMap(t, oas3, "paths")
-	oas2Paths := nestedMap(t, oas2, "paths")
-	require.Equal(t, mapKeys(oas3Paths), mapKeys(oas2Paths), "OAS3 and OAS2 paths differ")
-	// specgen inlines references to schemas carrying x-algorand-format and drops the
-	// definitions that are then unreferenced, so OAS2 definitions are a subset of OAS3 schemas.
-	oas3Schemas := nestedMap(t, oas3, "components", "schemas")
-	for name := range nestedMap(t, oas2, "definitions") {
-		require.Contains(t, oas3Schemas, name, "OAS2 definition %s is not an OAS3 schema", name)
-	}
-	require.Equal(t,
-		mapKeys(nestedMap(t, oas3, "components", "parameters")),
-		mapKeys(nestedMap(t, oas2, "parameters")),
-		"OAS3 and OAS2 parameters differ",
-	)
-	require.Equal(t,
-		mapKeys(nestedMap(t, oas3, "components", "responses")),
-		mapKeys(nestedMap(t, oas2, "responses")),
-		"OAS3 and OAS2 responses differ",
-	)
 
 	// Every common route (except CORS OPTIONS) must be documented in algod.oas3.yml.
 	for _, route := range common.Routes {
@@ -203,102 +157,75 @@ func TestOpenAPISpecValidity(t *testing.T) {
 		require.True(t, ok, "method %s missing on path %s in algod.oas3.yml", route.Method, route.Path)
 	}
 
-	checkResponses := func(t *testing.T, paths map[string]any) {
-		t.Helper()
-		for pathKey, rawItem := range paths {
-			item, ok := rawItem.(map[string]any)
+	for pathKey, rawItem := range oas3Paths {
+		item, ok := rawItem.(map[string]any)
+		require.True(t, ok)
+		for method, rawOp := range item {
+			if !slices.Contains(httpMethods, method) {
+				continue
+			}
+			op, ok := rawOp.(map[string]any)
 			require.True(t, ok)
-			for method, rawOp := range item {
-				if !slices.Contains(httpMethods, method) {
-					continue
-				}
-				op, ok := rawOp.(map[string]any)
+			responses, ok := op["responses"].(map[string]any)
+			require.True(t, ok, "%s %s missing responses", method, pathKey)
+			require.NotEmpty(t, responses, "%s %s has empty responses", method, pathKey)
+			for code, rawResp := range responses {
+				resp, ok := rawResp.(map[string]any)
 				require.True(t, ok)
-				responses, ok := op["responses"].(map[string]any)
-				require.True(t, ok, "%s %s missing responses", method, pathKey)
-				require.NotEmpty(t, responses, "%s %s has empty responses", method, pathKey)
-				for code, rawResp := range responses {
-					resp, ok := rawResp.(map[string]any)
-					require.True(t, ok)
-					_, hasType := resp["type"]
-					require.False(t, hasType, "%s %s response %s must not have top-level 'type'", method, pathKey, code)
-					if _, hasRef := resp["$ref"]; !hasRef {
-						_, hasDesc := resp["description"]
-						require.True(t, hasDesc, "%s %s response %s missing description", method, pathKey, code)
-					}
+				_, hasType := resp["type"]
+				require.False(t, hasType, "%s %s response %s must not have top-level 'type'", method, pathKey, code)
+				if _, hasRef := resp["$ref"]; !hasRef {
+					_, hasDesc := resp["description"]
+					require.True(t, hasDesc, "%s %s response %s missing description", method, pathKey, code)
 				}
 			}
 		}
 	}
+	for name, rawResp := range nestedMap(t, oas3, "components", "responses") {
+		resp, ok := rawResp.(map[string]any)
+		require.True(t, ok)
+		_, hasDesc := resp["description"]
+		require.True(t, hasDesc, "components.responses.%s missing description", name)
+	}
 
-	var walkSpec func(t *testing.T, root map[string]any, v any, path string, isOAS2 bool, refs map[string]bool)
-	walkSpec = func(t *testing.T, root map[string]any, v any, path string, isOAS2 bool, refs map[string]bool) {
+	refs := make(map[string]bool)
+	var walkSpec func(v any, path string)
+	walkSpec = func(v any, path string) {
 		t.Helper()
 		switch node := v.(type) {
 		case map[string]any:
 			if rawRef, hasRef := node["$ref"]; hasRef {
 				ref, ok := rawRef.(string)
 				require.True(t, ok, "$ref at %s must be a string", path)
-				require.True(t, resolveJSONPointer(root, ref), "broken $ref %q at %s", ref, path)
+				require.True(t, resolveJSONPointer(oas3, ref), "broken $ref %q at %s", ref, path)
 				refs[ref] = true
-				if isOAS2 {
-					// specgen preserves only the description sibling written next to a $ref.
-					for k, sibling := range node {
-						if k == "description" {
-							require.IsType(t, "", sibling, "OAS2 $ref description at %s must be a string", path)
-							continue
-						}
-						require.Equal(t, "$ref", k, "OAS2 $ref at %s must not have sibling keys: %v", path, mapKeys(node))
-					}
-					require.NotContains(t, ref, "#/components/", "OAS2 $ref at %s still points to #/components/", path)
-				}
 			}
-			if rawAnyOf, hasAnyOf := node["anyOf"]; hasAnyOf && !isOAS2 && !strings.HasSuffix(path, ".properties") {
+			if rawAnyOf, hasAnyOf := node["anyOf"]; hasAnyOf && !strings.HasSuffix(path, ".properties") {
 				// Protocol schemas only use anyOf for a nullable reference: anyOf [{$ref}, {type: null}].
 				branches, ok := rawAnyOf.([]any)
 				require.True(t, ok, "anyOf at %s must be a list", path)
 				require.Len(t, branches, 2, "anyOf at %s must have a $ref branch and a null branch", path)
-				var refs, nulls int
+				var refCount, nullCount int
 				for _, rawBranch := range branches {
 					branch, ok := rawBranch.(map[string]any)
 					require.True(t, ok, "anyOf branch at %s must be an object", path)
 					if _, ok := branch["$ref"]; ok {
-						refs++
+						refCount++
 					} else {
 						require.Equal(t, map[string]any{"type": "null"}, branch, "anyOf at %s may only add null to a $ref", path)
-						nulls++
+						nullCount++
 					}
 				}
-				require.Equal(t, 1, refs, "anyOf at %s must have exactly one $ref branch", path)
-				require.Equal(t, 1, nulls, "anyOf at %s must have exactly one null branch", path)
-			}
-			if isOAS2 && !strings.HasSuffix(path, ".properties") {
-				for _, forbidden := range []string{"requestBody", "content", "style", "explode", "nullable", "const", "anyOf", "oneOf"} {
-					_, found := node[forbidden]
-					require.False(t, found, "OAS2 contains OAS3-only key %q at %s", forbidden, path)
-				}
-				if inVal, hasIn := node["in"].(string); hasIn && inVal != "body" && !strings.HasPrefix(path, "oas2.securityDefinitions.") {
-					_, hasSchema := node["schema"]
-					require.False(t, hasSchema, "OAS2 non-body parameter at %s must not have 'schema'", path)
-				}
+				require.Equal(t, 1, refCount, "anyOf at %s must have exactly one $ref branch", path)
+				require.Equal(t, 1, nullCount, "anyOf at %s must have exactly one null branch", path)
 			}
 			for _, typ := range schemaTypes(node["type"]) {
 				require.NotEqual(t, "number", typ, "disallowed 'number' type at %s; use 'integer' with format", path)
-				// OAS2 integers follow the legacy OAS2 spec, which left format off most of them
-				// (see dropGoTypedIntegerFormats in specgen/oas2.go).
-				if typ == "integer" && !isOAS2 {
+				if typ == "integer" {
 					_, hasFmt := node["format"].(string)
 					require.True(t, hasFmt, "integer at %s must specify format (e.g. uint64 or int64)", path)
 				}
-				_, hasHint := node["x-algorand-format"]
-				if isOAS2 && hasHint {
-					// specgen emits schemas carrying x-algorand-format as opaque values
-					// that SDK generators map to hand-written types.
-					_, hasProps := node["properties"]
-					require.False(t, hasProps, "OAS2 schema with x-algorand-format at %s must be opaque", path)
-				} else if typ == "object" && !isOAS2 {
-					// Checking OAS3 covers the OAS2 objects converted from it. The only OAS2 objects
-					// that declare neither are the untyped values specgen emits for inlinedUntypedSchemas.
+				if typ == "object" {
 					_, hasProps := node["properties"]
 					_, hasAddl := node["additionalProperties"]
 					_, hasRef := node["$ref"]
@@ -317,50 +244,25 @@ func TestOpenAPISpecValidity(t *testing.T) {
 				}
 			}
 			for k, child := range node {
-				walkSpec(t, root, child, path+"."+k, isOAS2, refs)
+				walkSpec(child, path+"."+k)
 			}
 		case []any:
 			for i, child := range node {
-				walkSpec(t, root, child, fmt.Sprintf("%s[%d]", path, i), isOAS2, refs)
+				walkSpec(child, fmt.Sprintf("%s[%d]", path, i))
 			}
 		}
 	}
 
-	t.Run("OAS3", func(t *testing.T) {
-		checkResponses(t, oas3Paths)
-		for name, rawResp := range nestedMap(t, oas3, "components", "responses") {
-			resp, ok := rawResp.(map[string]any)
-			require.True(t, ok)
-			_, hasDesc := resp["description"]
-			require.True(t, hasDesc, "components.responses.%s missing description", name)
-		}
-		refs := make(map[string]bool)
-		walkSpec(t, oas3, oas3, "oas3", false, refs)
-		for name := range nestedMap(t, oas3, "components", "schemas") {
-			require.True(t, refs["#/components/schemas/"+name], "components.schemas.%s is unreferenced", name)
-		}
-		for name := range nestedMap(t, oas3, "components", "parameters") {
-			require.True(t, refs["#/components/parameters/"+name], "components.parameters.%s is unreferenced", name)
-		}
-		for name := range nestedMap(t, oas3, "components", "responses") {
-			require.True(t, refs["#/components/responses/"+name], "components.responses.%s is unreferenced", name)
-		}
-	})
-
-	t.Run("OAS2", func(t *testing.T) {
-		checkResponses(t, oas2Paths)
-		for name, rawResp := range nestedMap(t, oas2, "responses") {
-			resp, ok := rawResp.(map[string]any)
-			require.True(t, ok)
-			_, hasDesc := resp["description"]
-			require.True(t, hasDesc, "responses.%s missing description", name)
-		}
-		refs := make(map[string]bool)
-		walkSpec(t, oas2, oas2, "oas2", true, refs)
-		for name := range nestedMap(t, oas2, "definitions") {
-			require.True(t, refs["#/definitions/"+name], "definitions.%s is unreferenced", name)
-		}
-	})
+	walkSpec(oas3, "oas3")
+	for name := range nestedMap(t, oas3, "components", "schemas") {
+		require.True(t, refs["#/components/schemas/"+name], "components.schemas.%s is unreferenced", name)
+	}
+	for name := range nestedMap(t, oas3, "components", "parameters") {
+		require.True(t, refs["#/components/parameters/"+name], "components.parameters.%s is unreferenced", name)
+	}
+	for name := range nestedMap(t, oas3, "components", "responses") {
+		require.True(t, refs["#/components/responses/"+name], "components.responses.%s is unreferenced", name)
+	}
 }
 
 // schemaAllowsNull reports whether an OAS3 schema accepts JSON null, either through a

@@ -1,5 +1,4 @@
 SPECS := \
- protocol.oas3.yml \
  algod.oas3.yml \
  algod.oas2.json
 
@@ -28,12 +27,12 @@ generate: all
 OAPI := go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1
 SPECGEN := go run ./specgen
 
-# Generate protocol.oas3.yml, algod.oas3.yml, and algod.oas2.json in one pass.
+# Generate algod.oas3.yml and algod.oas2.json in one pass.
 # specgen only rewrites files whose contents changed.
 specs:
 	jq < algod.rest.oas3.yml > /dev/null  # fail with a nice explanation if json is malformed
 	! grep '"type": "number"' algod.rest.oas3.yml  # Don't use the number type. Use integer (and format uint64 usually)
-	$(SPECGEN) -meta specgen/metadata.json -rest algod.rest.oas3.yml -protocol protocol.oas3.yml -oas3 algod.oas3.yml -oas2 algod.oas2.json
+	$(SPECGEN) -meta specgen/metadata.json -rest algod.rest.oas3.yml -oas3 algod.oas3.yml -oas2 algod.oas2.json
 
 # Pattern rule for all routes.go generation (generated from the REST spec so protocol structs stay out of model/types.go).
 %/routes.go: %/routes.yml algod.rest.oas3.yml Makefile

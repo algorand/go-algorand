@@ -29,7 +29,6 @@ func TestSpecUpToDate(t *testing.T) {
 	apiDir := ".."
 	metaPath := "metadata.json"
 	restPath := filepath.Join(apiDir, "algod.rest.oas3.yml")
-	protoPath := filepath.Join(apiDir, "protocol.oas3.yml")
 	combinedPath := filepath.Join(apiDir, "algod.oas3.yml")
 	oas2Path := filepath.Join(apiDir, "algod.oas2.json")
 
@@ -52,21 +51,17 @@ func TestSpecUpToDate(t *testing.T) {
 		}
 	}
 
-	// Verify protocol.oas3.yml is up to date with Go structs and metadata.json.
-	wantProto, err := GenerateProtocol(metaPath)
+	restDoc, err := readJSONObject(restPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotProto, err := os.ReadFile(protoPath)
+	protoDoc, err := GenerateProtocolDoc(metaPath)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !bytes.Equal(gotProto, wantProto) {
-		t.Fatalf("%s is stale; run `make -C daemon/algod/api generate`", protoPath)
 	}
 
-	// Verify algod.oas3.yml is up to date with algod.rest.oas3.yml + protocol.oas3.yml.
-	wantCombined, err := CombineSpecs(restPath, wantProto)
+	// Verify algod.oas3.yml is up to date with algod.rest.oas3.yml + Go protocol structs.
+	wantCombined, err := CombineSpecs(restDoc, protoDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,15 +73,7 @@ func TestSpecUpToDate(t *testing.T) {
 		t.Fatalf("%s is stale; run `make -C daemon/algod/api generate`", combinedPath)
 	}
 
-	// Verify algod.oas2.json is up to date with algod.rest.oas3.yml + protocol.oas3.yml.
-	restDoc, err := readJSONObject(restPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	protoDoc, err := decodeJSONObject(wantProto, protoPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Verify algod.oas2.json is up to date with algod.rest.oas3.yml + Genesis*/SigType.
 	oas2Doc, err := ConvertAlgodRESTToOAS2(restDoc, protoDoc)
 	if err != nil {
 		t.Fatal(err)

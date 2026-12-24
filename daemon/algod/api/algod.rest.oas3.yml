@@ -5422,8 +5422,7 @@
             }
           },
           "description": "The participation key to add to the node",
-          "required": true,
-          "x-body-name": "participationkey"
+          "required": true
         },
         "responses": {
           "200": {
@@ -5758,8 +5757,7 @@
             }
           },
           "description": "The state proof keys to add to an existing participation ID",
-          "required": true,
-          "x-body-name": "keymap"
+          "required": true
         },
         "responses": {
           "200": {
@@ -6068,8 +6066,7 @@
             }
           },
           "description": "TEAL source code to be compiled",
-          "required": true,
-          "x-body-name": "source"
+          "required": true
         },
         "responses": {
           "200": {
@@ -6137,8 +6134,7 @@
             }
           },
           "description": "TEAL program binary to be disassembled",
-          "required": true,
-          "x-body-name": "source"
+          "required": true
         },
         "responses": {
           "200": {
@@ -6215,8 +6211,7 @@
             }
           },
           "description": "The byte encoded signed transaction to broadcast to network",
-          "required": true,
-          "x-body-name": "rawtxn"
+          "required": true
         },
         "responses": {
           "200": {
@@ -6298,8 +6293,7 @@
             }
           },
           "description": "The byte encoded signed transaction to broadcast to network",
-          "required": true,
-          "x-body-name": "rawtxn"
+          "required": true
         },
         "responses": {
           "200": {
@@ -6606,8 +6600,7 @@
             }
           },
           "description": "The transactions to simulate, along with any other inputs. JSON request bodies cannot represent non-UTF-8 bytes in asset parameters (apar.{an,un,au}); use application/msgpack for lossless input.",
-          "required": true,
-          "x-body-name": "request"
+          "required": true
         },
         "responses": {
           "200": {

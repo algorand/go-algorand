@@ -588,13 +588,6 @@
       "sig": {
         "description": "Ed25519 signature delegating authority to the program."
       }
-    },
-    "x-algorand-exclusive": {
-      "description": "The signature that delegates the authority of the account that signed it to the program, if any. A LogicSig carries at most one; without one, the program is the account, whose address is the program's hash.",
-      "kinds": {
-        "$ref": "#/components/schemas/LogicSigDelegationType"
-      },
-      "name": "Delegation"
     }
   },
   "MerkleArrayProof": {
@@ -922,13 +915,6 @@
       "s": {
         "description": "Asset index."
       }
-    },
-    "x-algorand-exclusive": {
-      "description": "The resource that the entry references. An entry references at most one; an empty entry adds box quota.",
-      "kinds": {
-        "$ref": "#/components/schemas/ResourceRefType"
-      },
-      "name": "Resource"
     }
   },
   "ResourceRefType": {
@@ -1008,13 +994,6 @@
       "sig": {
         "description": "Ed25519 signature."
       }
-    },
-    "x-algorand-exclusive": {
-      "description": "The signature that authorizes the transaction. A transaction carries at most one; only a state proof transaction is valid without one.",
-      "kinds": {
-        "$ref": "#/components/schemas/SigType"
-      },
-      "name": "Signature"
     }
   },
   "SignedTransactionInBlock": {
@@ -1096,62 +1075,6 @@
       "type": {
         "description": "Transaction type."
       }
-    },
-    "x-algorand-tagged": {
-      "description": "The fields of the transaction's type. A node rejects a transaction with fields of another type.",
-      "field": "Fields",
-      "name": "TransactionFields",
-      "tag": "type",
-      "variants": [
-        {
-          "schema": {
-            "$ref": "#/components/schemas/PaymentTxnFields"
-          },
-          "value": "pay"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/KeyregTxnFields"
-          },
-          "value": "keyreg"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/AssetConfigTxnFields"
-          },
-          "value": "acfg"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/AssetTransferTxnFields"
-          },
-          "value": "axfer"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/AssetFreezeTxnFields"
-          },
-          "value": "afrz"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/ApplicationCallTxnFields"
-          },
-          "value": "appl"
-        },
-        {
-          "schema": {
-            "$ref": "#/components/schemas/StateProofTxnFields"
-          },
-          "value": "stpf"
-        },
-        {
-          "properties": [
-            "hb"
-          ],
-          "value": "hb"
-        }
-      ]
     }
   },
   "TransactionHeader": {
@@ -1291,27 +1214,6 @@
       "ui": {
         "description": "Uint value."
       }
-    },
-    "x-algorand-tagged": {
-      "tag": "at",
-      "variants": [
-        {
-          "properties": [
-            "bs"
-          ],
-          "value": 1
-        },
-        {
-          "properties": [
-            "ui"
-          ],
-          "value": 2
-        },
-        {
-          "properties": [],
-          "value": 3
-        }
-      ]
     }
   },
   "VoteAuthenticator": {

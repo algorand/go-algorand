@@ -14,15 +14,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with go-algorand.  If not, see <https://www.gnu.org/licenses/>.
 
-// Command specgen generates protocol.oas3.yml from Go protocol structs and
-// specgen/metadata.json, combines it with the hand-maintained algod.rest.oas3.yml
-// into algod.oas3.yml, converts algod.oas3.yml to legacy OpenAPI 2.0 (algod.oas2.json),
-// and formats OpenAPI spec files as canonical JSON.
+// Command specgen generates protocol schemas from Go protocol structs and
+// specgen/metadata.json, combines them with the hand-maintained algod.rest.oas3.yml
+// into algod.oas3.yml, converts algod.rest.oas3.yml (+ Genesis* and SigType) to
+// legacy OpenAPI 2.0 (algod.oas2.json), and formats OpenAPI spec files as canonical JSON.
 //
 // Usage from daemon/algod/api:
 //
 //	go run ./specgen -meta specgen/metadata.json -rest algod.rest.oas3.yml \
-//		-protocol protocol.oas3.yml -oas3 algod.oas3.yml -oas2 algod.oas2.json
+//		-oas3 algod.oas3.yml -oas2 algod.oas2.json
 //	go run ./specgen -fmt algod.rest.oas3.yml
 package main
 
@@ -33,7 +33,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -126,19 +125,6 @@ var aliases = map[reflect.Type]reflect.Type{
 	reflect.TypeFor[merklearray.SingleLeafProof](): reflect.TypeFor[merklearray.Proof](),
 }
 
-// txnTypeFields names, for each transaction type, the schema of the embedded struct of
-// transactions.Transaction whose fields WellFormed allows for that type. A heartbeat's fields are
-// the hb property instead.
-var txnTypeFields = map[protocol.TxType]string{
-	protocol.PaymentTx:         "PaymentTxnFields",
-	protocol.KeyRegistrationTx: "KeyregTxnFields",
-	protocol.AssetConfigTx:     "AssetConfigTxnFields",
-	protocol.AssetTransferTx:   "AssetTransferTxnFields",
-	protocol.AssetFreezeTx:     "AssetFreezeTxnFields",
-	protocol.ApplicationCallTx: "ApplicationCallTxnFields",
-	protocol.StateProofTx:      "StateProofTxnFields",
-}
-
 // schemaMeta holds hand-maintained metadata for a generated protocol schema that
 // Go reflection cannot derive (descriptions, semantic hints, etc.).
 type schemaMeta struct {
@@ -146,8 +132,6 @@ type schemaMeta struct {
 	Title            string                    `json:"title,omitempty"`
 	Required         []string                  `json:"required,omitempty"`
 	LossyJSON        bool                      `json:"x-algorand-lossy-json,omitempty"`
-	Exclusive        map[string]any            `json:"x-algorand-exclusive,omitempty"`
-	Tagged           map[string]any            `json:"x-algorand-tagged,omitempty"`
 	EnumDescriptions []string                  `json:"x-enum-descriptions,omitempty"`
 	Properties       map[string]map[string]any `json:"properties,omitempty"`
 }
@@ -201,8 +185,9 @@ type generator struct {
 	tagKeys    map[reflect.Type]string
 }
 
-// GenerateProtocol builds protocol.oas3.yml from the Go protocol types, enums, and metadata file.
-func GenerateProtocol(metaPath string) ([]byte, error) {
+// GenerateProtocolDoc builds the protocol OpenAPI 3.1 schema document in memory from
+// Go protocol types, enums, and the metadata file.
+func GenerateProtocolDoc(metaPath string) (map[string]any, error) {
 	metaData, err := os.ReadFile(metaPath)
 	if err != nil {
 		return nil, err
@@ -217,7 +202,7 @@ func GenerateProtocol(metaPath string) ([]byte, error) {
 	return generateProtocolFromMeta(meta)
 }
 
-func generateProtocolFromMeta(meta map[string]schemaMeta) ([]byte, error) {
+func generateProtocolFromMeta(meta map[string]schemaMeta) (map[string]any, error) {
 	g := &generator{
 		schemas:    make(map[string]map[string]any),
 		fieldTypes: make(map[string]map[string]reflect.Type),
@@ -242,7 +227,7 @@ func generateProtocolFromMeta(meta map[string]schemaMeta) ([]byte, error) {
 		}
 	}
 
-	if err := g.addEnums(); err != nil {
+	if err := g.addEnumsAndUnions(); err != nil {
 		return nil, err
 	}
 
@@ -250,25 +235,18 @@ func generateProtocolFromMeta(meta map[string]schemaMeta) ([]byte, error) {
 		return nil, err
 	}
 
-	if err := g.validateExtensions(); err != nil {
-		return nil, err
+	schemas := make(map[string]any, len(g.schemas))
+	for k, v := range g.schemas {
+		schemas[k] = v
 	}
-
-	doc := map[string]any{
-		"openapi": "3.1.0",
-		"info": map[string]any{
-			"title":       "Algorand Protocol Schemas",
-			"version":     "1.0.0",
-			"description": "Generated from Go protocol structs by daemon/algod/api/specgen. Do not edit by hand; edit specgen/metadata.json for descriptions and hints.",
-		},
+	return map[string]any{
 		"components": map[string]any{
-			"schemas": g.schemas,
+			"schemas": schemas,
 		},
-	}
-	return CanonicalJSON(doc)
+	}, nil
 }
 
-func (g *generator) addEnums() error {
+func (g *generator) addEnumsAndUnions() error {
 	// OnCompletion: derived from transactions.OnCompletion constants.
 	var ocValues, ocNames []any
 	for oc := transactions.OnCompletion(0); ; oc++ {
@@ -287,19 +265,22 @@ func (g *generator) addEnums() error {
 		"x-algorand-format": "OnCompletion",
 	}
 
-	// TransactionType: derived from protocol.TxType constants and checked against logic.TxnTypeNames.
+	// TransactionType and Transaction's x-algorand-tagged union: derived from protocol.TxType
+	// constants and checked against logic.TxnTypeNames.
 	txTypes := []struct {
-		val  protocol.TxType
-		name string
+		val        protocol.TxType
+		name       string
+		fieldsType reflect.Type // embedded struct type, or nil when using prop
+		prop       string
 	}{
-		{protocol.PaymentTx, "Payment"},
-		{protocol.KeyRegistrationTx, "KeyRegistration"},
-		{protocol.AssetConfigTx, "AssetConfig"},
-		{protocol.AssetTransferTx, "AssetTransfer"},
-		{protocol.AssetFreezeTx, "AssetFreeze"},
-		{protocol.ApplicationCallTx, "ApplicationCall"},
-		{protocol.StateProofTx, "StateProof"},
-		{protocol.HeartbeatTx, "Heartbeat"},
+		{protocol.PaymentTx, "Payment", reflect.TypeFor[transactions.PaymentTxnFields](), ""},
+		{protocol.KeyRegistrationTx, "KeyRegistration", reflect.TypeFor[transactions.KeyregTxnFields](), ""},
+		{protocol.AssetConfigTx, "AssetConfig", reflect.TypeFor[transactions.AssetConfigTxnFields](), ""},
+		{protocol.AssetTransferTx, "AssetTransfer", reflect.TypeFor[transactions.AssetTransferTxnFields](), ""},
+		{protocol.AssetFreezeTx, "AssetFreeze", reflect.TypeFor[transactions.AssetFreezeTxnFields](), ""},
+		{protocol.ApplicationCallTx, "ApplicationCall", reflect.TypeFor[transactions.ApplicationCallTxnFields](), ""},
+		{protocol.StateProofTx, "StateProof", reflect.TypeFor[transactions.StateProofTxnFields](), ""},
+		{protocol.HeartbeatTx, "Heartbeat", nil, "hb"},
 	}
 	var wantTx, gotTx []string
 	for _, name := range logic.TxnTypeNames {
@@ -307,11 +288,22 @@ func (g *generator) addEnums() error {
 			wantTx = append(wantTx, name)
 		}
 	}
-	var txValues, txNames []any
+	var txValues, txNames, txVariants []any
 	for _, tt := range txTypes {
 		gotTx = append(gotTx, string(tt.val))
 		txValues = append(txValues, string(tt.val))
 		txNames = append(txNames, tt.name)
+		if tt.fieldsType != nil {
+			txVariants = append(txVariants, map[string]any{
+				"value":  string(tt.val),
+				"schema": map[string]any{"$ref": schemaRefPrefix + schemaName(tt.fieldsType)},
+			})
+		} else {
+			txVariants = append(txVariants, map[string]any{
+				"value":      string(tt.val),
+				"properties": []any{tt.prop},
+			})
+		}
 	}
 	slices.Sort(wantTx)
 	slices.Sort(gotTx)
@@ -323,29 +315,60 @@ func (g *generator) addEnums() error {
 		"enum":            txValues,
 		"x-enum-varnames": txNames,
 	}
+	g.schemas["Transaction"]["x-algorand-tagged"] = map[string]any{
+		"name":        "TransactionFields",
+		"field":       "Fields",
+		"description": "The fields of the transaction's type. A node rejects a transaction with fields of another type.",
+		"tag":         "type",
+		"variants":    txVariants,
+	}
 
-	// SigType: signature fields of transactions.SignedTxn.
-	g.schemas["SigType"] = structFieldEnum(
-		reflect.TypeFor[transactions.SignedTxn](),
-		map[string]bool{"txn": true, "sgnr": true},
-		map[string]string{"SKsig": "SaltedKeySig"},
-	)
+	// Exclusive property groups and their corresponding kinds enums, derived directly from Go structs.
+	exclusiveGroups := []struct {
+		schema           string
+		typ              reflect.Type
+		enumName         string
+		unionName        string
+		description      string
+		exclude          map[string]bool
+		varnameOverrides map[string]string
+	}{
+		{
+			schema:           "SignedTransaction",
+			typ:              reflect.TypeFor[transactions.SignedTxn](),
+			enumName:         "SigType",
+			unionName:        "Signature",
+			description:      "The signature that authorizes the transaction. A transaction carries at most one; only a state proof transaction is valid without one.",
+			exclude:          map[string]bool{"txn": true, "sgnr": true},
+			varnameOverrides: map[string]string{"SKsig": "SaltedKeySig"},
+		},
+		{
+			schema:           "LogicSignature",
+			typ:              reflect.TypeFor[transactions.LogicSig](),
+			enumName:         "LogicSigDelegationType",
+			unionName:        "Delegation",
+			description:      "The signature that delegates the authority of the account that signed it to the program, if any. A LogicSig carries at most one; without one, the program is the account, whose address is the program's hash.",
+			exclude:          map[string]bool{"l": true, "arg": true},
+			varnameOverrides: map[string]string{"LMsig": "Lmsig", "SKsig": "SaltedKeySig"},
+		},
+		{
+			schema:      "ResourceRef",
+			typ:         reflect.TypeFor[transactions.ResourceRef](),
+			enumName:    "ResourceRefType",
+			unionName:   "Resource",
+			description: "The resource that the entry references. An entry references at most one; an empty entry adds box quota.",
+		},
+	}
+	for _, eg := range exclusiveGroups {
+		g.schemas[eg.enumName] = structFieldEnum(eg.typ, eg.exclude, eg.varnameOverrides)
+		g.schemas[eg.schema]["x-algorand-exclusive"] = map[string]any{
+			"name":        eg.unionName,
+			"description": eg.description,
+			"kinds":       map[string]any{"$ref": schemaRefPrefix + eg.enumName},
+		}
+	}
 
-	// LogicSigDelegationType: delegation signature fields of transactions.LogicSig.
-	g.schemas["LogicSigDelegationType"] = structFieldEnum(
-		reflect.TypeFor[transactions.LogicSig](),
-		map[string]bool{"l": true, "arg": true},
-		map[string]string{"LMsig": "Lmsig", "SKsig": "SaltedKeySig"},
-	)
-
-	// ResourceRefType: fields of transactions.ResourceRef.
-	g.schemas["ResourceRefType"] = structFieldEnum(
-		reflect.TypeFor[transactions.ResourceRef](),
-		nil,
-		nil,
-	)
-
-	// DeltaAction: derived from basics.DeltaAction constants.
+	// DeltaAction and ValueDelta's x-algorand-tagged union: derived from basics.DeltaAction constants.
 	g.schemas["DeltaAction"] = map[string]any{
 		"type":   "integer",
 		"format": "uint64",
@@ -355,6 +378,14 @@ func (g *generator) addEnums() error {
 			int(basics.DeleteAction),
 		},
 		"x-enum-varnames": []any{"SetBytes", "SetUint", "Delete"},
+	}
+	g.schemas["ValueDelta"]["x-algorand-tagged"] = map[string]any{
+		"tag": "at",
+		"variants": []any{
+			map[string]any{"value": int(basics.SetBytesAction), "properties": []any{"bs"}},
+			map[string]any{"value": int(basics.SetUintAction), "properties": []any{"ui"}},
+			map[string]any{"value": int(basics.DeleteAction), "properties": []any{}},
+		},
 	}
 
 	return nil
@@ -624,12 +655,6 @@ func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 		if m.LossyJSON {
 			schema["x-algorand-lossy-json"] = true
 		}
-		if m.Exclusive != nil {
-			schema["x-algorand-exclusive"] = m.Exclusive
-		}
-		if m.Tagged != nil {
-			schema["x-algorand-tagged"] = m.Tagged
-		}
 		if len(m.EnumDescriptions) > 0 {
 			enumVals, ok := schema["enum"].([]any)
 			if !ok {
@@ -682,203 +707,14 @@ func (g *generator) applyMetadata(meta map[string]schemaMeta) error {
 	return nil
 }
 
-// validateExtensions checks x-algorand-exclusive and x-algorand-tagged invariants
-// against the generated schemas and Go protocol definitions.
-func (g *generator) validateExtensions() error {
-	expectedExclusive := map[string]string{
-		"LogicSignature":    schemaRefPrefix + "LogicSigDelegationType",
-		"ResourceRef":       schemaRefPrefix + "ResourceRefType",
-		"SignedTransaction": schemaRefPrefix + "SigType",
-	}
-	foundExclusive := map[string]string{}
+// CombineSpecs merges the generated protocol schemas from protoDoc into a copy of
+// restDoc and returns canonical JSON. Any schema present in both must be a boundary
+// stub (no properties, allOf, or enum) in restDoc, and is replaced by the full schema
+// from protoDoc.
+func CombineSpecs(restDoc, protoDoc map[string]any) ([]byte, error) {
+	combined := cloneMap(restDoc)
 
-	expectedTagged := map[string]string{
-		"Transaction": "type",
-		"ValueDelta":  "at",
-	}
-	foundTagged := map[string]string{}
-
-	for name, schema := range g.schemas {
-		if ext, has := schema["x-algorand-exclusive"]; has {
-			group, ok := ext.(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-exclusive must be an object", name)
-			}
-			if s, _ := group["name"].(string); s == "" {
-				return fmt.Errorf("%s: x-algorand-exclusive needs a non-empty name", name)
-			}
-			if s, _ := group["description"].(string); s == "" {
-				return fmt.Errorf("%s: x-algorand-exclusive needs a non-empty description", name)
-			}
-			kinds, ok := group["kinds"].(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-exclusive needs kinds", name)
-			}
-			ref, ok := kinds["$ref"].(string)
-			if !ok || !strings.HasPrefix(ref, schemaRefPrefix) {
-				return fmt.Errorf("%s: x-algorand-exclusive kinds must be a schema $ref", name)
-			}
-			foundExclusive[name] = ref
-			kindSchema, ok := g.schemas[strings.TrimPrefix(ref, schemaRefPrefix)]
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-exclusive kinds references unknown schema %q", name, ref)
-			}
-			enumVals, ok := kindSchema["enum"].([]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-exclusive kinds %q is not an enum", name, ref)
-			}
-			props, _ := schema["properties"].(map[string]any)
-			for _, rawVal := range enumVals {
-				key, ok := rawVal.(string)
-				if !ok {
-					return fmt.Errorf("%s: x-algorand-exclusive kind %v must be a string", name, rawVal)
-				}
-				if _, exists := props[key]; !exists {
-					return fmt.Errorf("%s: x-algorand-exclusive kind %q is not a property", name, key)
-				}
-			}
-		}
-
-		if ext, has := schema["x-algorand-tagged"]; has {
-			union, ok := ext.(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-tagged must be an object", name)
-			}
-			tag, ok := union["tag"].(string)
-			if !ok || tag == "" {
-				return fmt.Errorf("%s: x-algorand-tagged needs a tag", name)
-			}
-			foundTagged[name] = tag
-
-			props, _ := schema["properties"].(map[string]any)
-			tagProp, ok := props[tag].(map[string]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-tagged tag %q is not a property", name, tag)
-			}
-			ref, ok := tagProp["$ref"].(string)
-			if !ok || !strings.HasPrefix(ref, schemaRefPrefix) {
-				return fmt.Errorf("%s: tag %q must reference an enum schema", name, tag)
-			}
-			enumSchema, ok := g.schemas[strings.TrimPrefix(ref, schemaRefPrefix)]
-			if !ok {
-				return fmt.Errorf("%s: tag %q references unknown schema %q", name, tag, ref)
-			}
-			enumValues, ok := enumSchema["enum"].([]any)
-			if !ok {
-				return fmt.Errorf("%s: tag %q does not reference an enum", name, tag)
-			}
-
-			variants, ok := union["variants"].([]any)
-			if !ok {
-				return fmt.Errorf("%s: x-algorand-tagged needs variants", name)
-			}
-			parts := map[string]bool{}
-			if allOf, ok := schema["allOf"].([]any); ok {
-				for _, rawPart := range allOf {
-					if part, ok := rawPart.(map[string]any); ok {
-						if partRef, ok := part["$ref"].(string); ok {
-							parts[partRef] = true
-						}
-					}
-				}
-			}
-
-			var wantVals, gotVals []string
-			for _, ev := range enumValues {
-				wantVals = append(wantVals, fmt.Sprint(ev))
-			}
-			usedProps := map[string]bool{tag: true}
-			usedParts := map[string]bool{}
-			for _, rawVar := range variants {
-				variant, ok := rawVar.(map[string]any)
-				if !ok {
-					return fmt.Errorf("%s: x-algorand-tagged variant must be an object", name)
-				}
-				valStr := fmt.Sprint(variant["value"])
-				gotVals = append(gotVals, valStr)
-
-				if part, ok := variant["schema"].(map[string]any); ok {
-					partRef, _ := part["$ref"].(string)
-					if !parts[partRef] {
-						return fmt.Errorf("%s: variant %s uses %q, which is not an allOf part", name, valStr, partRef)
-					}
-					if usedParts[partRef] {
-						return fmt.Errorf("%s: allOf part %q is used twice", name, partRef)
-					}
-					usedParts[partRef] = true
-					if name == "Transaction" {
-						want := txnTypeFields[protocol.TxType(valStr)]
-						got := strings.TrimPrefix(partRef, schemaRefPrefix)
-						if got != want {
-							return fmt.Errorf("Transaction: variant %s holds %q, want %q", valStr, got, want)
-						}
-					}
-					continue
-				}
-
-				keys, ok := variant["properties"].([]any)
-				if !ok {
-					return fmt.Errorf("%s: variant %s needs properties or a schema", name, valStr)
-				}
-				for _, rawKey := range keys {
-					k, ok := rawKey.(string)
-					if !ok {
-						return fmt.Errorf("%s: variant %s property %v must be a string", name, valStr, rawKey)
-					}
-					if _, exists := props[k]; !exists {
-						return fmt.Errorf("%s: variant %s uses %q, which is not a property", name, valStr, k)
-					}
-					if usedProps[k] {
-						return fmt.Errorf("%s: property %q is used twice", name, k)
-					}
-					usedProps[k] = true
-				}
-			}
-
-			slices.Sort(wantVals)
-			slices.Sort(gotVals)
-			if !slices.Equal(wantVals, gotVals) {
-				return fmt.Errorf("%s: x-algorand-tagged variants %v do not match %s values %v", name, gotVals, ref, wantVals)
-			}
-			if _, named := union["name"]; !named {
-				if len(parts) > 0 {
-					return fmt.Errorf("%s: an unnamed x-algorand-tagged union cannot have allOf parts", name)
-				}
-				propKeys := slices.Sorted(maps.Keys(props))
-				usedKeys := slices.Sorted(maps.Keys(usedProps))
-				if !slices.Equal(propKeys, usedKeys) {
-					return fmt.Errorf("%s: an unnamed x-algorand-tagged union must use all properties (%v vs %v)", name, usedKeys, propKeys)
-				}
-			} else if desc, _ := union["description"].(string); desc == "" {
-				return fmt.Errorf("%s: a named x-algorand-tagged union needs a description", name)
-			}
-		}
-	}
-
-	if !maps.Equal(expectedExclusive, foundExclusive) {
-		return fmt.Errorf("x-algorand-exclusive marks %v, want %v", foundExclusive, expectedExclusive)
-	}
-	if !maps.Equal(expectedTagged, foundTagged) {
-		return fmt.Errorf("x-algorand-tagged marks %v, want %v", foundTagged, expectedTagged)
-	}
-	return nil
-}
-
-// CombineSpecs merges the generated protocol schemas from protocolBytes into the
-// hand-maintained REST spec at restPath and returns canonical JSON.
-// Any schema present in both must be a boundary stub (no properties, allOf, or enum)
-// in restPath, and is replaced by the full schema from protocolBytes.
-func CombineSpecs(restPath string, protocolBytes []byte) ([]byte, error) {
-	restDoc, err := readJSONObject(restPath)
-	if err != nil {
-		return nil, err
-	}
-	protoDoc, err := decodeJSONObject(protocolBytes, "protocol spec")
-	if err != nil {
-		return nil, err
-	}
-
-	restComponents, ok := restDoc["components"].(map[string]any)
+	restComponents, ok := combined["components"].(map[string]any)
 	if !ok {
 		return nil, errors.New("REST spec has no components object")
 	}
@@ -910,17 +746,7 @@ func CombineSpecs(restPath string, protocolBytes []byte) ([]byte, error) {
 		restSchemas[name] = protoSchema
 	}
 
-	return CanonicalJSON(restDoc)
-}
-
-func decodeJSONObject(data []byte, label string) (map[string]any, error) {
-	var doc map[string]any
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", label, err)
-	}
-	return doc, nil
+	return CanonicalJSON(combined)
 }
 
 func readJSONObject(path string) (map[string]any, error) {
@@ -928,7 +754,13 @@ func readJSONObject(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeJSONObject(data, path)
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", path, err)
+	}
+	return doc, nil
 }
 
 func writeIfChanged(path string, data []byte) error {
@@ -939,114 +771,60 @@ func writeIfChanged(path string, data []byte) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
+func fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "specgen: "+format+"\n", args...)
+	os.Exit(1)
+}
+
 func main() {
 	metaPath := flag.String("meta", "specgen/metadata.json", "path to protocol schema metadata JSON")
-	restPath := flag.String("rest", "", "path to hand-maintained REST spec (algod.rest.oas3.yml)")
-	protocolPath := flag.String("protocol", "", "path to generated protocol spec (protocol.oas3.yml)")
-	oas3Path := flag.String("oas3", "", "path to combined OpenAPI 3.1 output (algod.oas3.yml)")
-	oas2Path := flag.String("oas2", "", "path to OpenAPI 2.0 output (algod.oas2.json)")
+	restPath := flag.String("rest", "algod.rest.oas3.yml", "path to hand-maintained REST spec")
+	oas3Path := flag.String("oas3", "algod.oas3.yml", "path to combined OpenAPI 3.1 output")
+	oas2Path := flag.String("oas2", "algod.oas2.json", "path to OpenAPI 2.0 output")
 	fmtPath := flag.String("fmt", "", "format a JSON-formatted OpenAPI spec as canonical JSON in place")
 	flag.Parse()
 
 	if *fmtPath != "" {
 		doc, err := readJSONObject(*fmtPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
+			fatalf("%v", err)
 		}
 		out, err := CanonicalJSON(doc)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
+			fatalf("%v", err)
 		}
 		if err := writeIfChanged(*fmtPath, out); err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
+			fatalf("%v", err)
 		}
 		return
 	}
 
-	if *protocolPath == "" && *oas3Path == "" && *oas2Path == "" {
-		flag.Usage()
-		os.Exit(2)
+	restDoc, err := readJSONObject(*restPath)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	protoDoc, err := GenerateProtocolDoc(*metaPath)
+	if err != nil {
+		fatalf("%v", err)
 	}
 
-	var protoBytes []byte
-	if *protocolPath != "" {
-		var err error
-		protoBytes, err = GenerateProtocol(*metaPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		if err := writeIfChanged(*protocolPath, protoBytes); err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
+	oas3Bytes, err := CombineSpecs(restDoc, protoDoc)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if err := writeIfChanged(*oas3Path, oas3Bytes); err != nil {
+		fatalf("%v", err)
 	}
 
-	var oas3Bytes []byte
-	if *oas3Path != "" {
-		if *restPath == "" {
-			fmt.Fprintln(os.Stderr, "specgen: -rest is required when generating -oas3")
-			os.Exit(1)
-		}
-		if protoBytes == nil {
-			var err error
-			protoBytes, err = GenerateProtocol(*metaPath)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-				os.Exit(1)
-			}
-		}
-		var err error
-		oas3Bytes, err = CombineSpecs(*restPath, protoBytes)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		if err := writeIfChanged(*oas3Path, oas3Bytes); err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
+	oas2Doc, err := ConvertAlgodRESTToOAS2(restDoc, protoDoc)
+	if err != nil {
+		fatalf("%v", err)
 	}
-
-	if *oas2Path != "" {
-		if *restPath == "" {
-			fmt.Fprintln(os.Stderr, "specgen: -rest is required when generating -oas2")
-			os.Exit(1)
-		}
-		if protoBytes == nil {
-			var err error
-			protoBytes, err = GenerateProtocol(*metaPath)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-				os.Exit(1)
-			}
-		}
-		restDoc, err := readJSONObject(*restPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		protoDoc, err := decodeJSONObject(protoBytes, "protocol spec")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		oas2Doc, err := ConvertAlgodRESTToOAS2(restDoc, protoDoc)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		oas2Bytes, err := CanonicalJSON(oas2Doc)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
-		if err := writeIfChanged(*oas2Path, oas2Bytes); err != nil {
-			fmt.Fprintf(os.Stderr, "specgen: %v\n", err)
-			os.Exit(1)
-		}
+	oas2Bytes, err := CanonicalJSON(oas2Doc)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if err := writeIfChanged(*oas2Path, oas2Bytes); err != nil {
+		fatalf("%v", err)
 	}
 }
