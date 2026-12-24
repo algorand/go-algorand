@@ -19,7 +19,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -751,10 +750,7 @@ func (client RestClient) Compile(program []byte, useSourceMap bool) (compiledPro
 	if err != nil {
 		return nil, crypto.Digest{}, nil, err
 	}
-	compiledProgram, err = base64.StdEncoding.DecodeString(compileResponse.Result)
-	if err != nil {
-		return nil, crypto.Digest{}, nil, err
-	}
+	compiledProgram = compileResponse.Result
 	var progAddr basics.Address
 	progAddr, err = basics.UnmarshalChecksumAddress(compileResponse.Hash)
 	if err != nil {

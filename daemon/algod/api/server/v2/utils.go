@@ -17,7 +17,6 @@
 package v2
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -113,6 +112,14 @@ func digestOrNil(digest crypto.Digest) *[]byte {
 		return nil
 	}
 	ret := digest.ToSlice()
+	return &ret
+}
+
+func byteSliceOrNil(s string) *[]byte {
+	if s == "" {
+		return nil
+	}
+	ret := []byte(s)
 	return &ret
 }
 
@@ -299,10 +306,10 @@ func globalDeltaToStateDelta(bsd basics.StateDelta) model.StateDelta {
 	msd := make(model.StateDelta, 0, len(bsd))
 	for k, v := range bsd {
 		msd = append(msd, model.EvalDeltaKeyValue{
-			Key: base64.StdEncoding.EncodeToString([]byte(k)),
+			Key: []byte(k),
 			Value: model.EvalDelta{
 				Action: uint64(v.Action),
-				Bytes:  omitEmpty(base64.StdEncoding.EncodeToString([]byte(v.Bytes))),
+				Bytes:  byteSliceOrNil(v.Bytes),
 				Uint:   omitEmpty(v.Uint),
 			},
 		})

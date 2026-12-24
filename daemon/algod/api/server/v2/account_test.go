@@ -17,7 +17,6 @@
 package v2
 
 import (
-	"encoding/base64"
 	"fmt"
 	"testing"
 
@@ -148,24 +147,20 @@ func TestAccount(t *testing.T) {
 	verifyCreatedApp(0, appIdx1, appParams1)
 	verifyCreatedApp(1, appIdx2, appParams2)
 
-	b64 := func(s string) string {
-		return base64.StdEncoding.EncodeToString([]byte(s))
-	}
-
 	makeTKV := func(k string, v any) model.TealKeyValue {
-		value := model.TealValue{}
+		value := model.TealValue{Bytes: []byte{}}
 		switch v.(type) {
 		case int:
 			value.Uint = uint64(v.(int))
 			value.Type = uint64(basics.TealUintType)
 		case string:
-			value.Bytes = b64(v.(string))
+			value.Bytes = []byte(v.(string))
 			value.Type = uint64(basics.TealBytesType)
 		default:
 			panic(fmt.Sprintf("Unknown teal type for %v", v))
 		}
 		return model.TealKeyValue{
-			Key:   b64(k),
+			Key:   []byte(k),
 			Value: value,
 		}
 	}

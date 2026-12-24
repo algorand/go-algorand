@@ -547,7 +547,7 @@ type EvalDelta struct {
 	Action uint64 `json:"action"`
 
 	// Bytes \[bs\] bytes value.
-	Bytes *string `json:"bytes,omitempty"`
+	Bytes *[]byte `json:"bytes,omitempty"`
 
 	// Uint \[ui\] uint value.
 	Uint *uint64 `json:"uint,omitempty"`
@@ -555,7 +555,7 @@ type EvalDelta struct {
 
 // EvalDeltaKeyValue Key-value pairs for StateDelta.
 type EvalDeltaKeyValue struct {
-	Key string `json:"key"`
+	Key []byte `json:"key"`
 
 	// Value Represents a TEAL value delta.
 	Value EvalDelta `json:"value"`
@@ -936,7 +936,7 @@ type StateProofMessage struct {
 
 // TealKeyValue Represents a key-value pair in an application store.
 type TealKeyValue struct {
-	Key string `json:"key"`
+	Key []byte `json:"key"`
 
 	// Value Represents a TEAL value.
 	Value TealValue `json:"value"`
@@ -948,7 +948,7 @@ type TealKeyValueStore = []TealKeyValue
 // TealValue Represents a TEAL value.
 type TealValue struct {
 	// Bytes \[tb\] bytes value.
-	Bytes string `json:"bytes"`
+	Bytes []byte `json:"bytes"`
 
 	// Type \[tt\] value type. Value `1` refers to **bytes**, value `2` refers to **uint**
 	Type uint64 `json:"type"`
@@ -1139,7 +1139,7 @@ type CompileResponse struct {
 	Hash string `json:"hash"`
 
 	// Result base64 encoded program bytes
-	Result string `json:"result"`
+	Result []byte `json:"result"`
 
 	// Sourcemap Source map for a compiled TEAL program following Source Map Revision 3.
 	Sourcemap *SourceMap `json:"sourcemap,omitempty"`

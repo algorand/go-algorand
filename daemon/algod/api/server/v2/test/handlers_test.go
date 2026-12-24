@@ -2303,7 +2303,8 @@ int 1`, logic.AssemblerMaxVersion)
 	goodProgramBytes := []byte(goodProgram)
 
 	// Test good program with params
-	tealCompileTest(t, goodProgramBytes, 200, true, params, nil)
+	compiled := tealCompileTest(t, goodProgramBytes, 200, true, params, nil)
+	require.Equal(t, ops.Program, compiled.Result)
 	paramValue := true
 	params = model.TealCompileParams{Sourcemap: &paramValue}
 	tealCompileTest(t, goodProgramBytes, 200, true, params, &expectedSourcemap)

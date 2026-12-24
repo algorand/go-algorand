@@ -460,6 +460,7 @@
                 },
                 "result": {
                   "description": "base64 encoded program bytes",
+                  "format": "byte",
                   "type": "string"
                 },
                 "sourcemap": {
@@ -2096,6 +2097,7 @@
           },
           "bytes": {
             "description": "\\[bs\\] bytes value.",
+            "format": "byte",
             "type": "string"
           },
           "uint": {
@@ -2114,6 +2116,7 @@
         "description": "Key-value pairs for StateDelta.",
         "properties": {
           "key": {
+            "format": "byte",
             "type": "string"
           },
           "value": {
@@ -2926,6 +2929,7 @@
         "description": "Represents a key-value pair in an application store.",
         "properties": {
           "key": {
+            "format": "byte",
             "type": "string"
           },
           "value": {
@@ -2950,6 +2954,7 @@
         "properties": {
           "bytes": {
             "description": "\\[tb\\] bytes value.",
+            "format": "byte",
             "type": "string"
           },
           "type": {

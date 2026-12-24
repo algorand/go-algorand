@@ -2258,7 +2258,7 @@ func (v2 *Handlers) TealCompile(ctx echo.Context, params model.TealCompileParams
 
 	response := model.CompileResponse{
 		Hash:      addr.String(),
-		Result:    base64.StdEncoding.EncodeToString(ops.Program),
+		Result:    ops.Program,
 		Sourcemap: sourcemap,
 	}
 	return ctx.JSON(http.StatusOK, response)
