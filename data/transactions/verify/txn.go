@@ -254,7 +254,7 @@ func txnGroupBatchPrep(stxs []transactions.SignedTxn, contextHdr *bookkeeping.Bl
 		return nil, err
 	}
 	for i := range stxs {
-		if err := stxs[i].WellFormed(groupCtx.specAddrs, groupCtx.consensusParams); err != nil {
+		if err := stxs[i].Txn.WellFormed(groupCtx.specAddrs, groupCtx.consensusParams); err != nil {
 			return nil, fmt.Errorf("transaction %s invalid : %w", stxs[i].Summary(), &TxGroupError{err: err, GroupIndex: i, Reason: TxGroupErrorReasonNotWellFormed})
 		}
 	}
@@ -310,6 +310,16 @@ func logicSigGroupSizeCheck(groupCtx *GroupContext) *TxGroupError {
 			if !lsig.Blank() && txnSizePricingEnabled {
 				return &TxGroupError{
 					err:        errors.New("LogicSig fields without LogicSig program"),
+					GroupIndex: i,
+					Reason:     TxGroupErrorReasonNotWellFormed,
+				}
+			}
+			// Nothing else reads this ignored field, but the decoder bounded it
+			// at 17280 bytes before hs raised the wire limit.
+			const legacyMaxSignatureSize = 5 + 255*5 + 16_000
+			if len(lsig.SKsig.Signature) > legacyMaxSignatureSize {
+				return &TxGroupError{
+					err:        fmt.Errorf("salted-key signature exceeds %d bytes", legacyMaxSignatureSize),
 					GroupIndex: i,
 					Reason:     TxGroupErrorReasonNotWellFormed,
 				}

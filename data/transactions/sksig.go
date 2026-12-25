@@ -140,13 +140,6 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
-	// A malformed hs policy can never verify.
-	if p.Scheme == protocol.SigSchemeHybrid {
-		if _, err := DecodeHybridPolicy(p.PublicKey); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := p.checkAuthorizer(authorizer); err != nil {
 		return nil, err
 	}
@@ -164,8 +157,8 @@ func (p SaltedKeySig) checkAuthorizer(authorizer basics.Address) error {
 // ValidateEnvelope validates the stateless consensus-relevant salted-key signature
 // envelope: the proof is not blank, the carried scheme is known and enabled
 // under proto, its public key and signature fit the scheme's size limits, and
-// the derived salted address matches authorizer. For hs it also checks the
-// canonical policy encoding and member order. Call Verify to check signatures.
+// the derived salted address matches authorizer. It does not check that the
+// public key is well-formed. Call Verify to check the key and signatures.
 func (p SaltedKeySig) ValidateEnvelope(proto config.ConsensusParams, authorizer basics.Address) error {
 	_, err := p.validateEnvelope(proto, authorizer)
 	return err
