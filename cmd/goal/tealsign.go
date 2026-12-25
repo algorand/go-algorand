@@ -20,6 +20,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -138,10 +139,13 @@ The base64 encoding of the signature will always be printed to stdout. Optionall
 
 			lsig = stxn.Lsig
 			if stxn.SKsig.IsLogicSig() {
-				lsig, err2 = stxn.SKsig.Lsig()
+				sksigLsig, err2 := stxn.SKsig.Lsig()
 				if err2 != nil {
 					reportErrorf(txDecodeError, lsigTxnFilename, err2)
 				}
+				lsig = *sksigLsig
+				// --set-lsig-arg-idx modifies the args, and Lsig's result is read-only.
+				lsig.Args = slices.Clone(lsig.Args)
 			}
 
 			// Ensure signed transaction has a logic sig with a

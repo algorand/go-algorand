@@ -30,7 +30,7 @@ import (
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
-func TestEncodedLogicSigArgsLen(t *testing.T) {
+func TestDecodeLogicSigArgs(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	many := make(LogicSigArgs, EvalMaxArgs+1)
@@ -66,12 +66,10 @@ func TestEncodedLogicSigArgsLen(t *testing.T) {
 			decoded, err := DecodeLogicSigArgs(test.encoded)
 			if test.want == invalid {
 				require.Error(t, err)
-				require.Zero(t, encodedLogicSigArgsLen(test.encoded))
 				return
 			}
 			require.NoError(t, err)
 			require.Equal(t, test.want, decoded.Len())
-			require.Equal(t, decoded.Len(), encodedLogicSigArgsLen(test.encoded))
 		})
 	}
 }
