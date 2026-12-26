@@ -616,6 +616,9 @@ func convertSimulationRequest(request PreEncodedSimulateRequest) simulation.Requ
 	txnGroups := make([][]transactions.SignedTxn, len(request.TxnGroups))
 	for i, txnGroup := range request.TxnGroups {
 		txnGroups[i] = txnGroup.Txns
+		for j := range txnGroups[i] {
+			txnGroups[i][j].SKsig.Parse()
+		}
 	}
 	return simulation.Request{
 		TxnGroups:             txnGroups,

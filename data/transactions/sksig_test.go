@@ -635,3 +635,63 @@ func TestSaltedKeySigVerifyRejectsChangedSignature(t *testing.T) {
 		})
 	}
 }
+
+// TestSaltedKeySigParse checks that parsing changes how often an ls signature
+// is decoded, and nothing else.
+func TestSaltedKeySigParse(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	args := LogicSigArgs{make([]byte, MaxLogicSigArgSize), {1, 2, 3}}
+	ls := SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{14}, Signature: EncodeLogicSigArgs(args)}
+
+	parsed := ls
+	parsed.Parse()
+	require.NotNil(t, parsed.ls)
+	require.Nil(t, ls.ls)
+	require.Equal(t, ls, parsed.Unparsed())
+	require.NotNil(t, parsed.ls)
+
+	require.True(t, ls.Equal(parsed))
+	require.Equal(t, protocol.Encode(&ls), protocol.Encode(&parsed))
+	require.Equal(t, protocol.EncodeReflect(&ls), protocol.EncodeReflect(&parsed))
+
+	// Copies share the decoded args, and parsing again keeps them.
+	shared := parsed
+	shared.Parse()
+	require.Same(t, parsed.ls, shared.ls)
+
+	want, err := ls.Lsig()
+	require.NoError(t, err)
+	got, err := parsed.Lsig()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.Zero(t, testing.AllocsPerRun(100, func() { _, _ = parsed.Lsig() }))
+
+	fees := func(p SaltedKeySig) basics.Micros {
+		usage, _ := SummarizeFees([]SignedTxnWithAD{{SignedTxn: SignedTxn{SKsig: p}}}, proto)
+		return usage
+	}
+	require.Equal(t, fees(ls), fees(parsed))
+	require.Greater(t, fees(parsed), fees(SaltedKeySig{Scheme: ls.Scheme, PublicKey: ls.PublicKey}))
+
+	// Malformed args are left for Lsig to report, and are free.
+	bad := ls
+	bad.Signature = append(slices.Clone(ls.Signature), 0)
+	bad.Parse()
+	require.Nil(t, bad.ls)
+	_, err = bad.Lsig()
+	require.Error(t, err)
+	require.Equal(t, fees(SaltedKeySig{Scheme: ls.Scheme, PublicKey: ls.PublicKey}), fees(bad))
+
+	// Absent args parse too.
+	none := SaltedKeySig{Scheme: protocol.SigSchemeLogicSig, PublicKey: []byte{14}}
+	none.Parse()
+	require.NotNil(t, none.ls)
+	require.Empty(t, none.ls.Args)
+
+	// Other schemes have nothing to parse.
+	falcon := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeFalcon1024).sksig
+	falcon.Parse()
+	require.Nil(t, falcon.ls)
+}

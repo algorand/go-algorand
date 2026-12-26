@@ -107,9 +107,9 @@ type verifiedTransactionCache struct {
 type txnAuth struct {
 	sig      crypto.Signature
 	authAddr basics.Address
-	lsig     *transactions.LogicSig     // 232B struct that is almost always nil
+	lsig     *transactions.LogicSig     // 240B struct that is almost always nil
 	msig     *transactions.MultisigSig  // 32B struct
-	sksig    *transactions.SaltedKeySig // 56B struct
+	sksig    *transactions.SaltedKeySig // 64B struct
 }
 
 // emptyLogicSig is the emptiness test for the out-of-line LogicSig. It is deliberately
@@ -424,7 +424,8 @@ func (v *verifiedTransactionCache) add(groupCtx *GroupContext) {
 			entry.sigs.msig = &msigCopy
 		}
 		if sksig != nil {
-			sksigCopy := *sksig
+			// retainedSize does not count the decoded form, and matches() does not use it
+			sksigCopy := sksig.Unparsed()
 			entry.sigs.sksig = &sksigCopy
 		}
 		txID := txn.ID()

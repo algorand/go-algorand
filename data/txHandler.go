@@ -402,6 +402,14 @@ func (handler *TxHandler) enqueueBacklog(wi *txBacklogMsg, size int64) bool {
 	return false
 }
 
+// parseSKsigs decodes structured signatures before verification, so that the
+// transaction pool also evaluates txgroup without decoding them again.
+func parseSKsigs(txgroup []transactions.SignedTxn) {
+	for i := range txgroup {
+		txgroup[i].SKsig.Parse()
+	}
+}
+
 // backlogWorker is the worker go routine that process the incoming messages from the postVerificationQueue and backlogQueue channels
 // and dispatches them further.
 func (handler *TxHandler) backlogWorker() {
@@ -448,6 +456,8 @@ func (handler *TxHandler) backlogWorker() {
 				}
 				continue
 			}
+			// Parsing waits until here because backlogBytes does not count the decoded form.
+			parseSKsigs(wi.unverifiedTxGroup)
 			// handler.streamVerifierChan does not receive if ctx is cancelled
 			select {
 			case handler.streamVerifierChan <- &verify.UnverifiedTxnSigJob{TxnGroup: wi.unverifiedTxGroup, BacklogMessage: wi}:
@@ -1088,6 +1098,8 @@ func (handler *TxHandler) processDecoded(unverifiedTxGroup []transactions.Signed
 		transactionGroupTxSyncAlreadyCommitted.Inc(nil)
 		return network.OutgoingMessage{}, true
 	}
+
+	parseSKsigs(unverifiedTxGroup)
 
 	// build the transaction verification context
 	latest := handler.ledger.Latest()

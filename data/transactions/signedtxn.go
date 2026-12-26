@@ -279,8 +279,12 @@ func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.Consens
 	for i := range txgroup {
 		txad := &txgroup[i]
 		argsBytes += txad.SignedTxn.Lsig.ArgsLen()
-		if sksig := txad.SignedTxn.SKsig; sksig.IsLogicSig() {
-			argsBytes += encodedLogicSigArgsLen(sksig.Signature)
+		if sksig := &txad.SignedTxn.SKsig; sksig.IsLogicSig() {
+			// Block evaluation can get here before verification finishes.
+			// Malformed args contribute zero because verification rejects them.
+			if lsig, err := sksig.Lsig(); err == nil {
+				argsBytes += lsig.ArgsLen()
+			}
 		}
 	}
 

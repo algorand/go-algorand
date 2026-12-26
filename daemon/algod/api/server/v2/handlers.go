@@ -1189,6 +1189,7 @@ func decodeTxGroup(body io.Reader, maxTxGroupSize int) ([]transactions.SignedTxn
 		if err != nil {
 			return nil, err
 		}
+		st.SKsig.Parse()
 		txgroup = append(txgroup, st)
 	}
 

@@ -80,30 +80,6 @@ type GroupContext struct {
 	consensusParams config.ConsensusParams
 	signedGroupTxns []transactions.SignedTxn
 	evalParams      *logic.EvalParams
-
-	// sksigLsigs holds, by group index, the LogicSig each ls-scheme SaltedKeySig
-	// carries, filled in by sksigLsig. Its args sit encoded in the SaltedKeySig,
-	// and decoding them includes a canonical-encoding check that re-encodes them,
-	// so the group size check and evaluation share one decode rather than paying
-	// twice.
-	sksigLsigs []*transactions.LogicSig
-}
-
-// sksigLsig returns the LogicSig carried by the ls-scheme SaltedKeySig of the
-// gith transaction, decoding it on first use.
-func (g *GroupContext) sksigLsig(gi int) (transactions.LogicSig, error) {
-	if g.sksigLsigs == nil {
-		g.sksigLsigs = make([]*transactions.LogicSig, len(g.signedGroupTxns))
-	}
-	if lsig := g.sksigLsigs[gi]; lsig != nil {
-		return *lsig, nil
-	}
-	lsig, err := g.signedGroupTxns[gi].SKsig.Lsig()
-	if err != nil {
-		return transactions.LogicSig{}, err
-	}
-	g.sksigLsigs[gi] = &lsig
-	return lsig, nil
 }
 
 var errTxnSigHasNoSig = errors.New("signedtxn has no sig")
@@ -324,7 +300,7 @@ func logicSigGroupSizeCheck(groupCtx *GroupContext) *TxGroupError {
 		// An ls-scheme SaltedKeySig contributes its program and decoded argument
 		// bytes to the same limits and pools as a LogicSig. Reject malformed args.
 		if stxs[i].SKsig.IsLogicSig() {
-			sksigLsig, err := groupCtx.sksigLsig(i)
+			sksigLsig, err := stxs[i].SKsig.Lsig()
 			if err != nil {
 				return &TxGroupError{err: err, GroupIndex: i, Reason: TxGroupErrorReasonNotWellFormed}
 			}
@@ -510,7 +486,7 @@ func sigProgramSanityCheck(program []byte, name string, groupCtx *GroupContext) 
 
 // evalSigProgram evaluates a program that authorizes the ith transaction, and
 // reports whether it approved.
-func evalSigProgram(gi int, groupCtx *GroupContext, lsig transactions.LogicSig) error {
+func evalSigProgram(gi int, groupCtx *GroupContext, lsig *transactions.LogicSig) error {
 	pass, cx, err := logic.EvalSignatureProgram(lsig.Logic, lsig.Args, gi, groupCtx.evalParams)
 	if err != nil {
 		logicErrTotal.Inc(nil)
@@ -534,22 +510,22 @@ func evalSigProgram(gi int, groupCtx *GroupContext, lsig transactions.LogicSig) 
 
 // saltedKeySigLogicSigSanityCheckPrep checks an ls-scheme SaltedKeySig as far as can be done
 // without evaluating its program, and returns the logic signature it carries.
-func saltedKeySigLogicSigSanityCheckPrep(gi int, groupCtx *GroupContext) (transactions.LogicSig, error) {
+func saltedKeySigLogicSigSanityCheckPrep(gi int, groupCtx *GroupContext) (*transactions.LogicSig, error) {
 	if groupCtx.consensusParams.LogicSigVersion == 0 {
-		return transactions.LogicSig{}, errors.New("LogicSig not enabled")
+		return nil, errors.New("LogicSig not enabled")
 	}
 	txn := &groupCtx.signedGroupTxns[gi]
 
 	if err := txn.SKsig.ValidateEnvelope(groupCtx.consensusParams, txn.Authorizer()); err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 
-	lsig, err := groupCtx.sksigLsig(gi)
+	lsig, err := txn.SKsig.Lsig()
 	if err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 	if err := sigProgramSanityCheck(lsig.Logic, "SKsig LogicSig", groupCtx); err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 	return lsig, nil
 }
@@ -660,7 +636,7 @@ func logicSigVerify(gi int, groupCtx *GroupContext) error {
 		return err
 	}
 
-	return evalSigProgram(gi, groupCtx, groupCtx.signedGroupTxns[gi].Lsig)
+	return evalSigProgram(gi, groupCtx, &groupCtx.signedGroupTxns[gi].Lsig)
 }
 
 // PaysetGroups verifies that the payset have a good signature and that the underlying

@@ -905,6 +905,8 @@ func (block Block) PaysetGroups() iter.Seq2[[]transactions.SignedTxnWithAD, erro
 				yield(nil, err)
 				return
 			}
+			// Evaluation and signature verification share the decoded form.
+			stxnad.SignedTxn.SKsig.Parse()
 
 			if lastGroup != nil && (lastGroup[0].SignedTxn.Txn.Group != stxnad.SignedTxn.Txn.Group || lastGroup[0].SignedTxn.Txn.Group.IsZero()) {
 				if !yield(lastGroup, nil) {
