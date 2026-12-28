@@ -219,6 +219,71 @@ func TestBlockEvaluator(t *testing.T) {
 	require.Equal(t, bal2new.MicroAlgos.Raw, bal2.MicroAlgos.Raw-minFee.Raw)
 }
 
+func TestFeeSinkSender(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// Make the first app the fee sink so it can issue inner transactions from that address.
+	gen, addrs, _ := ledgertesting.NewTestGenesis()
+	gen.FeeSink = basics.AppIndex(1001).Address()
+	ledgertesting.TestConsensusRange(t, 39, 0, func(t *testing.T, ver int, cv protocol.ConsensusVersion, cfg config.Local) {
+		dl := NewDoubleLedger(t, gen, cv, cfg)
+		defer dl.Close()
+
+		app := dl.fundedApp(addrs[0], 1_000_000, main(`
+			itxn_begin
+			int acfg; itxn_field TypeEnum
+			int 1;    itxn_field ConfigAssetTotal
+			itxn_submit
+		`))
+		require.Equal(t, gen.FeeSink, app.Address())
+
+		create := &txntest.Txn{Type: "acfg", Sender: gen.FeeSink, AssetParams: basics.AssetParams{Total: 1}}
+		call := &txntest.Txn{Type: "appl", Sender: addrs[0], ApplicationID: app}
+		if ver <= 43 {
+			dl.txn(create)
+			dl.txn(call)
+		} else {
+			dl.txn(create, "transaction from fee sink")
+			dl.txn(call, "transaction from fee sink")
+		}
+		create.Sender = gen.RewardsPool
+		dl.txn(create, "transaction from incentive pool")
+
+		pay := &txntest.Txn{Type: "pay", Sender: gen.FeeSink, Receiver: gen.RewardsPool, Amount: 1}
+		if ver < 40 {
+			dl.txn(pay)
+		} else {
+			dl.txn(pay, "cannot spend from fee sink")
+		}
+	})
+}
+
+func TestSpecialAddressRewardsAndPayout(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	// The proposer is the only account earning legacy rewards.
+	sink, pool, proposer := basics.Address{1}, basics.Address{2}, basics.Address{3}
+	balances := bookkeeping.MakeGenesisBalances(map[basics.Address]basics.AccountData{
+		sink:     {MicroAlgos: basics.Algos(100), Status: basics.NotParticipating},
+		pool:     {MicroAlgos: basics.Algos(100), Status: basics.NotParticipating},
+		proposer: {MicroAlgos: basics.Algos(1)},
+	}, sink, pool)
+	dl := NewDoubleLedger(t, balances, protocol.ConsensusFuture, config.GetDefaultLocal())
+	defer dl.Close()
+
+	dl.beginBlock()
+	block := dl.endBlock(proposer).Block()
+	require.Empty(t, block.Payset)
+	require.Positive(t, block.RewardsLevel)
+	payout := block.ProposerPayout().Raw
+	require.Positive(t, payout)
+	require.Equal(t, basics.Algos(100).Raw-payout, micros(t, dl.generator, sink))
+	require.Equal(t, basics.Algos(100).Raw-block.RewardsLevel, micros(t, dl.generator, pool))
+	require.Equal(t, basics.Algos(1).Raw+block.RewardsLevel+payout, micros(t, dl.generator, proposer))
+}
+
 // TestPayoutFees ensures that the proper portion of tx fees go to the proposer
 func TestPayoutFees(t *testing.T) {
 	partitiontest.PartitionTest(t)
@@ -1426,6 +1491,37 @@ bad: err
 		check.ApplicationArgs = [][]byte{stateBytes, {0}, {0}}
 		dl.fullBlock(&check)
 	})
+}
+
+func TestSpecialAddressRekey(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	genesis, addrs, keys := ledgertesting.GenesisWithProto(4, protocol.ConsensusFuture)
+	genesis.Block.FeeSink, genesis.Block.RewardsPool = addrs[0], addrs[1]
+	l, err := OpenLedger(logging.TestingLog(t), t.Name(), true, genesis, config.GetDefaultLocal())
+	require.NoError(t, err)
+	defer l.Close()
+
+	eval := nextBlock(t, l)
+	for i, target := range []basics.Address{genesis.Block.FeeSink, genesis.Block.RewardsPool} {
+		// Rekey an ordinary account to the special address, then have it authorize the rekey back.
+		sender := addrs[i+2]
+		tx := transactions.Transaction{Type: protocol.PaymentTx, Header: transactions.Header{
+			Sender: sender, Fee: minFee, FirstValid: 1, LastValid: 1, GenesisHash: l.GenesisHash(),
+		}}
+		tx.Receiver = sender
+		tx.RekeyTo = target
+		require.NoError(t, eval.TransactionGroup(tx.Sign(keys[i+2]).WithAD()))
+		tx.RekeyTo = sender
+		require.NoError(t, eval.TransactionGroup(tx.Sign(keys[i]).WithAD()))
+	}
+	ub, err := eval.GenerateBlock(nil)
+	require.NoError(t, err)
+	pool := execpool.MakeBacklog(nil, 0, execpool.LowPriority, nil)
+	defer pool.Shutdown()
+	_, err = l.Validate(context.Background(), ub.FinishBlock(committee.Seed{}, addrs[2], false), pool)
+	require.NoError(t, err)
 }
 
 func TestRekeying(t *testing.T) {
