@@ -22,6 +22,7 @@ import (
 	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/protocol"
 )
 
 var (
@@ -132,7 +133,6 @@ func (z MultisigSig) Signatures() int {
 	return sigs
 }
 
-const multiSigString = "MultisigAddr"
 const maxMultisig = 255
 
 // MultisigAddrGen identifes the exact group, version,
@@ -149,33 +149,33 @@ func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr cryp
 		return
 	}
 
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
-	for _, pki := range pk {
-		buffer = append(buffer, pki[:]...)
-	}
-	return crypto.Hash(buffer), nil
+	return crypto.HashObj(multisigAddrPreimage{version, threshold, pk}), nil
 }
 
 // MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
 // except the input is []Subsig rather than []PublicKey
 func MultisigAddrGenWithSubsigs(version uint8, threshold uint8,
 	subsigs []MultisigSubsig) (addr crypto.Digest, err error) {
+	return MultisigAddrGen(MultisigSig{Version: version, Threshold: threshold, Subsigs: subsigs}.Preimage())
+}
 
-	if version != 1 {
-		err = errUnknownVersion
-		return
-	}
+// multisigAddrPreimage is the Hashable payload used to derive a multisig
+// address. Its ToBeHashed method defines the consensus byte layout.
+type multisigAddrPreimage struct {
+	version   uint8
+	threshold uint8
+	pks       []crypto.PublicKey
+}
 
-	if threshold == 0 || len(subsigs) == 0 || int(threshold) > len(subsigs) {
-		err = errInvalidThreshold
-		return
+// ToBeHashed returns the preimage for multisig address hash derivation:
+// (protocol.MultisigAddress || version || threshold || PK1 || PK2 || ...).
+func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
+	payload := make([]byte, 0, 2+len(preimage.pks)*len(crypto.PublicKey{}))
+	payload = append(payload, preimage.version, preimage.threshold)
+	for i := range preimage.pks {
+		payload = append(payload, preimage.pks[i][:]...)
 	}
-
-	buffer := append([]byte(multiSigString), byte(version), byte(threshold))
-	for _, subsigsi := range subsigs {
-		buffer = append(buffer, subsigsi.Key[:]...)
-	}
-	return crypto.Hash(buffer), nil
+	return protocol.MultisigAddress, payload
 }
 
 // MultisigSign is for each device individually signs the digest

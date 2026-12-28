@@ -49,6 +49,7 @@ const (
 	MerkleVectorCommitmentBottomLeaf HashID = "MB"
 	Message                          HashID = "MX"
 	MultisigProgram                  HashID = "MsigProgram"
+	MultisigAddress                  HashID = "MultisigAddr"
 	NetIdentityChallenge             HashID = "NIC"
 	NetIdentityChallengeResponse     HashID = "NIR"
 	NetIdentityVerificationMessage   HashID = "NIV"
