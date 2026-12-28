@@ -51,10 +51,8 @@ There are some cases that break the definition above. For example, `basics.Micro
 output, but this violates the previous notion of _identical_. Such exceptions are handled by providing the string produced by the type's `TypeNode.String()` method
 as an element in the set `diffExclusions` of `typeAnalyzer/typeAnalyzer.go`.
 
-### Unreleased consensus parameters
+### Consensus parameters
 
-When comparing `config.ConsensusParams` with the SDK's, a field that only `vFuture` sets, in either repo, may
-be missing from the other repo: the report lists it as `UNRELEASED` and CI shows a warning, but the comparison
-passes. This also covers renaming such a field in one repo. Once a numbered
-consensus version sets the field (usually when `vFuture` is promoted), it is required like any other field.
-`typeAnalyzer/unreleased.go` computes this set and is only run for that comparison.
+The SDK syncs `config.ConsensusParams` when a new consensus version is released. While `go-algorand` and the SDK
+have the same `protocol.ConsensusCurrentVersion`, differences in `ConsensusParams` are reported and shown as a CI
+warning, but the comparison passes. Once the versions differ, any difference fails until the SDK is synced.

@@ -70,22 +70,12 @@ func main() {
 	// ---- DIFF ---- //
 
 	fmt.Printf("\n\nCompare the Type Trees %q v %q\n", x, y)
-	xType, yType, diff, err := StructDiff(xpkg.Request{}, ypkg.Time{}, diffExclusions, xUnreleased, yUnreleased)
+	xType, yType, diff, err := StructDiff(xpkg.Request{}, ypkg.Time{}, diffExclusions)
 	if err != nil {
 		fmt.Printf("Error: %s\n", err)
 		os.Exit(1)
 	}
 	fmt.Println(Report(xType, yType, diff))
-
-	// Surface allowed differences on the GitHub run without failing it.
-	if os.Getenv("GITHUB_ACTIONS") == "true" && diff != nil {
-		for _, tgt := range diff.XUnreleased {
-			fmt.Printf("::warning title=x-repo-types::%s field %s is missing from %s (allowed until a released version uses it)\n", xType.Type, tgt.ChildName.Name, yType.Type.PkgPath())
-		}
-		for _, tgt := range diff.YUnreleased {
-			fmt.Printf("::warning title=x-repo-types::%s field %s is missing from %s (allowed until a released version uses it)\n", yType.Type, tgt.ChildName.Name, xType.Type.PkgPath())
-		}
-	}
 
 	if !diff.Empty() {
 		// signal that this "test" has failed
