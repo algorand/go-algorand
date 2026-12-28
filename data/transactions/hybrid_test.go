@@ -484,6 +484,45 @@ func TestHybridInvalidSelection(t *testing.T) {
 	}
 }
 
+// TestHybridNestedMembers uses hs and ls members that are valid on their own, so
+// that only the ban on them as hybrid members can cause the failure.
+func TestHybridNestedMembers(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	fixture := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
+	proto, msg := fixture.proto, fixture.txn
+	wrap := func(member SaltedKeySig) SaltedKeySig {
+		return makeTestHybrid(t, HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: member.Address()}}},
+			[]SaltedKeySig{member})
+	}
+
+	t.Run("hs", func(t *testing.T) {
+		inner := wrap(fixture.sksig)
+		require.NoError(t, inner.Verify(proto, msg, inner.Address()))
+
+		outer := wrap(inner)
+		err := outer.Verify(proto, msg, outer.Address())
+		require.ErrorIs(t, err, ErrSigSchemeNotSupported)
+		require.ErrorContains(t, err, "slot 0")
+	})
+
+	t.Run("ls", func(t *testing.T) {
+		program := []byte{0x0e, 0x81, 0x01} // #pragma version 14; pushint 1
+		inner := SaltedKeySig{
+			Scheme:    protocol.SigSchemeLogicSig,
+			PublicKey: program,
+			Signature: EncodeLogicSigArgs(LogicSigArgs{{1}}),
+		}
+		require.NoError(t, inner.ValidateEnvelope(proto, inner.Address()))
+
+		outer := wrap(inner)
+		err := outer.Verify(proto, msg, outer.Address())
+		require.ErrorIs(t, err, errLogicSigNotEvaluated)
+		require.ErrorContains(t, err, "slot 0")
+	})
+}
+
 func TestHybridCostBounds(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
