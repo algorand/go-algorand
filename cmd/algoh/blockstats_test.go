@@ -51,6 +51,24 @@ func makeTestBlock(round uint64) rpcs.EncodedBlockCert {
 	return rpcs.EncodedBlockCert{Block: bookkeeping.Block{BlockHeader: bookkeeping.BlockHeader{Round: basics.Round(round)}}}
 }
 
+func TestBlockStatsFirstInterval(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, first := range []uint64{0, 1} {
+		sender := MockEventSender{}
+		bs := blockstats{log: &sender}
+		bs.init(basics.Round(first))
+
+		bs.onBlock(makeTestBlock(first))
+		require.Empty(t, sender.events, "first observed round %d", first)
+
+		bs.onBlock(makeTestBlock(first + 1))
+		require.Len(t, sender.events, 1)
+		require.Equal(t, first+1, sender.events[0].details.Round)
+	}
+}
+
 func TestConsecutiveBlocks(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()
