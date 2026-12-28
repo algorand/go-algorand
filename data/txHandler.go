@@ -406,7 +406,7 @@ func (handler *TxHandler) enqueueBacklog(wi *txBacklogMsg, size int64) bool {
 // transaction pool also evaluates txgroup without decoding them again.
 func parseSKsigs(txgroup []transactions.SignedTxn) {
 	for i := range txgroup {
-		txgroup[i].SKsig.Parse()
+		txgroup[i].Parse()
 	}
 }
 

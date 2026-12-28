@@ -695,3 +695,19 @@ func TestSaltedKeySigParse(t *testing.T) {
 	falcon.Parse()
 	require.Nil(t, falcon.ls)
 }
+
+// TestSignedTxnParse checks that Parse reaches both places a SignedTxn can
+// carry a SaltedKeySig.
+func TestSignedTxnParse(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ls := SaltedKeySig{
+		Scheme:    protocol.SigSchemeLogicSig,
+		PublicKey: []byte{14},
+		Signature: EncodeLogicSigArgs(LogicSigArgs{{1, 2, 3}}),
+	}
+	stxn := SignedTxn{SKsig: ls, Lsig: LogicSig{Logic: []byte{14}, SKsig: ls}}
+	stxn.Parse()
+	require.NotNil(t, stxn.SKsig.ls)
+	require.NotNil(t, stxn.Lsig.SKsig.ls)
+}

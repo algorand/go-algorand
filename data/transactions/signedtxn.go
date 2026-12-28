@@ -68,6 +68,13 @@ func (s SignedTxn) ID() Txid {
 	return s.Txn.ID()
 }
 
+// Parse decodes the structured salted-key signatures of s, including one that
+// delegates its LogicSig. The conditions of SaltedKeySig.Parse apply.
+func (s *SignedTxn) Parse() {
+	s.SKsig.Parse()
+	s.Lsig.SKsig.Parse()
+}
+
 // Summary returns a one-line description of s for logs and errors: its ID,
 // type, sender, validity, group, authorizer and the kinds of signature it
 // carries. It prints counts and sizes in place of variable-length fields, so

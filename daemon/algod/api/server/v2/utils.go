@@ -617,7 +617,7 @@ func convertSimulationRequest(request PreEncodedSimulateRequest) simulation.Requ
 	for i, txnGroup := range request.TxnGroups {
 		txnGroups[i] = txnGroup.Txns
 		for j := range txnGroups[i] {
-			txnGroups[i][j].SKsig.Parse()
+			txnGroups[i][j].Parse()
 		}
 	}
 	return simulation.Request{

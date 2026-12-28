@@ -413,10 +413,12 @@ func (v *verifiedTransactionCache) add(groupCtx *GroupContext) {
 				authAddr: txn.AuthAddr,
 			},
 		}
-		// local copies to avoid the entire SignedTxn being referenced
+		// Local copies avoid referencing the entire SignedTxn. They drop the decoded
+		// form of a SaltedKeySig, which retainedSize does not count and matches() does not use.
 		lsig, msig, sksig := outOfLineAuth(txn)
 		if lsig != nil {
 			lsigCopy := *lsig
+			lsigCopy.SKsig = lsigCopy.SKsig.Unparsed()
 			entry.sigs.lsig = &lsigCopy
 		}
 		if msig != nil {
@@ -424,7 +426,6 @@ func (v *verifiedTransactionCache) add(groupCtx *GroupContext) {
 			entry.sigs.msig = &msigCopy
 		}
 		if sksig != nil {
-			// retainedSize does not count the decoded form, and matches() does not use it
 			sksigCopy := sksig.Unparsed()
 			entry.sigs.sksig = &sksigCopy
 		}
