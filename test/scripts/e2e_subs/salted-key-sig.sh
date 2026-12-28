@@ -42,31 +42,30 @@ ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${PQADDRESS}"
 # Send a pay back from the PQACCOUNT. `goal clerk` can not sign, since
 # kmd does not understand PQ accounts.  `algokey` can.
 
-## Show the usual min fee is insufficient
+## Falcon-1024 adds 315.2 microAlgos, so a standalone payment needs 1316.
 ${gcmd} clerk send -a 5555 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1000 -o low.tx
 algokey salted sign -t low.tx -k pq.sk -o low-signed.tx
 set +o pipefail
-${gcmd} clerk rawsend -f low-signed.tx 2>&1 | grep "1mA fees is less than 3mA" || exit 1
+${gcmd} clerk rawsend -f low-signed.tx 2>&1 | grep "1mA fees is less than 1.316mA" || exit 1
 set -o pipefail
 
-## Show that 3000 min fee is sufficient
-${gcmd} clerk send -a 6666 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 3000 -o enough.tx
+${gcmd} clerk send -a 6666 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 1316 -o enough.tx
 algokey salted sign -t enough.tx -k pq.sk -o enough-signed.tx
 ${gcmd} clerk rawsend -f enough-signed.tx
 
-## Show that a delegated LogicSig signed by the PQ account can authorize a txn
+# Omit --fee on delegated payments. The balance checks verify that goal
+# includes the signing scheme's surcharge exactly once.
 algokey salted sign-program -k pq.sk -p pq-true.tok -o pq-true.lsig
-${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" --fee 3000 -L pq-true.lsig
+${gcmd} clerk send -a 7777 -f "${PQADDRESS}" -t "${ACCOUNT}" -L pq-true.lsig
 
 BALANCE=$(${gcmd} account balance -a "${PQADDRESS}" | awk '{ print $1 }')
-EXPECT=$((FUNDING - 6666 - 3000 - 7777 - 3000))
+EXPECT=$((FUNDING - 6666 - 1316 - 7777 - 1316))
 if [ "$BALANCE" -ne "$EXPECT" ]; then
     date "+${scriptname} FAIL wanted balance=${EXPECT} but got ${BALANCE} %Y%m%d_%H%M%S"
     false
 fi
 
-# Repeat with falcon-512, generated with an explicit scheme. Its fee surcharge
-# is half of falcon-1024's, so the required min fee is 2mA instead of 3mA.
+# Repeat with Falcon-512, generated with an explicit scheme.
 algokey salted generate -S falcon-512 -k pq512.sk > generate512.out
 
 grep 'Scheme: falcon-512' < generate512.out
@@ -87,26 +86,25 @@ ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${PQ512ADDRESS}"
 ${gcmd} clerk send -a 5555 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1000 -o low512.tx
 algokey salted sign -t low512.tx -k pq512.sk -o low512-signed.tx
 set +o pipefail
-${gcmd} clerk rawsend -f low512-signed.tx 2>&1 | grep "1mA fees is less than 2mA" || exit 1
+${gcmd} clerk rawsend -f low512-signed.tx 2>&1 | grep "1mA fees is less than 1.155mA" || exit 1
 set -o pipefail
 
-## Show that 2000 min fee is sufficient
-${gcmd} clerk send -a 6666 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 2000 -o enough512.tx
+${gcmd} clerk send -a 6666 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 1155 -o enough512.tx
 algokey salted sign -t enough512.tx -k pq512.sk -o enough512-signed.tx
 ${gcmd} clerk rawsend -f enough512-signed.tx
 
 ## Show that a delegated LogicSig signed by the PQ-512 account can authorize a txn
 algokey salted sign-program -k pq512.sk -p pq-true.tok -o pq-true512.lsig
-${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" --fee 2000 -L pq-true512.lsig
+${gcmd} clerk send -a 7777 -f "${PQ512ADDRESS}" -t "${ACCOUNT}" -L pq-true512.lsig
 
 BALANCE512=$(${gcmd} account balance -a "${PQ512ADDRESS}" | awk '{ print $1 }')
-EXPECT512=$((FUNDING - 6666 - 2000 - 7777 - 2000))
+EXPECT512=$((FUNDING - 6666 - 1155 - 7777 - 1155))
 if [ "$BALANCE512" -ne "$EXPECT512" ]; then
     date "+${scriptname} FAIL wanted falcon-512 balance=${EXPECT512} but got ${BALANCE512} %Y%m%d_%H%M%S"
     false
 fi
 
-# Repeat with Ed25519 hashed account, generated with an explicit scheme. Ed25519 has no fee surcharge.
+# Salted Ed25519 adds a 32-byte public key, costing 3.2 microAlgos.
 algokey salted generate -S ed25519 -k pq-ed.sk > generate-ed.out
 
 grep 'Scheme: ed25519' < generate-ed.out
@@ -122,24 +120,32 @@ algokey salted check-address "$EDADDRESS"
 
 ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${EDADDRESS}"
 
-# The usual minimum fee is sufficient.
-${gcmd} clerk send -a 6666 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 1000 -o ed.tx
+# A standalone payment must cover the fractional microAlgo.
+${gcmd} clerk send -a 5555 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 1003 -o low-ed.tx
+algokey salted sign -t low-ed.tx -k pq-ed.sk -o low-ed-signed.tx
+set +o pipefail
+${gcmd} clerk rawsend -f low-ed-signed.tx 2>&1 | grep -F "1.003mA fees is less than 1.004mA" || exit 1
+set -o pipefail
+
+${gcmd} clerk send -a 6666 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 1004 -o ed.tx
 algokey salted sign -t ed.tx -k pq-ed.sk -o ed-signed.tx
 ${gcmd} clerk rawsend -f ed-signed.tx
 
 algokey salted sign-program -k pq-ed.sk -p pq-true.tok -o pq-ed-true.lsig
-${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 1000 -L pq-ed-true.lsig
+# An explicit zero fee must survive for fee pooling.
+${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" --fee 0 -L pq-ed-true.lsig -o pooled-ed.tx
+msgpacktool -d < pooled-ed.tx | jq -e '.txn and (.txn.fee // 0) == 0'
+${gcmd} clerk send -a 7777 -f "${EDADDRESS}" -t "${ACCOUNT}" -L pq-ed-true.lsig
 
 BALANCEED=$(${gcmd} account balance -a "${EDADDRESS}" | awk '{ print $1 }')
-EXPECTED=$((FUNDING - 6666 - 1000 - 7777 - 1000))
+EXPECTED=$((FUNDING - 6666 - 1004 - 7777 - 1004))
 if [ "$BALANCEED" -ne "$EXPECTED" ]; then
     date "+${scriptname} FAIL wanted ed25519 balance=${EXPECTED} but got ${BALANCEED} %Y%m%d_%H%M%S"
     false
 fi
 
-# Repeat with each ML-DSA parameter set. Their fee surcharges are 2, 3 and 4
-# min fees, so the required fees are 3mA, 4mA and 5mA.
-for SCHEME_FEE in ml-dsa-44:3000:3mA ml-dsa-65:4000:4mA ml-dsa-87:5000:5mA; do
+# Repeat with each ML-DSA parameter set.
+for SCHEME_FEE in ml-dsa-44:1467:1.467mA ml-dsa-65:1728:1.728mA ml-dsa-87:2096:2.096mA; do
     IFS=: read -r SCHEME FEE FEESTR <<< "${SCHEME_FEE}"
 
     algokey salted generate -S "${SCHEME}" -k "${SCHEME}.sk" > "generate-${SCHEME}.out"
@@ -180,7 +186,7 @@ for SCHEME_FEE in ml-dsa-44:3000:3mA ml-dsa-65:4000:4mA ml-dsa-87:5000:5mA; do
 
     ## Show that a delegated LogicSig signed by the ML-DSA account can authorize a txn
     algokey salted sign-program -k "${SCHEME}.sk" -p pq-true.tok -o "pq-true-${SCHEME}.lsig"
-    ${gcmd} clerk send -a 7777 -f "${MLADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -L "pq-true-${SCHEME}.lsig"
+    ${gcmd} clerk send -a 7777 -f "${MLADDRESS}" -t "${ACCOUNT}" -L "pq-true-${SCHEME}.lsig"
 
     BALANCEML=$(${gcmd} account balance -a "${MLADDRESS}" | awk '{ print $1 }')
     EXPECTML=$((FUNDING - 6666 - FEE - 7777 - FEE))
@@ -190,8 +196,10 @@ for SCHEME_FEE in ml-dsa-44:3000:3mA ml-dsa-65:4000:4mA ml-dsa-87:5000:5mA; do
     fi
 done
 
-# Repeat with each ECDSA curve. Like Ed25519, they have no fee surcharge.
-for SCHEME in secp256k1 secp256r1; do
+# Repeat with each ECDSA curve.
+for SCHEME_FEE in secp256k1:1014:1.014mA secp256r1:1054:1.054mA; do
+    IFS=: read -r SCHEME FEE FEESTR <<< "${SCHEME_FEE}"
+
     algokey salted generate -S "${SCHEME}" -k "${SCHEME}.sk" > "generate-${SCHEME}.out"
 
     grep "Scheme: ${SCHEME}" < "generate-${SCHEME}.out"
@@ -207,9 +215,16 @@ for SCHEME in secp256k1 secp256r1; do
 
     ${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${ECADDRESS}"
 
-    ## The usual min fee is sufficient. Signing is deterministic, so signing the
-    ## same transaction twice gives the same bytes.
-    ${gcmd} clerk send -a 6666 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -o "${SCHEME}.tx"
+    ## Show the usual min fee is insufficient
+    ${gcmd} clerk send -a 5555 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -o "low-${SCHEME}.tx"
+    algokey salted sign -t "low-${SCHEME}.tx" -k "${SCHEME}.sk" -o "low-${SCHEME}-signed.tx"
+    set +o pipefail
+    ${gcmd} clerk rawsend -f "low-${SCHEME}-signed.tx" 2>&1 | grep "1mA fees is less than ${FEESTR}" || exit 1
+    set -o pipefail
+
+    ## Signing is deterministic, so signing the same transaction twice gives
+    ## the same bytes.
+    ${gcmd} clerk send -a 6666 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee "${FEE}" -o "${SCHEME}.tx"
     algokey salted sign -t "${SCHEME}.tx" -k "${SCHEME}.sk" -o "${SCHEME}-signed.tx"
     algokey salted sign -t "${SCHEME}.tx" -k "${SCHEME}.sk" -o "${SCHEME}-resigned.tx"
     cmp "${SCHEME}-signed.tx" "${SCHEME}-resigned.tx"
@@ -217,10 +232,10 @@ for SCHEME in secp256k1 secp256r1; do
 
     ## Show that a delegated LogicSig signed by the ECDSA account can authorize a txn
     algokey salted sign-program -k "${SCHEME}.sk" -p pq-true.tok -o "pq-true-${SCHEME}.lsig"
-    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" --fee 1000 -L "pq-true-${SCHEME}.lsig"
+    ${gcmd} clerk send -a 7777 -f "${ECADDRESS}" -t "${ACCOUNT}" -L "pq-true-${SCHEME}.lsig"
 
     BALANCEEC=$(${gcmd} account balance -a "${ECADDRESS}" | awk '{ print $1 }')
-    EXPECTEC=$((FUNDING - 6666 - 1000 - 7777 - 1000))
+    EXPECTEC=$((FUNDING - 6666 - FEE - 7777 - FEE))
     if [ "$BALANCEEC" -ne "$EXPECTEC" ]; then
         date "+${scriptname} FAIL wanted ${SCHEME} balance=${EXPECTEC} but got ${BALANCEEC} %Y%m%d_%H%M%S"
         false
