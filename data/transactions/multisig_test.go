@@ -117,10 +117,9 @@ func TestMultisigAddrGenVectors(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.addr, basics.Address(addr).String())
 
-		msig := MultisigPreimageFromPKs(1, tc.threshold, tc.keys)
-		addr, err = MultisigAddrGenWithSubsigs(msig.Version, msig.Threshold, msig.Subsigs)
+		msigAddr, err := UnsignedMultisig(1, tc.threshold, tc.keys).Address()
 		require.NoError(t, err)
-		require.Equal(t, tc.addr, basics.Address(addr).String())
+		require.Equal(t, tc.addr, msigAddr.String())
 	}
 }
 

@@ -1215,11 +1215,11 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 	// We were given a partial multisig, so add to it
 
 	// Check preimage matches tx src address
-	var addr crypto.Digest
-	addr, err = transactions.MultisigAddrGenWithSubsigs(partial.Version, partial.Threshold, partial.Subsigs)
+	msigAddr, err := partial.Address()
 	if err != nil {
 		return
 	}
+	addr := crypto.Digest(msigAddr)
 
 	// Check that the multisig address equals to either sender or signer
 	if addr != crypto.Digest(tx.Src()) && addr != signer {
@@ -1310,11 +1310,11 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 	// We were given a partial multisig, so add to it
 
 	// Check preimage matches tx src address
-	var addr crypto.Digest
-	addr, err = transactions.MultisigAddrGenWithSubsigs(partial.Version, partial.Threshold, partial.Subsigs)
+	msigAddr, err := partial.Address()
 	if err != nil {
 		return
 	}
+	addr := crypto.Digest(msigAddr)
 	if addr != src {
 		err = errMsigWrongAddr
 		return

@@ -591,7 +591,7 @@ var sendCmd = &cobra.Command{
 			}
 
 			// Generate the multisig and assign to the txn
-			stx.Msig = transactions.MultisigPreimageFromPKs(1, uint8(threshold), pks)
+			stx.Msig = transactions.UnsignedMultisig(1, uint8(threshold), pks)
 
 			// Append the signer since it's a rekey txn
 			if basics.Address(addr) == stx.Txn.Sender {

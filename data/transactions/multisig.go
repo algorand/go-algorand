@@ -22,6 +22,7 @@ import (
 	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/crypto"
+	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/protocol"
 )
 
@@ -87,9 +88,8 @@ func (z *MultisigSig) Msgsize() (s int) {
 	return
 }
 
-// MultisigPreimageFromPKs makes an empty MultisigSig for a given preimage. It should be renamed.
-// TODO separate preimage type from sig type
-func MultisigPreimageFromPKs(version, threshold uint8, pks []crypto.PublicKey) MultisigSig {
+// UnsignedMultisig returns a MultisigSig that holds the given keys and no signatures.
+func UnsignedMultisig(version, threshold uint8, pks []crypto.PublicKey) MultisigSig {
 	out := MultisigSig{Version: version, Threshold: threshold, Subsigs: make([]MultisigSubsig, len(pks))}
 	for i := range pks {
 		out.Subsigs[i].Key = pks[i]
@@ -152,11 +152,10 @@ func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr cryp
 	return crypto.HashObj(multisigAddrPreimage{version, threshold, pk}), nil
 }
 
-// MultisigAddrGenWithSubsigs is similar to MultisigAddrGen
-// except the input is []Subsig rather than []PublicKey
-func MultisigAddrGenWithSubsigs(version uint8, threshold uint8,
-	subsigs []MultisigSubsig) (addr crypto.Digest, err error) {
-	return MultisigAddrGen(MultisigSig{Version: version, Threshold: threshold, Subsigs: subsigs}.Preimage())
+// Address returns the authorizer address for the MultisigSig.
+func (z MultisigSig) Address() (basics.Address, error) {
+	addr, err := MultisigAddrGen(z.Preimage())
+	return basics.Address(addr), err
 }
 
 // multisigAddrPreimage is the Hashable payload used to derive a multisig
@@ -293,11 +292,11 @@ func MultisigBatchPrep(msg crypto.Hashable, addr crypto.Digest, sig MultisigSig,
 	}
 
 	// check the address is correct
-	addrnew, err := MultisigAddrGenWithSubsigs(sig.Version, sig.Threshold, sig.Subsigs)
+	addrnew, err := sig.Address()
 	if err != nil {
 		return err
 	}
-	if addr != addrnew {
+	if basics.Address(addr) != addrnew {
 		return errInvalidAddress
 	}
 
