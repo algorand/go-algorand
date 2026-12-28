@@ -117,9 +117,45 @@ func TestMultisigAddrGenVectors(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.addr, basics.Address(addr).String())
 
-		msigAddr, err := UnsignedMultisig(1, tc.threshold, tc.keys).Address()
+		msig := UnsignedMultisig(1, tc.threshold, tc.keys)
+		msigAddr, err := msig.Address()
 		require.NoError(t, err)
 		require.Equal(t, tc.addr, msigAddr.String())
+
+		msig.Subsigs[0].Sig = crypto.Signature{1}
+		partialAddr, err := msig.Address()
+		require.NoError(t, err)
+		require.Equal(t, msigAddr, partialAddr)
+
+		var decoded MultisigSig
+		require.NoError(t, protocol.Decode(protocol.Encode(&msig), &decoded))
+		decodedAddr, err := decoded.Address()
+		require.NoError(t, err)
+		require.Equal(t, msigAddr, decodedAddr)
+	}
+}
+
+func TestMultisigSigAddressErrors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	keys := []crypto.PublicKey{{1}, {2}}
+	for _, tc := range []struct {
+		name string
+		msig MultisigSig
+		err  error
+	}{
+		{"unknown version", UnsignedMultisig(2, 1, keys), errUnknownVersion},
+		{"blank multisig", MultisigSig{}, errUnknownVersion},
+		{"zero threshold", UnsignedMultisig(1, 0, keys), errInvalidThreshold},
+		{"nil subsigs", MultisigSig{Version: 1, Threshold: 1}, errInvalidThreshold},
+		{"empty subsigs", MultisigSig{Version: 1, Threshold: 1, Subsigs: []MultisigSubsig{}}, errInvalidThreshold},
+		{"threshold exceeds key count", UnsignedMultisig(1, 3, keys), errInvalidThreshold},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr, err := tc.msig.Address()
+			require.ErrorIs(t, err, tc.err)
+			require.Zero(t, addr)
+		})
 	}
 }
 

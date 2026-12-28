@@ -139,22 +139,14 @@ const maxMultisig = 255
 // and devices (Public keys) that it requires to sign
 // Hash("MultisigAddr" || version uint8 || threshold uint8 || PK1 || PK2 || ...)
 func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
-	if version != 1 {
-		err = errUnknownVersion
-		return
-	}
-
-	if threshold == 0 || len(pk) == 0 || int(threshold) > len(pk) {
-		err = errInvalidThreshold
-		return
-	}
-
-	return crypto.HashObj(multisigAddrPreimage{version, threshold, pk}), nil
+	preimage := multisigAddrPreimage{version: version, threshold: threshold, pks: pk}
+	return preimage.address()
 }
 
 // Address returns the authorizer address for the MultisigSig.
 func (z MultisigSig) Address() (basics.Address, error) {
-	addr, err := MultisigAddrGen(z.Preimage())
+	preimage := multisigAddrPreimage{version: z.Version, threshold: z.Threshold, subsigs: z.Subsigs}
+	addr, err := preimage.address()
 	return basics.Address(addr), err
 }
 
@@ -163,16 +155,36 @@ func (z MultisigSig) Address() (basics.Address, error) {
 type multisigAddrPreimage struct {
 	version   uint8
 	threshold uint8
-	pks       []crypto.PublicKey
+
+	// Callers supply either pks or subsigs so Address can read the keys in place.
+	pks     []crypto.PublicKey
+	subsigs []MultisigSubsig
+}
+
+func (preimage multisigAddrPreimage) keyCount() int {
+	return len(preimage.pks) + len(preimage.subsigs)
+}
+
+func (preimage multisigAddrPreimage) address() (crypto.Digest, error) {
+	if preimage.version != 1 {
+		return crypto.Digest{}, errUnknownVersion
+	}
+	if preimage.threshold == 0 || int(preimage.threshold) > preimage.keyCount() {
+		return crypto.Digest{}, errInvalidThreshold
+	}
+	return crypto.HashObj(preimage), nil
 }
 
 // ToBeHashed returns the preimage for multisig address hash derivation:
 // (protocol.MultisigAddress || version || threshold || PK1 || PK2 || ...).
 func (preimage multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
-	payload := make([]byte, 0, 2+len(preimage.pks)*len(crypto.PublicKey{}))
+	payload := make([]byte, 0, 2+preimage.keyCount()*len(crypto.PublicKey{}))
 	payload = append(payload, preimage.version, preimage.threshold)
 	for i := range preimage.pks {
 		payload = append(payload, preimage.pks[i][:]...)
+	}
+	for i := range preimage.subsigs {
+		payload = append(payload, preimage.subsigs[i].Key[:]...)
 	}
 	return protocol.MultisigAddress, payload
 }
