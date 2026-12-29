@@ -156,6 +156,12 @@ func (n *HybridP2PNetwork) BridgeP2PToWS(ctx context.Context, tag protocol.Tag, 
 	return n.wsNetwork.Relay(ctx, tag, data, wait, except)
 }
 
+// IsUnlistedP2PPeer reports whether p is a P2P peer whose peer ID is in neither the configured phonebook
+// nor the DNS bootstrap records. It returns false for a websocket peer.
+func (n *HybridP2PNetwork) IsUnlistedP2PPeer(p Peer) bool {
+	return n.p2pNetwork.IsUnlistedPeer(p)
+}
+
 // Disconnect implements GossipNode
 func (n *HybridP2PNetwork) Disconnect(badnode DisconnectablePeer) {
 	net := badnode.GetNetwork()

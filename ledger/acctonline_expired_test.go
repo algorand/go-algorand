@@ -253,9 +253,17 @@ func newDoubleLedgerAcctModel(t testing.TB, proto protocol.ConsensusVersion, inM
 	if !inMem {
 		opts = append(opts, simpleLedgerOnDisk())
 	}
+	// The model's accounts never propose or heartbeat. With
+	// Payouts.SuspendIneligible they would be suspended as absent, which
+	// onlineAcctModel does not track.
+	params := config.Consensus[proto]
+	params.Payouts.SuspendIneligible = false
+	proto = protocol.ConsensusVersion("test-protocol-" + t.Name())
+	config.Consensus[proto] = params
+	t.Cleanup(func() { delete(config.Consensus, proto) })
+
 	dl := NewDoubleLedger(t, genBalances, proto, cfg, opts...)
 	dl.beginBlock()
-	params := config.Consensus[proto]
 	return &doubleLedgerAcctModel{
 		t:           t,
 		params:      &params,

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
@@ -313,4 +314,79 @@ func TestREDCongestionManagerStopStart(t *testing.T) {
 	red.Stop()
 	assert.Equal(t, 0.2, red.arrivalRateFor(red.consumedByClient[client]))
 	assert.Equal(t, 0.4, red.targetRate)
+}
+
+// TestOpenReservationWithoutSharedCapacity checks that a new client's first ConsumeCapacity
+// fails at once when sharedCapacity is empty, and that its reservation still ends up with
+// CapacityPerReservation units once capacity is released.
+func TestOpenReservationWithoutSharedCapacity(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	client1 := mockClient("client1")
+	client2 := mockClient("client2")
+	erl := NewElasticRateLimiter(4, 2, time.Second, nil)
+
+	// client1 takes its reservation and then all of sharedCapacity
+	_, _, err := erl.ConsumeCapacity(client1)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(erl.capacityByClient[client1]) == 1 }, time.Second, time.Millisecond)
+	_, _, err = erl.ConsumeCapacity(client1)
+	require.NoError(t, err)
+	var shared []*ErlCapacityGuard
+	for range 2 {
+		cg, _, err := erl.ConsumeCapacity(client1)
+		require.NoError(t, err)
+		shared = append(shared, cg)
+	}
+	require.Empty(t, erl.sharedCapacity)
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := erl.ConsumeCapacity(client2)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, errFailedConsume)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "ConsumeCapacity waited for sharedCapacity")
+	}
+	require.NotContains(t, erl.capacityByClient, client2)
+
+	// with capacity back, client2 gets its reservation, and its guard returns to it
+	require.NoError(t, shared[0].Release())
+	cg, _, err := erl.ConsumeCapacity(client2)
+	require.NoError(t, err)
+	require.NoError(t, shared[1].Release())
+	require.NoError(t, cg.Release())
+	require.Eventually(t, func() bool { return len(erl.capacityByClient[client2]) == 2 }, time.Second, time.Millisecond)
+	require.Empty(t, erl.sharedCapacity)
+}
+
+// TestOpenReservationMovesFreeCapacity checks that a new reservation holds the capacity that
+// sharedCapacity had free as soon as the client's first ConsumeCapacity returns, so that the
+// client's next calls consume from the reservation. TestOpenReservationWithoutSharedCapacity
+// covers a reservation that sharedCapacity cannot fill yet.
+func TestOpenReservationMovesFreeCapacity(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	erl := NewElasticRateLimiter(6, 3, time.Second, nil)
+	for i, client := range []mockClient{"client1", "client2"} {
+		// the guard holds one unit of the reservation, and the other two are in it already
+		cg, _, err := erl.ConsumeCapacity(client)
+		require.NoError(t, err)
+		require.Len(t, erl.capacityByClient[client], 2)
+		require.Len(t, erl.sharedCapacity, 3-3*i)
+
+		for range 2 {
+			_, _, err = erl.ConsumeCapacity(client)
+			require.NoError(t, err)
+		}
+		require.Empty(t, erl.capacityByClient[client])
+		require.Len(t, erl.sharedCapacity, 3-3*i)
+		require.NoError(t, cg.Release())
+		require.Len(t, erl.capacityByClient[client], 1)
+	}
 }

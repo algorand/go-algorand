@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/logging"
@@ -63,6 +64,7 @@ type demux struct {
 	processingMonitor EventsProcessingMonitor
 	monitor           *coserviceMonitor
 	cancelTokenizers  context.CancelFunc
+	tokenizers        sync.WaitGroup // the goroutines started by tokenizeMessages
 
 	log logging.Logger
 }
@@ -126,10 +128,8 @@ func (d *demux) tokenizeMessages(ctx context.Context, net Network, tag protocol.
 		}
 	}
 	decoded := make(chan message)
-	go func() {
-		defer func() {
-			close(decoded)
-		}()
+	d.tokenizers.Go(func() {
+		defer close(decoded)
 		util.SetGoroutineLabels("tokenizeTag", string(tag))
 		for {
 			raw, ok := next()
@@ -181,7 +181,7 @@ func (d *demux) tokenizeMessages(ctx context.Context, net Network, tag protocol.
 				return
 			}
 		}
-	}()
+	})
 	return decoded
 }
 
@@ -428,7 +428,11 @@ func (d *demux) prioritize(c <-chan externalEvent) {
 }
 
 // quit indicates to this demux that it should quit.
+//
+// It waits for the tokenizeMessages goroutines to exit, so that none is still
+// using the Network after Service.Shutdown returns.
 func (d *demux) quit() {
 	d.crypto.Quit()
 	d.cancelTokenizers()
+	d.tokenizers.Wait()
 }

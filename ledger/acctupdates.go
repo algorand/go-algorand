@@ -2328,8 +2328,12 @@ func compactCreatableDeltas(stateDeltas []ledgercore.StateDelta) (outCreatableDe
 	if len(stateDeltas) == 0 {
 		return
 	}
-	// the sizes of the maps here aren't super accurate, but would hopefully be a rough estimate for a reasonable starting point.
-	outCreatableDeltas = make(map[basics.CreatableIndex]ledgercore.ModifiedCreatable, 1+len(stateDeltas[0].KvMods)*len(stateDeltas))
+	// start with the largest number of creatable changes in a single round (see makeCompactResourceDeltas).
+	size := 0
+	for i := range stateDeltas {
+		size = max(size, len(stateDeltas[i].Creatables))
+	}
+	outCreatableDeltas = make(map[basics.CreatableIndex]ledgercore.ModifiedCreatable, size)
 	for _, stateDelta := range stateDeltas {
 		roundCreatable := stateDelta.Creatables
 		for creatableIdx, creatable := range roundCreatable {

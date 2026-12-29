@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,11 +62,19 @@ type TransactionPool struct {
 	txPoolMaxSize        int
 	ledger               *ledger.Ledger
 
-	mu                     deadlock.Mutex
-	cond                   sync.Cond
-	pendingBlockEvaluator  BlockEvaluator
-	evalTracer             logic.EvalTracer
-	numPendingWholeBlocks  basics.Round
+	mu                    deadlock.Mutex
+	cond                  sync.Cond
+	pendingBlockEvaluator BlockEvaluator
+	evalTracer            logic.EvalTracer
+	numPendingWholeBlocks basics.Round
+	// deferredBytes is the size of the pending groups that the last
+	// recomputeBlockEvaluator kept pending without evaluating them.
+	// Protected by mu.
+	deferredBytes int
+	// groupBlockBytes is the size that each pending group took in a block
+	// when pendingBlockEvaluator, or one before it, last evaluated the group,
+	// by the ID of the group's first transaction. Protected by mu.
+	groupBlockBytes        map[transactions.Txid]int
 	feePerByte             atomic.Uint64
 	feeThresholdMultiplier uint64
 	statusCache            *statusCache
@@ -78,6 +87,11 @@ type TransactionPool struct {
 	// replayNeedsVerify is set when the protocol or special addresses change,
 	// since pending groups passed verifyForPendingBlock under the old header.
 	replayNeedsVerify bool
+
+	// deferredUnverified is set when a replay with replayNeedsVerify deferred
+	// groups: they were not verified under pendingBlockHeader, so the next
+	// replay verifies again even if the header does not change.
+	deferredUnverified bool
 
 	// verifyForPendingBlockCalls counts verifyForPendingBlock calls, so tests
 	// can check that replays skip it.
@@ -108,6 +122,10 @@ type TransactionPool struct {
 
 	// proposalAssemblyTime is the ProposalAssemblyTime configured for this node.
 	proposalAssemblyTime time.Duration
+
+	// reevalTimeBudget is the time recomputeBlockEvaluator may spend evaluating
+	// pending groups.
+	reevalTimeBudget time.Duration
 
 	// stateproofOverflowed indicates that a stateproof transaction was allowed to
 	// exceed the txPoolMaxSize. This flag is reset to false OnNewBlock
@@ -154,6 +172,8 @@ func MakeTransactionPool(ledger *ledger.Ledger, cfg config.Local, log logging.Lo
 		expFeeFactor:         cfg.TxPoolExponentialIncreaseFactor,
 		txPoolMaxSize:        cfg.TxPoolSize,
 		proposalAssemblyTime: cfg.ProposalAssemblyTime,
+		reevalTimeBudget:     max(defaultReevalTimeBudget, cfg.ProposalAssemblyTime),
+		groupBlockBytes:      make(map[transactions.Txid]int),
 		log:                  log,
 		vac:                  vac,
 	}
@@ -189,6 +209,17 @@ type poolAsmResults struct {
 const (
 	// TODO I moved this number to be a constant in the module, we should consider putting it in the local config
 	expiredHistory = 10
+
+	// defaultReevalTimeBudget is the time recomputeBlockEvaluator may spend
+	// evaluating pending groups after assembling the proposal. It is about half a
+	// round: long enough to evaluate a pool that holds a few blocks of
+	// transactions, and short enough for the pool to keep up with the ledger.
+	defaultReevalTimeBudget = 1500 * time.Millisecond
+
+	// appCallReservedPoolPart is the part of TxPoolSize, one in this many
+	// transactions, that checkPendingQueueSize keeps for the groups without an
+	// application call.
+	appCallReservedPoolPart = 10
 
 	// timeoutOnNewBlock determines how long Test() and Remember() wait for
 	// OnNewBlock() to process a new block that appears to be in the ledger.
@@ -251,15 +282,6 @@ func (pool *TransactionPool) PendingTxGroups() [][]transactions.SignedTxn {
 	return pool.pendingTxGroups
 }
 
-// pendingTxIDsCount returns the number of pending transaction ids that are still waiting
-// in the transaction pool. This is identical to the number of transaction ids that would
-// be retrieved by a call to PendingTxIDs()
-func (pool *TransactionPool) pendingTxIDsCount() int {
-	pool.pendingMu.RLock()
-	defer pool.pendingMu.RUnlock()
-	return len(pool.pendingTxids)
-}
-
 // rememberCommit() saves the changes added by remember to
 // pendingTxGroups and pendingTxids.  The caller is assumed to
 // be holding pool.mu.  flush indicates whether previous
@@ -305,22 +327,31 @@ func (pool *TransactionPool) pendingCountNoLock() int {
 // by adding len(txnGroup) more transactions. The limits comes from the total number of transactions
 // and not from the total number of transaction groups.
 // As long as we haven't surpassed the size limit, we should be good to go.
-func (pool *TransactionPool) checkPendingQueueSize(txnGroup []transactions.SignedTxn) error {
-	pendingSize := pool.pendingTxIDsCount()
-	txCount := len(txnGroup)
-	if pendingSize+txCount > pool.txPoolMaxSize {
-		// Allow the state proof transaction to go over the txPoolMaxSize if it already didn't
-		if len(txnGroup) == 1 && txnGroup[0].Txn.Type == protocol.StateProofTx {
-			pool.pendingMu.Lock()
-			defer pool.pendingMu.Unlock()
-			if !pool.stateproofOverflowed {
-				pool.stateproofOverflowed = true
-				return nil
-			}
-		}
-		return ErrPendingQueueReachedMaxCap
+//
+// A group with an application call is held to a lower limit, which leaves
+// one in appCallReservedPoolPart of the pool to the other groups. Such groups
+// can stay pending for long without being evaluated or dropped, see
+// recomputeBlockEvaluator, and would otherwise keep payments, key
+// registrations and heartbeats out of a full pool.
+//
+// overflow reports that txnGroup is a state proof transaction that is allowed
+// to go over the limit. checkPendingQueueSize does not set
+// stateproofOverflowed: ingest does, once it has added the transaction.
+func (pool *TransactionPool) checkPendingQueueSize(txnGroup []transactions.SignedTxn) (overflow bool, err error) {
+	limit := pool.txPoolMaxSize
+	if hasAppCall(txnGroup) {
+		limit -= limit / appCallReservedPoolPart
 	}
-	return nil
+	pool.pendingMu.RLock()
+	defer pool.pendingMu.RUnlock()
+	if len(pool.pendingTxids)+len(txnGroup) <= limit {
+		return false, nil
+	}
+	// Allow the state proof transaction to go over the txPoolMaxSize if it already didn't
+	if len(txnGroup) == 1 && txnGroup[0].Txn.Type == protocol.StateProofTx && !pool.stateproofOverflowed {
+		return true, nil
+	}
+	return false, ErrPendingQueueReachedMaxCap
 }
 
 // FeePerByte returns the current minimum microalgos per byte a transaction
@@ -405,7 +436,7 @@ func (pool *TransactionPool) checkSufficientFee(txgroup []transactions.SignedTxn
 // Test performs basic duplicate detection and well-formedness checks
 // on a transaction group without storing the group.
 func (pool *TransactionPool) Test(txgroup []transactions.SignedTxn) error {
-	if err := pool.checkPendingQueueSize(txgroup); err != nil {
+	if _, err := pool.checkPendingQueueSize(txgroup); err != nil {
 		return err
 	}
 
@@ -416,7 +447,31 @@ func (pool *TransactionPool) Test(txgroup []transactions.SignedTxn) error {
 		return fmt.Errorf("Test: pendingBlockEvaluator is nil")
 	}
 
+	if err := pool.checkPendingDuplicate(txgroup); err != nil {
+		return err
+	}
+
 	return pool.pendingBlockEvaluator.TestTransactionGroup(txgroup)
+}
+
+// checkPendingDuplicate returns a TransactionInLedgerError if txgroup is
+// already pending. pendingBlockEvaluator does not detect this for groups that
+// recomputeBlockEvaluator kept pending without evaluating them.
+//
+// Only the first transaction is looked up. Its ID covers its group ID, so it
+// is pending exactly if the group is. A malformed group that has a pending
+// transaction elsewhere is not caught here: the evaluator and transaction
+// verification reject it for its group ID.
+func (pool *TransactionPool) checkPendingDuplicate(txgroup []transactions.SignedTxn) error {
+	pool.pendingMu.RLock()
+	defer pool.pendingMu.RUnlock()
+	if len(txgroup) > 0 {
+		txid := txgroup[0].ID()
+		if _, ok := pool.pendingTxids[txid]; ok {
+			return &ledgercore.TransactionInLedgerError{Txid: txid, InBlockEvaluator: true}
+		}
+	}
+	return nil
 }
 
 type poolIngestParams struct {
@@ -456,12 +511,18 @@ func (pool *TransactionPool) ingest(txgroup []transactions.SignedTxn, params poo
 		return errPoolShutdown
 	}
 
+	stateproofOverflow := false
 	if !params.recomputing {
+		if err := pool.checkPendingDuplicate(txgroup); err != nil {
+			return err
+		}
+
 		// Make sure that the latest block has been processed by OnNewBlock().
 		// If not, we might be in a race, so wait a little bit for OnNewBlock()
 		// to catch up to the ledger.
 		latest := pool.ledger.Latest()
 		waitExpires := time.Now().Add(timeoutOnNewBlock)
+		waited := false
 		for pool.pendingBlockEvaluator.Round() <= latest && time.Now().Before(waitExpires) {
 			condvar.TimedWait(&pool.cond, timeoutOnNewBlock)
 			if pool.pendingBlockEvaluator == nil {
@@ -471,24 +532,84 @@ func (pool *TransactionPool) ingest(txgroup []transactions.SignedTxn, params poo
 			if pool.shutdown {
 				return errPoolShutdown
 			}
+			waited = true
+		}
+		if waited {
+			// TimedWait released pool.mu, so the group may have become pending
+			// in the meantime.
+			if err := pool.checkPendingDuplicate(txgroup); err != nil {
+				return err
+			}
 		}
 
-		err := pool.checkSufficientFee(txgroup)
+		// Test() and Remember() call checkPendingQueueSize before they take
+		// pool.mu, so any number of callers can pass it for the same free
+		// space, or for the one state proof transaction allowed over the
+		// limit, and then wait for pool.mu before they get here.
+		var err error
+		stateproofOverflow, err = pool.checkPendingQueueSize(txgroup)
+		if err != nil {
+			return err
+		}
+
+		err = pool.checkSufficientFee(txgroup)
 		if err != nil {
 			return err
 		}
 	}
 
+	wholeBlocksBefore := pool.numPendingWholeBlocks
+	bytesBefore := pool.evaluatorTxnBytes()
 	err := pool.addToPendingBlockEvaluator(txgroup, params.recomputing, params.stats)
 	if err != nil {
 		return err
 	}
+	// A group that did not fit in the rest of a block is the first in the
+	// next one.
+	groupBytes := pool.evaluatorTxnBytes()
+	if pool.numPendingWholeBlocks == wholeBlocksBefore {
+		groupBytes -= bytesBefore
+	}
+	if stateproofOverflow {
+		pool.pendingMu.Lock()
+		pool.stateproofOverflowed = true
+		pool.pendingMu.Unlock()
+	}
 
 	pool.rememberedTxGroups = append(pool.rememberedTxGroups, txgroup)
-	for _, t := range txgroup {
-		pool.rememberedTxids[t.ID()] = t
+	for i, t := range txgroup {
+		txid := t.ID()
+		pool.rememberedTxids[txid] = t
+		if i == 0 {
+			pool.groupBlockBytes[txid] = groupBytes
+		}
 	}
 	return nil
+}
+
+// deferredFillBlock returns whether the groups that recomputeBlockEvaluator
+// kept pending without evaluating them fill the block that
+// pendingBlockEvaluator is filling, together with the groups in it, which
+// include those that Remember() added since. A group is not split across
+// blocks, as in addToPendingBlockEvaluator.
+//
+// deferredFillBlock assumes that pool.mu is locked.
+func (pool *TransactionPool) deferredFillBlock() bool {
+	if pool.deferredBytes <= 0 || pool.pendingBlockEvaluator == nil {
+		return false
+	}
+	maxTxnBytes := config.Consensus[pool.pendingBlockHeader.CurrentProtocol].MaxTxnBytesPerBlock
+	return pool.evaluatorTxnBytes()+pool.deferredBytes > maxTxnBytes
+}
+
+// evaluatorTxnBytes returns the size of the transactions in the block that
+// pendingBlockEvaluator is filling. The evaluator has no getter for it.
+//
+// evaluatorTxnBytes assumes that pool.mu is locked.
+func (pool *TransactionPool) evaluatorTxnBytes() int {
+	txnBytes := pool.pendingBlockEvaluator.ResetTxnBytes()
+	pool.pendingBlockEvaluator.RestoreTxnBytes(txnBytes)
+	return txnBytes
 }
 
 // Remember stores the provided transaction group.
@@ -496,7 +617,7 @@ func (pool *TransactionPool) ingest(txgroup []transactions.SignedTxn, params poo
 // verified against the latest committed block. A group whose verification does not
 // carry over to the block being assembled (see verifyForPendingBlock) is rejected.
 func (pool *TransactionPool) Remember(txgroup []transactions.SignedTxn) error {
-	if err := pool.checkPendingQueueSize(txgroup); err != nil {
+	if _, err := pool.checkPendingQueueSize(txgroup); err != nil {
 		return err
 	}
 
@@ -569,25 +690,34 @@ func (pool *TransactionPool) OnNewBlock(block bookkeeping.Block, delta ledgercor
 		//   the multiplier as-is.
 		// - If there were two or more full blocks in the pool, grow
 		//   the multiplier by 2x (or increment by 1, if 0).
-		switch pool.numPendingWholeBlocks {
-		case 0:
-			pool.feeThresholdMultiplier = pool.feeThresholdMultiplier / pool.expFeeFactor
-
-		case 1:
-			// Keep the fee multiplier the same.
-
-		default:
+		// Blocks of groups that were not evaluated keep the multiplier from
+		// going down, but do not make it grow: such groups may be invalid, and
+		// then nobody pays for them.
+		switch {
+		case pool.numPendingWholeBlocks >= 2:
 			if pool.feeThresholdMultiplier == 0 {
 				pool.feeThresholdMultiplier = 1
 			} else {
 				pool.feeThresholdMultiplier = basics.MulSaturate(pool.feeThresholdMultiplier, pool.expFeeFactor)
 			}
+
+		case pool.numPendingWholeBlocks >= 1 || pool.deferredFillBlock():
+			// Keep the fee multiplier the same.
+
+		default:
+			pool.feeThresholdMultiplier = pool.feeThresholdMultiplier / pool.expFeeFactor
 		}
 
 		// Recompute the pool by starting from the new latest block.
 		// This has the side-effect of discarding transactions that
 		// have been committed (or that are otherwise no longer valid).
 		stats = pool.recomputeBlockEvaluator(committedTxids, knownCommitted, false)
+	} else {
+		// pendingBlockEvaluator was started after the ledger got this block,
+		// so it has rejected the groups that the block committed, except for
+		// those that recomputeBlockEvaluator kept pending without evaluating
+		// them.
+		pool.forgetCommitted(committedTxids)
 	}
 
 	stats.KnownCommittedCount = knownCommitted
@@ -600,6 +730,41 @@ func (pool *TransactionPool) OnNewBlock(block bookkeeping.Block, delta ledgercor
 		details.Round = uint64(block.Round())
 		pool.log.Metrics(telemetryspec.Transaction, stats, details)
 	}
+}
+
+// forgetCommitted removes from the pending groups those that are in committed.
+//
+// forgetCommitted assumes that pool.mu is locked.
+func (pool *TransactionPool) forgetCommitted(committed map[transactions.Txid]ledgercore.IncludedTransactions) {
+	pool.pendingMu.Lock()
+	defer pool.pendingMu.Unlock()
+	found := false
+	for txid := range committed {
+		if _, found = pool.pendingTxids[txid]; found {
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	// PendingTxGroups() has handed out the current slice, so build another.
+	kept := make([][]transactions.SignedTxn, 0, len(pool.pendingTxGroups))
+	for _, txgroup := range pool.pendingTxGroups {
+		if _, ok := committed[txgroup[0].ID()]; !ok {
+			kept = append(kept, txgroup)
+			continue
+		}
+		// Only a group that was not evaluated can be both pending and
+		// committed here.
+		firstID := txgroup[0].ID()
+		pool.deferredBytes -= pool.groupBlockBytes[firstID]
+		delete(pool.groupBlockBytes, firstID)
+		for _, tx := range txgroup {
+			delete(pool.pendingTxids, tx.ID())
+		}
+		txPoolReevalCommitted.Inc(nil)
+	}
+	pool.pendingTxGroups = kept
 }
 
 // isAssemblyTimedOut determines if we should keep attempting complete the block assembly by adding more transactions to the pending evaluator,
@@ -615,8 +780,9 @@ func (pool *TransactionPool) isAssemblyTimedOut() bool {
 	return time.Now().After(pool.assemblyDeadline.Add(-generateBlockDuration))
 }
 
-func (pool *TransactionPool) addToPendingBlockEvaluatorOnce(txgroup []transactions.SignedTxn, recomputing bool, stats *telemetryspec.AssembleBlockMetrics) error {
-	r := pool.pendingBlockEvaluator.Round() + pool.numPendingWholeBlocks
+// checkLastValid returns a TxnDeadError if a transaction in txgroup is no
+// longer valid in round r.
+func checkLastValid(txgroup []transactions.SignedTxn, r basics.Round) error {
 	for _, tx := range txgroup {
 		if tx.Txn.LastValid < r {
 			return &bookkeeping.TxnDeadError{
@@ -626,6 +792,13 @@ func (pool *TransactionPool) addToPendingBlockEvaluatorOnce(txgroup []transactio
 				Early:      false,
 			}
 		}
+	}
+	return nil
+}
+
+func (pool *TransactionPool) addToPendingBlockEvaluatorOnce(txgroup []transactions.SignedTxn, recomputing bool, stats *telemetryspec.AssembleBlockMetrics) error {
+	if err := checkLastValid(txgroup, pool.pendingBlockEvaluator.Round()+pool.numPendingWholeBlocks); err != nil {
+		return err
 	}
 
 	if !recomputing || pool.replayNeedsVerify {
@@ -744,6 +917,7 @@ func (pool *TransactionPool) addToPendingBlockEvaluator(txgroup []transactions.S
 // forceAssembly generates a block even without possible proposers, for dev mode.
 func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transactions.Txid]ledgercore.IncludedTransactions, knownCommitted uint, forceAssembly bool) (stats telemetryspec.ProcessBlockMetrics) {
 	pool.pendingBlockEvaluator = nil
+	pool.deferredBytes = 0
 
 	latest := pool.ledger.Latest()
 	prev, err := pool.ledger.BlockHdr(latest)
@@ -812,7 +986,7 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 		return
 	}
 	oldHdr := pool.pendingBlockHeader
-	pool.replayNeedsVerify = oldHdr.CurrentProtocol != next.CurrentProtocol ||
+	pool.replayNeedsVerify = pool.deferredUnverified || oldHdr.CurrentProtocol != next.CurrentProtocol ||
 		oldHdr.FeeSink != next.FeeSink || oldHdr.RewardsPool != next.RewardsPool
 	pool.pendingBlockHeader = next.BlockHeader
 
@@ -823,6 +997,116 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 	firstTxnGrpTime := time.Now()
 
 	// Feed the transactions in order
+	evalRound := pool.pendingBlockEvaluator.Round()
+	var deferReason string
+	// evalTime is the time spent evaluating groups, and appEvalTime the part
+	// of it spent on groups with application calls.
+	var evalTime, appEvalTime time.Duration
+	// Until the proposal is generated, groups with application calls get two
+	// thirds of ProposalAssemblyTime. Only such groups take long to evaluate,
+	// and with all of it they would keep the groups behind them, which take
+	// next to none of it each, out of the proposal. The groups over that are
+	// deferred.
+	//
+	// This has a cost while such groups are over their share. A proposal has
+	// fewer of them than it has time for, since the deferred ones are not
+	// evaluated later in the same call. And a group that fails behind a
+	// deferred one is kept, see below, so groups that keep failing only leave
+	// the pool as they get to its head, or expire.
+	appCallShare := pool.proposalAssemblyTime - pool.proposalAssemblyTime/3
+	var deferredCount int
+	// deferredBytes is the size of the deferred groups.
+	var deferredBytes int
+	// ingest fills groupBlockBytes again for the groups that are evaluated.
+	// The groups that are deferred keep the size they had.
+	lastGroupBlockBytes := pool.groupBlockBytes
+	pool.groupBlockBytes = make(map[transactions.Txid]int, len(lastGroupBlockBytes))
+	// deferredSenders has the senders of the groups that were deferred while
+	// later groups are still evaluated. A later group of such a sender is
+	// deferred too: evaluated and proposed ahead of the deferred group, it
+	// could leave the sender unable to pay for that group, as a payment that
+	// closes the account does.
+	//
+	// The groups of other senders are not held back, although one of them
+	// can also change what a deferred group depends on: a program can read
+	// the balance of an account that a later payment closes. Such a deferred
+	// group fails once the proposal is committed, and is then dropped. While
+	// groups with application calls are over their share, the pool keeps the
+	// order of the groups of one sender, and not the order between senders.
+	deferredSenders := make(map[basics.Address]struct{})
+	// deferGroup keeps txgroup pending, in its place, without evaluating it,
+	// unless it has expired, in which case it returns the error. Test() and
+	// Remember() then check a new group against pendingBlockEvaluator without
+	// it. A new group that conflicts with it is accepted, and a later call
+	// drops it, as it drops a group that a block made invalid.
+	deferGroup := func(txgroup []transactions.SignedTxn) error {
+		// The blocks that the evaluated groups fill come first, as in
+		// addToPendingBlockEvaluatorOnce.
+		if err := checkLastValid(txgroup, evalRound+pool.numPendingWholeBlocks); err != nil {
+			return err
+		}
+		pool.rememberedTxGroups = append(pool.rememberedTxGroups, txgroup)
+		var groupID transactions.Txid
+		for i, tx := range txgroup {
+			txid := tx.ID()
+			pool.rememberedTxids[txid] = tx
+			if i == 0 {
+				groupID = txid
+			}
+		}
+		// The size is the one that the block evaluator counted when it last
+		// evaluated the group, which includes what the evaluation added to
+		// its transactions.
+		groupBytes, sized := lastGroupBlockBytes[groupID]
+		if sized {
+			pool.groupBlockBytes[groupID] = groupBytes
+		} else {
+			// ingest records the size of every group before the group
+			// becomes pending, so this is not expected.
+			for _, tx := range txgroup {
+				groupBytes += tx.GetEncodedLength()
+			}
+			pool.log.Errorf("TransactionPool.recomputeBlockEvaluator: pending group %v with %d transactions has no size in groupBlockBytes, which has %d entries for %d pending groups; it was not evaluated for round %d and is counted with its encoded length of %d bytes",
+				groupID, len(txgroup), len(lastGroupBlockBytes), len(txgroups), evalRound, groupBytes)
+		}
+		deferredBytes += groupBytes
+		deferredCount++
+		if deferReason == "" {
+			for i := range txgroup {
+				deferredSenders[txgroup[i].Txn.Sender] = struct{}{}
+			}
+		}
+		return nil
+	}
+	// generateProposal generates the block that AssembleBlock returns, from
+	// the groups evaluated so far, unless it has been generated or abandoned
+	// already.
+	generateProposal := func() {
+		pool.assemblyMu.Lock()
+		defer pool.assemblyMu.Unlock()
+		if !pool.assemblyDeadline.IsZero() {
+			// The deadline was set by node, allocating ProposalAssemblyTime milliseconds for completing proposal
+			// assembly. We want to figure out how long have we spent before trying to evaluate the first transaction.
+			// ( ideally it's near zero. The goal here is to see if we get to a near time-out situation before processing the
+			// first transaction group )
+			asmStats.TransactionsLoopStartTime = int64(firstTxnGrpTime.Sub(pool.assemblyDeadline.Add(-pool.proposalAssemblyTime)))
+		}
+
+		if evalRnd := pool.pendingBlockEvaluator.Round(); !pool.assemblyResults.ok && pool.assemblyRound <= evalRnd {
+			pool.assemblyResults.ok = true
+			pool.assemblyResults.assemblyCompletedOrAbandoned = true // this is not strictly needed, since the value would only get inspected by this go-routine, but we'll adjust it along with "ok" for consistency
+			blockGenerationStarts := time.Now()
+			lvb, err := pool.pendingBlockEvaluator.GenerateBlock(pool.getVotingAccountsForRound(evalRnd))
+			if err != nil {
+				pool.assemblyResults.err = fmt.Errorf("could not generate block for %d (end): %v", pool.assemblyResults.roundStartedEvaluating, err)
+			} else {
+				pool.assemblyResults.blk = lvb
+			}
+			asmStats.BlockGenerationDuration = uint64(time.Since(blockGenerationStarts))
+			pool.assemblyResults.stats = asmStats
+			pool.assemblyCond.Broadcast()
+		}
+	}
 	for _, txgroup := range txgroups {
 		if len(txgroup) == 0 {
 			asmStats.InvalidCount++
@@ -833,7 +1117,68 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 			txPoolReevalCommitted.Inc(nil)
 			continue
 		}
-		err := pool.add(txgroup, &asmStats)
+		if deferReason == "" {
+			if evalTime > pool.reevalTimeBudget {
+				// Evaluation here is not paid for: a group that fails is dropped
+				// without a fee, and a group that stays pending can cost far
+				// more to evaluate for this round than it did when it was
+				// admitted. So the time spent on either under pool.mu is
+				// bounded.
+				deferReason = "reevalTimeBudget spent"
+				// No other group gets into the proposal, so AssembleBlock does
+				// not have to wait until the rest are deferred.
+				generateProposal()
+			} else if pool.ledger.Latest() >= evalRound {
+				// Nothing evaluated from here on can be proposed, and the
+				// OnNewBlock for the newer block evaluates all pending groups
+				// again.
+				deferReason = "ledger reached the round"
+			}
+		}
+		appCall := hasAppCall(txgroup)
+		// Without a request from AssembleBlock the proposal is only generated
+		// after the last group, so the share of the groups with application
+		// calls also ends once ProposalAssemblyTime has passed.
+		overAppCallShare := appCall && appEvalTime > appCallShare &&
+			!pool.assemblyResults.assemblyCompletedOrAbandoned && time.Since(firstTxnGrpTime) < pool.proposalAssemblyTime
+		behindOwnDeferred := len(deferredSenders) > 0 && slices.ContainsFunc(txgroup, func(tx transactions.SignedTxn) bool {
+			_, ok := deferredSenders[tx.Txn.Sender]
+			return ok
+		})
+		var err error
+		if deferReason != "" || overAppCallShare || behindOwnDeferred {
+			err = deferGroup(txgroup)
+			if err == nil {
+				continue
+			}
+		} else {
+			addStart := time.Now()
+			generationBefore := asmStats.BlockGenerationDuration
+			err = pool.add(txgroup, &asmStats)
+			// pool.add also generates the proposal when the block is full or
+			// the assembly deadline has passed, which is not evaluation of
+			// txgroup.
+			d := time.Since(addStart) - time.Duration(asmStats.BlockGenerationDuration-generationBefore)
+			evalTime += d
+			if appCall {
+				appEvalTime += d
+			}
+			var dead *bookkeeping.TxnDeadError
+			var inLedger *ledgercore.TransactionInLedgerError
+			if err != nil && deferredCount > 0 && !errors.As(err, &dead) && !errors.As(err, &inLedger) {
+				// The group was valid behind every group that was ahead of it
+				// when Remember() added it, and one of those has not been
+				// evaluated now. It may be what the group needs, so the group
+				// is not dropped for failing without it. A group that has
+				// expired, which pool.add also reports for the round after
+				// a block that the group did not fit in, or that is in the
+				// ledger already, is dropped whatever is ahead of it.
+				err = deferGroup(txgroup)
+				if err == nil {
+					continue
+				}
+			}
+		}
 		if err != nil {
 			for _, tx := range txgroup {
 				pool.statusCache.put(tx, err.Error())
@@ -870,34 +1215,29 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 			txPoolReevalSuccess.Inc(nil)
 		}
 	}
-
-	pool.assemblyMu.Lock()
-	if !pool.assemblyDeadline.IsZero() {
-		// The deadline was set by node, allocating ProposalAssemblyTime milliseconds for completing proposal
-		// assembly. We want to figure out how long have we spent before trying to evaluate the first transaction.
-		// ( ideally it's near zero. The goal here is to see if we get to a near time-out situation before processing the
-		// first transaction group )
-		asmStats.TransactionsLoopStartTime = int64(firstTxnGrpTime.Sub(pool.assemblyDeadline.Add(-pool.proposalAssemblyTime)))
-	}
-
-	if evalRnd := pool.pendingBlockEvaluator.Round(); !pool.assemblyResults.ok && pool.assemblyRound <= evalRnd {
-		pool.assemblyResults.ok = true
-		pool.assemblyResults.assemblyCompletedOrAbandoned = true // this is not strictly needed, since the value would only get inspected by this go-routine, but we'll adjust it along with "ok" for consistency
-		blockGenerationStarts := time.Now()
-		lvb, err := pool.pendingBlockEvaluator.GenerateBlock(pool.getVotingAccountsForRound(evalRnd))
-		if err != nil {
-			pool.assemblyResults.err = fmt.Errorf("could not generate block for %d (end): %v", pool.assemblyResults.roundStartedEvaluating, err)
-		} else {
-			pool.assemblyResults.blk = lvb
+	if deferredCount > 0 {
+		if deferReason == "" {
+			deferReason = "application calls over their part of ProposalAssemblyTime"
 		}
-		asmStats.BlockGenerationDuration = uint64(time.Since(blockGenerationStarts))
-		pool.assemblyResults.stats = asmStats
-		pool.assemblyCond.Broadcast()
+		txPoolReevalDeferred.AddUint64(uint64(deferredCount), nil)
+		pool.log.Infof("TransactionPool.recomputeBlockEvaluator: %s during re-evaluation for round %d; %d of %d pending groups left for the next recompute",
+			deferReason, evalRound, deferredCount, len(txgroups))
 	}
-	pool.assemblyMu.Unlock()
+	pool.deferredBytes = deferredBytes
+	pool.deferredUnverified = pool.replayNeedsVerify && deferredCount > 0
+
+	generateProposal()
 
 	pool.rememberCommit(true)
 	return
+}
+
+// hasAppCall returns whether txgroup has an application call. Only such a
+// group can be expensive to evaluate.
+func hasAppCall(txgroup []transactions.SignedTxn) bool {
+	return slices.ContainsFunc(txgroup, func(tx transactions.SignedTxn) bool {
+		return tx.Txn.Type == protocol.ApplicationCallTx
+	})
 }
 
 func (pool *TransactionPool) getStateProofStats(txib *transactions.SignedTxnInBlock, encodedLen int) telemetryspec.StateProofStats {

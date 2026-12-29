@@ -2169,3 +2169,54 @@ func TestP2PPeerRoutingAddr(t *testing.T) {
 	unknown := peer.ID("12345678")
 	require.Equal(t, []byte(unknown), (&gsPeer{peerID: unknown, net: netA}).RoutingAddr())
 }
+
+// TestP2PIsUnlistedPeer checks that IsUnlistedPeer treats a peer as listed when its peer ID is in the
+// configured phonebook or in the last DNS bootstrap result, and reports only P2P peers of the network.
+func TestP2PIsUnlistedPeer(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	newPeerID := func() peer.ID {
+		_, pub, err := crypto.GenerateKeyPair(crypto.Ed25519, 0)
+		require.NoError(t, err)
+		id, err := peer.IDFromPublicKey(pub)
+		require.NoError(t, err)
+		return id
+	}
+	phonebookID, dnsID, otherID := newPeerID(), newPeerID(), newPeerID()
+
+	cfg := config.GetDefaultLocal()
+	cfg.DNSBootstrapID = ""
+	log := logging.TestingLog(t)
+	phonebookAddrs := []string{"/ip4/127.0.0.1/tcp/4190/p2p/" + phonebookID.String()}
+	net, err := NewP2PNetwork(log, cfg, "", phonebookAddrs, GenesisInfo{genesisID, config.Devtestnet}, &nopeNodeInfo{}, nil, nil)
+	require.NoError(t, err)
+	defer net.Stop()
+
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: dnsID}})
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+
+	// a later DNS result replaces the earlier one; the phonebook stays
+	net.setDNSRelayPeers([]peer.AddrInfo{{ID: otherID}})
+	require.True(t, net.IsUnlistedPeer(&gsPeer{peerID: dnsID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID, net: net}))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: phonebookID, net: net}))
+
+	// a P2P wsPeer is looked up by the peer ID it is registered with, and is unlisted if it is not registered
+	wsp := makeTestPeer(t, net, true)
+	wsp.peerType = peerTypeP2P
+	require.True(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	net.wsPeersToIDs[wsp] = phonebookID
+	net.wsPeersLock.Unlock()
+	require.False(t, net.IsUnlistedPeer(wsp))
+	net.wsPeersLock.Lock()
+	delete(net.wsPeersToIDs, wsp)
+	net.wsPeersLock.Unlock()
+
+	// websocket peers and peers of another network are not P2P peers of this network
+	require.False(t, net.IsUnlistedPeer(makeTestPeer(t, net, false)))
+	require.False(t, net.IsUnlistedPeer(&gsPeer{peerID: otherID}))
+}

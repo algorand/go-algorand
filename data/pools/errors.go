@@ -127,6 +127,13 @@ var txPoolReevalCommitted = metrics.MakeCounter(metrics.MetricName{
 	Description: "Number of transaction groups removed because already committed in latest block",
 })
 
+// txPoolReevalDeferred tracks transaction groups that recomputeBlockEvaluator
+// kept pending without evaluating them.
+var txPoolReevalDeferred = metrics.MakeCounter(metrics.MetricName{
+	Name:        "algod_tx_pool_reeval_deferred",
+	Description: "Number of transaction groups left unevaluated by a re-evaluation pass and kept pending for the next one",
+})
+
 // ClassifyTxPoolError examines an error from BlockEvaluator.TransactionGroup
 // and returns the appropriate tag for metrics. Both errors.Is (for sentinel
 // errors) and errors.As (for typed errors) traverse wrapped error chains.

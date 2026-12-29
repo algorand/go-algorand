@@ -3,6 +3,8 @@
 package merklesignature
 
 import (
+	"errors"
+
 	"github.com/algorand/msgp/msgp"
 
 	"github.com/algorand/go-algorand/crypto"
@@ -496,6 +498,13 @@ func (z *Signature) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o
 				err = msgp.WrapError(err)
 				return
 			}
+		}
+	}
+	if (*z).VerifyingKey.MsgIsZero() {
+		err = errors.New("missing required field: vkey")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
 		}
 	}
 	o = bts

@@ -320,7 +320,7 @@ func (qs *accountsDbQueries) LookupKeysByPrefix(prefix string, maxKeyNum uint64,
 				resultCount++
 			}
 		}
-		return nil
+		return rows.Err()
 	})
 	return
 }
@@ -450,6 +450,9 @@ func (qs *accountsDbQueries) processKvRows(rows *sql.Rows, cursor string, limit 
 		}
 		return round, results, true, nil
 	}
+	if err = rows.Err(); err != nil {
+		return 0, nil, false, err
+	}
 
 	return round, results, false, nil
 }
@@ -578,7 +581,7 @@ func (qs *accountsDbQueries) LookupAllResources(addr basics.Address) (data []tra
 			})
 			rnd = dbRound
 		}
-		return nil
+		return rows.Err()
 	})
 	return
 }
@@ -666,7 +669,7 @@ func (qs *accountsDbQueries) LookupLimitedResources(addr basics.Address, minIdx 
 
 			rnd = dbRound
 		}
-		return nil
+		return rows.Err()
 	})
 	return
 }
@@ -765,6 +768,8 @@ func (qs *onlineAccountsDbQueries) LookupOnlineHistory(addr basics.Address) (res
 		}
 		defer rows.Close()
 
+		// Clear `result` in case this function is repeated.
+		result = nil
 		for rows.Next() {
 			var buf []byte
 			data := trackerdb.PersistedOnlineAccountData{}
@@ -781,7 +786,7 @@ func (qs *onlineAccountsDbQueries) LookupOnlineHistory(addr basics.Address) (res
 			data.Addr = addr
 			result = append(result, data)
 		}
-		return nil
+		return rows.Err()
 	})
 	return
 }

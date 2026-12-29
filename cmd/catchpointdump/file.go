@@ -752,7 +752,7 @@ func printKeyValueStore(databaseName string, stagingTables bool, outFile *os.Fil
 				printDumpingCatchpointProgressLine(int(float64(progress)*50.0/float64(rowsCount)), 50, int64(progress))
 			}
 		}
-		return nil
+		return rows.Err()
 	})
 }
 

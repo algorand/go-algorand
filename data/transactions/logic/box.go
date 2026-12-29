@@ -18,6 +18,7 @@ package logic
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
@@ -493,13 +494,10 @@ func boxResizeImpl(cx *EvalContext, appID basics.AppIndex) error {
 	if err != nil {
 		return err
 	}
-	var resized []byte
-	if size > uint64(len(contents)) {
-		resized = make([]byte, size)
-		copy(resized, contents)
-	} else {
-		resized = contents[:size]
-	}
+	// Always copy, even when shrinking. The ledger retains the slice it is
+	// given, so contents[:size] would keep the entire old box in memory.
+	resized := make([]byte, size)
+	copy(resized, contents)
 	cx.Stack = cx.Stack[:prev]
 	return cx.Ledger.NewBox(appID, name, resized, appAddr)
 }
@@ -584,6 +582,10 @@ func boxPutImpl(cx *EvalContext, appID basics.AppIndex) error {
 	}
 
 	cx.Stack = cx.Stack[:prev]
+
+	// Store a copy. The ledger retains the slice it is given, and value may be
+	// a short slice of a much larger buffer (a box_extract of another box).
+	value = slices.Clone(value)
 
 	if exists {
 		/* the replacement must match existing size */

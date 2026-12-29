@@ -130,6 +130,11 @@ type AlgorandFullNode struct {
 	ledgerService            *rpcs.LedgerService
 	txPoolSyncerService      *rpcs.TxSyncer
 
+	// node.mu guards monitoringStopped. It is non-nil while normal services
+	// are suspended for catchup and closes when their monitoring routines exit.
+	// StartCatchup sets catchpointCatchupService before this mode switch.
+	monitoringStopped <-chan struct{}
+
 	genesisDirs     config.ResolvedGenesisDirs
 	genesisID       string
 	genesisHash     crypto.Digest
@@ -139,7 +144,6 @@ type AlgorandFullNode struct {
 	log logging.Logger
 
 	// syncStatusMu used for locking lastRoundTimestamp and hasSyncedSinceStartup
-	// syncStatusMu added so OnNewBlock wouldn't be blocked by oldKeyDeletionThread during catchup
 	syncStatusMu          deadlock.Mutex
 	lastRoundTimestamp    time.Time
 	hasSyncedSinceStartup bool
@@ -413,6 +417,10 @@ func (node *AlgorandFullNode) Start() error {
 	}
 
 	if node.catchpointCatchupService != nil {
+		// Resuming catchup at startup has no previous monitoring routines.
+		stopped := make(chan struct{})
+		close(stopped)
+		node.monitoringStopped = stopped
 		if err := startNetwork(); err != nil {
 			return err
 		}
@@ -452,7 +460,8 @@ func (node *AlgorandFullNode) Capabilities() []p2p.Capability {
 	return caps
 }
 
-// startMonitoringRoutines starts the internal monitoring routines used by the node.
+// startMonitoringRoutines requires node.mu and any previous waitMonitoringRoutines
+// call to have returned before reusing monitoringRoutinesWaitGroup.
 func (node *AlgorandFullNode) startMonitoringRoutines() {
 	node.monitoringRoutinesWaitGroup.Add(2)
 	go node.txPoolGaugeThread(node.ctx.Done())
@@ -465,8 +474,7 @@ func (node *AlgorandFullNode) startMonitoringRoutines() {
 	}
 }
 
-// waitMonitoringRoutines waits for all the monitoring routines to exit. Note that
-// the node.mu must not be taken, and that the node's context should have been canceled.
+// Wait without node.mu so Status can run while oldKeyDeletionThread flushes the registry.
 func (node *AlgorandFullNode) waitMonitoringRoutines() {
 	node.log.Debug("waiting on node monitoring routines to exit")
 	defer node.log.Debug("done waiting on node monitoring routines to exit")
@@ -489,7 +497,6 @@ func (node *AlgorandFullNode) Stop() {
 	node.mu.Lock()
 	defer func() {
 		node.mu.Unlock()
-		node.waitMonitoringRoutines()
 		node.hybridErrorRoutineWaitGroup.Wait()
 
 		// oldKeyDeletionThread uses accountManager registry so must be stopped before accountManager is closed
@@ -506,7 +513,9 @@ func (node *AlgorandFullNode) Stop() {
 	}
 	if node.catchpointCatchupService != nil {
 		node.catchpointCatchupService.Stop()
-	} else {
+	}
+	stopped := node.monitoringStopped
+	if stopped == nil {
 		node.heartbeatService.Stop()
 		node.stateProofWorker.Stop()
 		node.txHandler.Stop()
@@ -525,6 +534,17 @@ func (node *AlgorandFullNode) Stop() {
 	node.log.Debug("crypto worker pools have stopped")
 	node.transactionPool.Shutdown()
 	node.cancelCtx()
+	node.mu.Unlock()
+
+	if stopped == nil {
+		node.waitMonitoringRoutines()
+	} else {
+		// The catchup transition is already waiting for the monitoring routines.
+		<-stopped
+	}
+
+	// Status reads the ledger under node.mu.
+	node.mu.Lock()
 	node.ledger.Close()
 }
 
@@ -1197,10 +1217,7 @@ func (node *AlgorandFullNode) oldKeyDeletionThread(done <-chan struct{}) {
 		}
 
 		agreementProto := config.Consensus[hdr.CurrentProtocol]
-
-		node.mu.Lock()
 		node.accountManager.DeleteOldKeys(latestHdr, agreementProto)
-		node.mu.Unlock()
 
 		// Persist participation registry updates to last-used round and voting key changes.
 		err = node.accountManager.Registry().Flush(participationRegistryFlushMaxWaitDuration)
@@ -1220,6 +1237,9 @@ func (node *AlgorandFullNode) Uint64() uint64 {
 func (node *AlgorandFullNode) StartCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.config.Archival {
 		return fmt.Errorf("catching up using a catchpoint is not supported on archive nodes")
 	}
@@ -1276,19 +1296,24 @@ func (node *AlgorandFullNode) SetCatchpointCatchupMode(enable bool) (outCtxCh <-
 	outCtxCh = ctxCh
 	go func() {
 		node.mu.Lock()
-		// check that the node wasn't canceled. If it have been canceled, it means that the node.Stop() was called, in which case
-		// we should close the channel.
-		if node.ctx.Err() == context.Canceled {
+		// If Stop canceled the node context, close ctxCh to signal shutdown to the caller.
+		if node.ctx.Err() != nil {
+			node.mu.Unlock()
 			close(ctxCh)
+			return
+		}
+		stopped := node.monitoringStopped
+		inCatchpointCatchupMode := stopped != nil
+		if enable == inCatchpointCatchupMode {
+			if !enable {
+				// Catchup can abort before processStageInactive requests a mode change.
+				node.catchpointCatchupService = nil
+			}
+			ctxCh <- node.ctx
 			node.mu.Unlock()
 			return
 		}
 		if enable {
-			// stop..
-			defer func() {
-				node.mu.Unlock()
-				node.waitMonitoringRoutines()
-			}()
 			node.net.ClearHandlers()
 			node.net.ClearValidatorHandlers()
 			node.heartbeatService.Stop()
@@ -1301,17 +1326,38 @@ func (node *AlgorandFullNode) SetCatchpointCatchupMode(enable bool) (outCtxCh <-
 			node.ledgerService.Stop()
 
 			prevNodeCancelFunc := node.cancelCtx
+			done := make(chan struct{})
+			node.monitoringStopped = done
 
 			// Set up a context we can use to cancel goroutines on Stop()
 			node.ctx, node.cancelCtx = context.WithCancel(context.Background())
 			ctxCh <- node.ctx
 
 			prevNodeCancelFunc()
+			node.mu.Unlock()
+			node.waitMonitoringRoutines()
+			close(done)
 			return
 		}
+
+		node.mu.Unlock()
+		<-stopped
+		node.mu.Lock()
 		defer node.mu.Unlock()
 
-		// start
+		// Stop or another mode change may have completed while we waited.
+		if node.ctx.Err() != nil {
+			close(ctxCh)
+			return
+		}
+		if node.monitoringStopped != stopped {
+			ctxCh <- node.ctx
+			return
+		}
+
+		// Restart normal services whether catchpoint catchup succeeded or aborted.
+		node.monitoringStopped = nil
+		node.catchpointCatchupService = nil
 		node.transactionPool.Reset()
 		node.catchupService.Start()
 		node.agreementService.Start()
@@ -1326,9 +1372,6 @@ func (node *AlgorandFullNode) SetCatchpointCatchupMode(enable bool) (outCtxCh <-
 		node.ctx, node.cancelCtx = context.WithCancel(context.Background())
 
 		node.startMonitoringRoutines()
-
-		// at this point, the catchpoint catchup is done ( either successfully or not.. )
-		node.catchpointCatchupService = nil
 
 		ctxCh <- node.ctx
 	}()

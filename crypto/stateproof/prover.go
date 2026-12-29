@@ -117,7 +117,7 @@ func (b *Prover) IsValid(pos uint64, sig *merklesignature.Signature, verifySig b
 		if err := sig.ValidateSaltVersion(merklesignature.SchemeSaltVersion); err != nil {
 			return err
 		}
-		if err := p.PK.VerifyBytes(b.Round, b.Data[:], sig); err != nil {
+		if err := verifySignature(&p.PK, b.Round, b.Data, sig); err != nil {
 			return err
 		}
 	}
