@@ -445,7 +445,8 @@ func runHybridPlan(opts hybridPlanOptions, args []string, out io.Writer) error {
 // Signed proofs are already priced by SummarizeFees. Add any planned
 // signatures before rounding the group's total to microAlgos.
 func reportHybridGroupFee(report io.Writer, group []transactions.SignedTxnWithAD, proto config.ConsensusParams, planned basics.Micros) error {
-	// SummarizeFees omits the surcharge for a proof it cannot price.
+	// SummarizeFees does not verify proofs. It prices an incomplete one for the
+	// signers present so far, which would make the required fee too low.
 	for i := range group {
 		stxn := &group[i].SignedTxn
 		var err error
