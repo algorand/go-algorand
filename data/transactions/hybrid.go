@@ -21,8 +21,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/algorand/msgp/msgp"
-
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -113,6 +111,13 @@ func DecodeHybridPolicy(pk []byte) (HybridPolicy, error) {
 	return p, nil
 }
 
+// hybridProof has one slot per policy member. The generator adds the array
+// header to maxtotalbytes, but maxHybridSignatureSize already includes it.
+//
+//msgp:allocbound hybridProof maxHybridMembers
+//msgp:maxtotalbytes hybridProof (maxHybridSignatureSize - msgp.ArrayHeaderSize)
+type hybridProof []SaltedKeySig
+
 // EncodeHybridProof encodes one SKsig per policy member in order.
 // A blank SKsig occupies its slot as an empty map, including at the end.
 func EncodeHybridProof(slots []SaltedKeySig) ([]byte, error) {
@@ -128,20 +133,11 @@ func EncodeHybridProof(slots []SaltedKeySig) ([]byte, error) {
 		}
 	}
 	// Msgsize includes omitted fields, so only the encoded length decides fit.
-	size := msgp.ArrayHeaderSize + payload + len(slots)*(&SaltedKeySig{}).Msgsize()
-	b := appendHybridProof(make([]byte, 0, size), slots)
+	b := protocol.Encode(hybridProof(slots))
 	if len(b) > maxHybridSignatureSize {
 		return nil, errSaltedKeySigTooLarge
 	}
 	return b, nil
-}
-
-func appendHybridProof(b []byte, slots []SaltedKeySig) []byte {
-	b = msgp.AppendArrayHeader(b, uint32(len(slots)))
-	for i := range slots {
-		b = slots[i].MarshalMsg(b)
-	}
-	return b
 }
 
 // DecodeHybridProof checks the canonical encoding of a possibly partial
@@ -154,45 +150,27 @@ func DecodeHybridProof(sig []byte, members int) ([]SaltedKeySig, error) {
 	if len(slots) != members {
 		return nil, fmt.Errorf("invalid hs proof count %d for %d members", len(slots), members)
 	}
-	if err := checkHybridEncoding(sig, slots); err != nil {
-		return nil, err
+	buf := protocol.GetEncodingBuf()
+	canonical := slots.MarshalMsg(buf.Bytes())
+	defer protocol.PutEncodingBuf(buf.Update(canonical))
+	if !bytes.Equal(sig, canonical) {
+		return nil, errors.New("noncanonical hs proof")
 	}
 	return slots, nil
 }
 
-func checkHybridEncoding(sig []byte, slots []SaltedKeySig) error {
-	buf := protocol.GetEncodingBuf()
-	canonical := appendHybridProof(buf.Bytes(), slots)
-	defer protocol.PutEncodingBuf(buf.Update(canonical))
-	if !bytes.Equal(sig, canonical) {
-		return errors.New("noncanonical hs proof")
-	}
-	return nil
-}
-
-// decodeHybridSlots reads the slots without requiring a canonical encoding.
-// The count is bounded before allocating. A fresh slot per member also keeps
-// omitted fields from inheriting values from a previous map.
-func decodeHybridSlots(sig []byte) ([]SaltedKeySig, error) {
+// decodeHybridSlots reads exactly one proof without requiring a canonical encoding.
+func decodeHybridSlots(sig []byte) (hybridProof, error) {
 	if len(sig) > maxHybridSignatureSize {
 		return nil, errSaltedKeySigTooLarge
 	}
-	n, isNil, rest, err := msgp.ReadArrayHeaderBytes(sig)
+	var slots hybridProof
+	rest, err := slots.UnmarshalMsg(sig)
 	if err != nil {
 		return nil, err
 	}
-	if isNil || n < 1 || n > maxHybridMembers {
-		return nil, fmt.Errorf("invalid hs proof count %d", n)
-	}
-	if n > len(rest) {
-		return nil, msgp.ErrShortBytes
-	}
-	slots := make([]SaltedKeySig, n)
-	for i := range slots {
-		rest, err = slots[i].UnmarshalMsg(rest)
-		if err != nil {
-			return nil, fmt.Errorf("hs slot %d: %w", i, err)
-		}
+	if len(slots) == 0 {
+		return nil, errors.New("invalid hs proof count 0")
 	}
 	if len(rest) != 0 {
 		return nil, errors.New("trailing bytes in hs proof")

@@ -319,6 +319,16 @@ import (
 // crypto.Digest
 //       |-----> crypto.DigestMaxSize()
 //
+// hybridProof
+//      |-----> MarshalMsg
+//      |-----> CanMarshalMsg
+//      |-----> (*) UnmarshalMsg
+//      |-----> (*) UnmarshalMsgWithState
+//      |-----> (*) CanUnmarshalMsg
+//      |-----> Msgsize
+//      |-----> MsgIsZero
+//      |-----> HybridProofMaxSize()
+//
 
 // MarshalMsg implements msgp.Marshaler
 func (z *ApplicationCallTxnFields) MarshalMsg(b []byte) (o []byte) {
@@ -6842,4 +6852,92 @@ func (z *Txid) MsgIsZero() bool {
 // crypto.DigestMaxSize returns a maximum valid message size for this message type
 func TxidMaxSize() int {
 	return crypto.DigestMaxSize()
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z hybridProof) MarshalMsg(b []byte) (o []byte) {
+	o = msgp.Require(b, z.Msgsize())
+	if z == nil {
+		o = msgp.AppendNil(o)
+	} else {
+		o = msgp.AppendArrayHeader(o, uint32(len(z)))
+	}
+	for za0001 := range z {
+		o = z[za0001].MarshalMsg(o)
+	}
+	return
+}
+
+func (_ hybridProof) CanMarshalMsg(z interface{}) bool {
+	_, ok := (z).(hybridProof)
+	if !ok {
+		_, ok = (z).(*hybridProof)
+	}
+	return ok
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *hybridProof) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []byte, err error) {
+	if st.AllowableDepth == 0 {
+		err = msgp.ErrMaxDepthExceeded{}
+		return
+	}
+	st.AllowableDepth--
+	var zb0002 int
+	var zb0003 bool
+	zb0002, zb0003, bts, err = msgp.ReadArrayHeaderBytes(bts)
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	if zb0002 > maxHybridMembers {
+		err = msgp.ErrOverflow(uint64(zb0002), uint64(maxHybridMembers))
+		err = msgp.WrapError(err)
+		return
+	}
+	if zb0003 {
+		(*z) = nil
+	} else if (*z) != nil && cap((*z)) >= zb0002 {
+		(*z) = (*z)[:zb0002]
+	} else {
+		(*z) = make(hybridProof, zb0002)
+	}
+	for zb0001 := range *z {
+		bts, err = (*z)[zb0001].UnmarshalMsgWithState(bts, st)
+		if err != nil {
+			err = msgp.WrapError(err, zb0001)
+			return
+		}
+	}
+	o = bts
+	return
+}
+
+func (z *hybridProof) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	return z.UnmarshalMsgWithState(bts, msgp.DefaultUnmarshalState)
+}
+func (_ *hybridProof) CanUnmarshalMsg(z interface{}) bool {
+	_, ok := (z).(*hybridProof)
+	return ok
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z hybridProof) Msgsize() (s int) {
+	s = msgp.ArrayHeaderSize
+	for za0001 := range z {
+		s += z[za0001].Msgsize()
+	}
+	return
+}
+
+// MsgIsZero returns whether this is a zero value
+func (z hybridProof) MsgIsZero() bool {
+	return len(z) == 0
+}
+
+// HybridProofMaxSize returns a maximum valid message size for this message type
+func HybridProofMaxSize() (s int) {
+	// Calculating size of slice: z
+	s += msgp.ArrayHeaderSize + (maxHybridSignatureSize - msgp.ArrayHeaderSize)
+	return
 }

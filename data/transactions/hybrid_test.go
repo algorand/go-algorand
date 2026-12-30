@@ -233,9 +233,12 @@ func TestHybridProof(t *testing.T) {
 		}
 		sig, err := EncodeHybridProof(slots)
 		require.NoError(t, err)
+		require.Equal(t, protocol.EncodeReflect(&slots), sig)
 		decoded, err := DecodeHybridProof(sig, n)
 		require.NoError(t, err)
 		require.Equal(t, slots, decoded)
+		_, err = DecodeHybridProof(sig[:len(sig)-1], n)
+		require.ErrorIs(t, err, msgp.ErrShortBytes)
 		if n > 1 {
 			require.Equal(t, byte(0x80), sig[len(sig)-1])
 			_, err = DecodeHybridProof(sig, n-1)
@@ -276,8 +279,11 @@ func TestHybridProofBounds(t *testing.T) {
 	sig, err := EncodeHybridProof(slots)
 	require.NoError(t, err)
 	require.Len(t, sig, 48*1024)
+	require.Equal(t, len(sig), HybridProofMaxSize())
 	_, err = DecodeHybridProof(sig, 3)
 	require.NoError(t, err)
+	_, err = DecodeHybridProof(sig[:len(sig)-1], 3)
+	require.ErrorIs(t, err, msgp.ErrShortBytes)
 
 	// The outer decoder sees opaque bytes before it knows the scheme.
 	policy := makeTestHybridPolicy(math.MaxUint64, 255)
