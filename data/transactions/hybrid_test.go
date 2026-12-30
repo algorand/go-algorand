@@ -222,7 +222,7 @@ func TestHybridProof(t *testing.T) {
 		pk, err := makeTestHybridPolicy(1, n).Encode()
 		require.NoError(t, err)
 		hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
-		require.EqualValues(t, n, hs.BatchSizeEstimate())
+		require.Zero(t, hs.BatchSizeEstimate())
 
 		slots := make([]SaltedKeySig, n)
 		slots[n/2] = SaltedKeySig{
@@ -234,6 +234,10 @@ func TestHybridProof(t *testing.T) {
 		sig, err := EncodeHybridProof(slots)
 		require.NoError(t, err)
 		require.Equal(t, protocol.EncodeReflect(&slots), sig)
+		hs.Signature = sig
+		require.EqualValues(t, 1, hs.BatchSizeEstimate())
+		hs.Parse()
+		require.EqualValues(t, 1, hs.BatchSizeEstimate())
 		decoded, err := DecodeHybridProof(sig, n)
 		require.NoError(t, err)
 		require.Equal(t, slots, decoded)
@@ -334,10 +338,67 @@ func makeTestHybrid(t *testing.T, policy HybridPolicy, slots []SaltedKeySig) Sal
 	return SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk, Signature: sig}
 }
 
+func TestHybridParse(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	ed := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
+	policy := HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: ed.authorizer}}}
+	raw := makeTestHybrid(t, policy, []SaltedKeySig{ed.sksig})
+	parsed := raw
+	parsed.Parse()
+	require.NotNil(t, parsed.hs)
+	require.Nil(t, parsed.ls)
+	require.Nil(t, raw.hs)
+	require.Equal(t, raw, parsed.Unparsed())
+	require.True(t, raw.Equal(parsed))
+	require.Equal(t, protocol.Encode(&raw), protocol.Encode(&parsed))
+	require.Equal(t, protocol.EncodeReflect(&raw), protocol.EncodeReflect(&parsed))
+
+	shared := parsed
+	shared.Parse()
+	got, err := shared.hybrid()
+	require.NoError(t, err)
+	require.Same(t, parsed.hs, got)
+	require.Equal(t, policy, got.policy)
+	require.Equal(t, []SaltedKeySig{ed.sksig}, got.slots)
+	require.NoError(t, shared.Verify(ed.proto, ed.txn, raw.Address()))
+	require.ErrorIs(t, shared.Verify(ed.protoWithSchemeDisabled(t), ed.txn, raw.Address()), ErrSigSchemeNotEnabled)
+
+	// Fees reuse the proof for both direct and delegated signatures.
+	group := WrapSignedTxnsWithAD([]SignedTxn{
+		{SKsig: raw},
+		{Lsig: LogicSig{Logic: []byte{1}, SKsig: raw}},
+	})
+	want, _ := SummarizeFees(group, ed.proto)
+	for i := range group {
+		group[i].Parse()
+	}
+	require.NotNil(t, group[0].SKsig.hs)
+	require.NotNil(t, group[1].Lsig.SKsig.hs)
+	usage, _ := SummarizeFees(group, ed.proto)
+	require.Equal(t, want, usage)
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		_, _ = parsed.hybrid()
+		_ = parsed.BatchSizeEstimate()
+		_, _ = SummarizeFees(group, ed.proto)
+	}))
+
+	// A failed parse must not retain a partial result.
+	for _, bad := range []SaltedKeySig{
+		{Scheme: raw.Scheme, Signature: raw.Signature},
+		{Scheme: raw.Scheme, PublicKey: raw.PublicKey},
+	} {
+		bad.Parse()
+		require.Nil(t, bad.hs)
+		_, err := bad.hybrid()
+		require.Error(t, err)
+	}
+}
+
 // testHybridCost prices hs as signatureFeeContribution does.
 func testHybridCost(t *testing.T, proto config.ConsensusParams, hs SaltedKeySig) SigCost {
 	t.Helper()
-	slots, err := decodeHybridSlots(hs.Signature)
+	slots, err := hs.hybridSlotsForPricing()
 	require.NoError(t, err)
 	return hybridCost(proto, len(hs.PublicKey), slots)
 }
@@ -503,16 +564,22 @@ func TestHybridNestedMembers(t *testing.T) {
 
 	fixture := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeEd25519)
 	proto, msg := fixture.proto, fixture.txn
-	wrap := func(member SaltedKeySig) SaltedKeySig {
-		return makeTestHybrid(t, HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: member.Address()}}},
+	wrap := func(t *testing.T, member SaltedKeySig) SaltedKeySig {
+		t.Helper()
+		outer := makeTestHybrid(t, HybridPolicy{Threshold: 1, Members: []HybridMember{{Address: member.Address()}}},
 			[]SaltedKeySig{member})
+		outer.Parse()
+		require.NotNil(t, outer.hs)
+		require.Equal(t, member.Unparsed(), outer.hs.slots[0])
+		return outer
 	}
 
 	t.Run("hs", func(t *testing.T) {
-		inner := wrap(fixture.sksig)
+		inner := wrap(t, fixture.sksig)
 		require.NoError(t, inner.Verify(proto, msg, inner.Address()))
 
-		outer := wrap(inner)
+		outer := wrap(t, inner)
+		require.Zero(t, outer.BatchSizeEstimate())
 		err := outer.Verify(proto, msg, outer.Address())
 		require.ErrorIs(t, err, ErrSigSchemeNotSupported)
 		require.ErrorContains(t, err, "slot 0")
@@ -527,7 +594,8 @@ func TestHybridNestedMembers(t *testing.T) {
 		}
 		require.NoError(t, inner.ValidateEnvelope(proto, inner.Address()))
 
-		outer := wrap(inner)
+		outer := wrap(t, inner)
+		require.Zero(t, outer.BatchSizeEstimate())
 		err := outer.Verify(proto, msg, outer.Address())
 		require.ErrorIs(t, err, errLogicSigNotEvaluated)
 		require.ErrorContains(t, err, "slot 0")
@@ -607,17 +675,24 @@ func TestHybridInvalidProofFees(t *testing.T) {
 	hs := makeTestHybrid(t, policy, []SaltedKeySig{ed})
 	// Pricing does not validate. A proof that decodes costs its policy and
 	// signed slots, and one that does not adds no surcharge.
+	const surcharge = (44 + 96 - 64) * 100
 	for _, tc := range []struct {
 		proof     []byte
 		surcharge basics.Micros
 	}{
-		{hs.Signature, (44 + 96 - 64) * 100}, // over MaxHybridBytes
-		{[]byte{0x91, 0x80}, 0},              // below threshold, and within the allowance
-		{[]byte{0x91}, 0},                    // truncated
+		{hs.Signature, surcharge},                                    // over MaxHybridBytes
+		{append([]byte{0xdc, 0, 1}, hs.Signature[1:]...), surcharge}, // noncanonical
+		{append([]byte{0x92, 0x80}, hs.Signature[1:]...), surcharge}, // wrong slot count
+		{append(bytes.Clone(hs.Signature), 0), 0},                    // trailing byte
+		{[]byte{0x91, 0x80}, 0},                                      // below threshold, and within the allowance
+		{[]byte{0x91}, 0},                                            // truncated
 	} {
 		bad := hs
 		bad.Signature = tc.proof
-		require.Error(t, bad.Verify(proto, Transaction{}, bad.Address()))
+		err := bad.Verify(proto, Transaction{}, bad.Address())
+		require.Error(t, err)
+		bad.Parse()
+		require.EqualError(t, bad.Verify(proto, Transaction{}, bad.Address()), err.Error())
 		group := WrapSignedTxnsWithAD([]SignedTxn{
 			{SKsig: bad},
 			{Lsig: LogicSig{Logic: []byte{1}, SKsig: bad}},
@@ -673,6 +748,7 @@ func TestHybridVerify(t *testing.T) {
 	batch := crypto.MakeBatchVerifier()
 	require.NoError(t, hs.BatchPrep(proto, msg, root, batch))
 	require.Equal(t, 2, batch.GetNumberOfEnqueuedSignatures())
+	require.EqualValues(t, batch.GetNumberOfEnqueuedSignatures(), hs.BatchSizeEstimate())
 	require.NoError(t, batch.Verify())
 
 	// Even a surplus approval must sign the original message.
@@ -699,13 +775,16 @@ func TestHybridVerify(t *testing.T) {
 	reject(wrongRoot, errSaltedKeySigAuthorizerMismatch.Error())
 	noncanonical := hs
 	noncanonical.Signature = append([]byte{0xdc, 0, 4}, hs.Signature[1:]...)
+	require.Zero(t, noncanonical.BatchSizeEstimate())
 	reject(noncanonical, "noncanonical")
 	slots[3] = ed2.sksig
 	slots[3].Salt++
 	require.ErrorContains(t, makeTestHybrid(t, policy, slots).Verify(proto, msg, root), "slot 3")
 	slots[3] = ed2.sksig
 	slots[3].Signature = nil
-	require.ErrorIs(t, makeTestHybrid(t, policy, slots).Verify(proto, msg, root), errSaltedKeySigEmpty)
+	missing := makeTestHybrid(t, policy, slots)
+	require.EqualValues(t, 1, missing.BatchSizeEstimate())
+	require.ErrorIs(t, missing.Verify(proto, msg, root), errSaltedKeySigEmpty)
 	reject(makeTestHybrid(t, policy, []SaltedKeySig{{}, ed.sksig, {}, {}}), "threshold")
 	proto.MaxHybridBytes = len(hs.PublicKey) + 2*96 + 3216 // Two Ed25519 members and one Falcon-1024.
 	require.NoError(t, hs.Verify(proto, msg, root))
@@ -733,8 +812,6 @@ func FuzzHybridPolicy(f *testing.F) {
 		encoded, err := p.Encode()
 		require.NoError(t, err)
 		require.Equal(t, pk, encoded)
-		hs := SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
-		require.EqualValues(t, len(p.Members), hs.BatchSizeEstimate())
 	})
 }
 

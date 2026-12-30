@@ -203,7 +203,7 @@ func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics
 		return SigSchemeFeeContribution(proto, sig.Scheme)
 	}
 	// Verification rejects a proof that does not decode, so its price is moot.
-	slots, err := decodeHybridSlots(sig.Signature)
+	slots, err := sig.hybridSlotsForPricing()
 	if err != nil {
 		return 0
 	}

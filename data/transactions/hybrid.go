@@ -178,6 +178,37 @@ func decodeHybridSlots(sig []byte) (hybridProof, error) {
 	return slots, nil
 }
 
+type hybridSig struct {
+	policy HybridPolicy
+	slots  []SaltedKeySig
+}
+
+// hybrid returns the canonical policy and proof. Copies of p may share the
+// result, so callers must not modify it.
+func (p SaltedKeySig) hybrid() (*hybridSig, error) {
+	if p.hs != nil {
+		return p.hs, nil
+	}
+	policy, err := DecodeHybridPolicy(p.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	slots, err := DecodeHybridProof(p.Signature, len(policy.Members))
+	if err != nil {
+		return nil, err
+	}
+	return &hybridSig{policy: policy, slots: slots}, nil
+}
+
+// Pricing counts every decodable proof, even when verification rejects
+// the policy, slot count or canonical encoding.
+func (p SaltedKeySig) hybridSlotsForPricing() ([]SaltedKeySig, error) {
+	if p.hs != nil {
+		return p.hs.slots, nil
+	}
+	return decodeHybridSlots(p.Signature)
+}
+
 // HybridPlanCost quotes a signing set for an encoded policy.
 // Each position names the intended scheme or is zero for an unselected member.
 // Only a proof can establish the address bindings.
@@ -235,14 +266,11 @@ func hybridCost(proto config.ConsensusParams, policyLen int, slots []SaltedKeySi
 
 // verifyHybrid checks the policy and proof after BatchPrep validates the envelope.
 func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.Hashable, batch crypto.BatchEnqueuer) error {
-	policy, err := DecodeHybridPolicy(p.PublicKey)
+	hs, err := p.hybrid()
 	if err != nil {
 		return err
 	}
-	slots, err := DecodeHybridProof(p.Signature, len(policy.Members))
-	if err != nil {
-		return err
-	}
+	policy, slots := hs.policy, hs.slots
 	// Bound the work before verifying any member.
 	if cost := hybridCost(proto, len(p.PublicKey), slots); cost.Bytes > proto.MaxHybridBytes {
 		return fmt.Errorf("hs needs %d logical bytes, max %d", cost.Bytes, proto.MaxHybridBytes)

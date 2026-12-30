@@ -290,7 +290,7 @@ func logicSigGroupSizeCheck(groupCtx *GroupContext) *TxGroupError {
 					Reason:     TxGroupErrorReasonNotWellFormed,
 				}
 			}
-			// Nothing else reads this ignored field, but the decoder bounded it
+			// Older protocols ignore this field, but their decoder bounded it
 			// at 17280 bytes before hs raised the wire limit.
 			const legacyMaxSignatureSize = 5 + 255*5 + 16_000 // array header, argument prefixes, payload
 			if len(lsig.SKsig.Signature) > legacyMaxSignatureSize {

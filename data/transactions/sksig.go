@@ -21,8 +21,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/algorand/msgp/msgp"
-
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -61,6 +59,8 @@ type SaltedKeySig struct {
 
 	// ls is what Lsig returns for an ls-scheme SaltedKeySig.
 	ls *LogicSig `codec:"-"`
+	// hs holds the policy and proof of an hs-scheme SaltedKeySig.
+	hs *hybridSig `codec:"-"`
 }
 
 // Parse decodes the contents of a structured scheme once, for later use by
@@ -70,14 +70,18 @@ type SaltedKeySig struct {
 // It does not report malformed contents, because some protocols ignore them.
 // The methods that read the contents return the error.
 func (p *SaltedKeySig) Parse() {
-	if p.IsLogicSig() && p.ls == nil {
+	switch {
+	case p.IsLogicSig() && p.ls == nil:
 		p.ls, _ = p.Lsig()
+	case p.Scheme == protocol.SigSchemeHybrid && p.hs == nil:
+		p.hs, _ = p.hybrid()
 	}
 }
 
 // Unparsed returns a copy of p that does not retain what Parse decoded.
 func (p SaltedKeySig) Unparsed() SaltedKeySig {
 	p.ls = nil
+	p.hs = nil
 	return p
 }
 
@@ -223,19 +227,20 @@ func (p SaltedKeySig) Batched() bool {
 }
 
 // BatchSizeEstimate bounds the number of signatures BatchPrep can enqueue.
-// Count all hs members so scheduling never needs to decode the proof.
+// For hs, only signed slots with a batch verifier contribute.
 func (p SaltedKeySig) BatchSizeEstimate() uint64 {
 	if p.Scheme == protocol.SigSchemeHybrid {
-		// In a canonical policy the two-entry map starts with "m".
-		rest, ok := bytes.CutPrefix(p.PublicKey, []byte{0x82, 0xa1, 'm'})
-		if !ok {
+		hs, err := p.hybrid()
+		if err != nil {
 			return 0
 		}
-		n, _, _, err := msgp.ReadArrayHeaderBytes(rest)
-		if err != nil || n < 1 || n > maxHybridMembers {
-			return 0
+		var count uint64
+		for _, slot := range hs.slots {
+			if len(slot.Signature) != 0 && slot.Batched() {
+				count++
+			}
 		}
-		return uint64(n)
+		return count
 	}
 	if p.Batched() {
 		return 1
