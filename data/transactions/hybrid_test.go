@@ -166,13 +166,18 @@ func TestHybridMemberOrder(t *testing.T) {
 		_, err := p.Encode()
 		require.ErrorContains(t, err, "strictly increasing")
 		// Bypass Encode to supply canonical MessagePack with invalid members.
+		// The encoding omits a zero address, so the decoder rejects it first.
+		want := "strictly increasing"
+		if slices.Contains(members, HybridMember{}) {
+			want = "missing required field: a"
+		}
 		key := protocol.Encode(&p)
 		_, err = DecodeHybridPolicy(key)
-		require.ErrorContains(t, err, "strictly increasing")
+		require.ErrorContains(t, err, want)
 		plan := make([]protocol.SigScheme, len(members))
 		plan[0] = protocol.SigSchemeEd25519
 		_, err = HybridPlanCost(proto, key, plan)
-		require.ErrorContains(t, err, "strictly increasing")
+		require.ErrorContains(t, err, want)
 	}
 }
 

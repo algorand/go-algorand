@@ -52,7 +52,7 @@ type HybridPolicy struct {
 type HybridMember struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Address     basics.Address `codec:"a"`
+	Address     basics.Address `codec:"a,required"`
 	ExtraWeight uint64         `codec:"e"`
 }
 

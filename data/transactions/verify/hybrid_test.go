@@ -114,7 +114,7 @@ func TestHybridTransactions(t *testing.T) {
 			key  []byte
 			want string
 		}{
-			{withFirst(basics.Address{}), "strictly increasing"},
+			{withFirst(basics.Address{}), "missing required field: a"},
 			{withFirst(policy.Members[1].Address), "strictly increasing"},
 			{withFirst(policy.Members[2].Address), "strictly increasing"},
 			{append(bytes.Clone(pk[:len(pk)-1]), 0xcc, 1), "noncanonical hs policy"},
