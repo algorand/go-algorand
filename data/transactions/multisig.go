@@ -144,20 +144,6 @@ func validateMultisigParams(version, threshold uint8, keyCount int) error {
 	return nil
 }
 
-// MultisigAddrGen derives the multisig address from the version, threshold and ordered public keys.
-func MultisigAddrGen(version, threshold uint8, pk []crypto.PublicKey) (addr crypto.Digest, err error) {
-	_, addr, err = unsignedMultisigWithAddress(version, threshold, pk)
-	return
-}
-
-func unsignedMultisigWithAddress(version, threshold uint8, pks []crypto.PublicKey) (MultisigSig, crypto.Digest, error) {
-	if err := validateMultisigParams(version, threshold, len(pks)); err != nil {
-		return MultisigSig{}, crypto.Digest{}, err
-	}
-	msig := UnsignedMultisig(version, threshold, pks)
-	return msig, crypto.HashObj(multisigAddrPreimage(msig)), nil
-}
-
 // Address returns the authorizer address for the MultisigSig.
 func (msig MultisigSig) Address() (basics.Address, error) {
 	if err := validateMultisigParams(msig.Version, msig.Threshold, len(msig.Subsigs)); err != nil {
@@ -184,11 +170,11 @@ func (msig multisigAddrPreimage) ToBeHashed() (protocol.HashID, []byte) {
 
 // MultisigSign signs msg for every occurrence of the signing key in the multisig.
 func MultisigSign(msg crypto.Hashable, addr crypto.Digest, version, threshold uint8, pk []crypto.PublicKey, sk crypto.SignatureSecrets) (sig MultisigSig, err error) {
-	sig, expected, err := unsignedMultisigWithAddress(version, threshold, pk)
-	if err != nil {
+	if err = validateMultisigParams(version, threshold, len(pk)); err != nil {
 		return MultisigSig{}, err
 	}
-	if addr != expected {
+	sig = UnsignedMultisig(version, threshold, pk)
+	if addr != crypto.HashObj(multisigAddrPreimage(sig)) {
 		return MultisigSig{}, errInvalidAddress
 	}
 

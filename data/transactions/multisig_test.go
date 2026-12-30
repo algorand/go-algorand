@@ -72,23 +72,23 @@ func TestMultisigAddr(t *testing.T) {
 
 	// test if invalid threshold can be detected
 	// #keys= 2 < threshold = 3
-	_, err = MultisigAddrGen(version, threshold, pks)
+	_, err = UnsignedMultisig(version, threshold, pks).Address()
 	require.ErrorIs(t, err, errInvalidThreshold, "MultisigAddr: unable to detect invalid threshold (keys == %d, threshold == %d)", len(pks), threshold)
 	// #keys = 3 == threshold = 3
 	pks = append(pks, secrets[2].SignatureVerifier)
-	_, err = MultisigAddrGen(version, threshold, pks)
+	_, err = UnsignedMultisig(version, threshold, pks).Address()
 	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
 	// #keys = 4 > threshold = 3
 	pks = append(pks, secrets[3].SignatureVerifier)
-	_, err = MultisigAddrGen(version, threshold, pks)
+	_, err = UnsignedMultisig(version, threshold, pks).Address()
 	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
 }
 
-// TestMultisigAddrGenVectors compares the derivations with addresses computed outside
+// TestMultisigSigAddressVectors checks addresses computed outside
 // this repository: the 2-of-3 account of the go-algorand-sdk tests, and a 255-of-255
 // account computed by Python's hashlib (sha512_256) over "MultisigAddr", 0x01, the
 // threshold byte and the keys.
-func TestMultisigAddrGenVectors(t *testing.T) {
+func TestMultisigSigAddressVectors(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	var sdkKeys, allKeys []crypto.PublicKey
@@ -113,10 +113,6 @@ func TestMultisigAddrGenVectors(t *testing.T) {
 		{2, sdkKeys, "RWJLJCMQAFZ2ATP2INM2GZTKNL6OULCCUBO5TQPXH3V2KR4AG7U5UA5JNM"},
 		{maxMultisig, allKeys, "TZHTUKXPRJ4UE4DKM53GKBGTVB3JK7MTGOAQQ4SPRXGAWOIUGDQD7L42QA"},
 	} {
-		addr, err := MultisigAddrGen(1, tc.threshold, tc.keys)
-		require.NoError(t, err)
-		require.Equal(t, tc.addr, basics.Address(addr).String())
-
 		msig := UnsignedMultisig(1, tc.threshold, tc.keys)
 		msigAddr, err := msig.Address()
 		require.NoError(t, err)
@@ -133,6 +129,13 @@ func TestMultisigAddrGenVectors(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, msigAddr, decodedAddr)
 	}
+}
+
+func requireMultisigDigest(t *testing.T, msig MultisigSig) crypto.Digest {
+	t.Helper()
+	addr, err := msig.Address()
+	require.NoError(t, err)
+	return crypto.Digest(addr)
 }
 
 func TestMultisigSigAddressErrors(t *testing.T) {
@@ -155,10 +158,6 @@ func TestMultisigSigAddressErrors(t *testing.T) {
 			addr, err := tc.msig.Address()
 			require.ErrorIs(t, err, tc.err)
 			require.Zero(t, addr)
-
-			digest, err := MultisigAddrGen(tc.msig.Preimage())
-			require.ErrorIs(t, err, tc.err)
-			require.Zero(t, digest)
 		})
 	}
 }
@@ -176,7 +175,6 @@ func TestMultisig(t *testing.T) {
 	var pks []crypto.PublicKey
 
 	var err error
-	var addr crypto.Digest
 
 	version := uint8(1)
 	threshold := uint8(3)
@@ -194,8 +192,7 @@ func TestMultisig(t *testing.T) {
 	pks[1] = secrets[1].SignatureVerifier
 	pks[2] = secrets[2].SignatureVerifier
 	pks[3] = secrets[3].SignatureVerifier
-	addr, err = MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	// now testing signing functions
 	// check if invalid version can be detected
@@ -245,8 +242,7 @@ func TestMultisigSignRepeatedKey(t *testing.T) {
 
 	sk := crypto.GenerateSignatureSecrets(crypto.Seed{1})
 	pks := []crypto.PublicKey{sk.SignatureVerifier, {2}, sk.SignatureVerifier}
-	addr, err := MultisigAddrGen(1, 2, pks)
-	require.NoError(t, err)
+	addr := requireMultisigDigest(t, UnsignedMultisig(1, 2, pks))
 
 	msg := multisigTestMessage("repeated key")
 	msig, err := MultisigSign(msg, addr, 1, 2, pks, *sk)
@@ -272,7 +268,6 @@ func TestMultisigAddAndMerge(t *testing.T) {
 	var pks []crypto.PublicKey
 
 	var err error
-	var addr crypto.Digest
 
 	version := uint8(1)
 	threshold := uint8(3)
@@ -289,8 +284,7 @@ func TestMultisigAddAndMerge(t *testing.T) {
 	}
 
 	// addr = hash (... |pk0|pk1|pk2|pk3|pk4)
-	addr, err = MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	// msig1 = {sig0,sig1}
 	sigs = make([]MultisigSig, 2)
@@ -354,10 +348,9 @@ func TestEmptyMultisig(t *testing.T) {
 	pks = make([]crypto.PublicKey, 1)
 	pks[0] = secrets.SignatureVerifier
 
-	addr, err := MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 	emptyMutliSig := MultisigSig{Version: version, Threshold: threshold, Subsigs: make([]MultisigSubsig, 0)}
-	err = MultisigVerify(txid, addr, emptyMutliSig)
+	err := MultisigVerify(txid, addr, emptyMutliSig)
 	require.ErrorIs(t, err, errInvalidNumberOfSignature)
 	br := crypto.MakeBatchVerifier()
 	err = MultisigBatchPrep(txid, addr, emptyMutliSig, br)
@@ -378,8 +371,7 @@ func TestIncorrectAddrresInMultisig(t *testing.T) {
 	pks = make([]crypto.PublicKey, 1)
 	pks[0] = secrets.SignatureVerifier
 
-	addr, err := MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 	MutliSig, err := MultisigSign(txid, addr, version, threshold, pks, *secrets)
 	require.NoError(t, err, "Multisig: could not create mutlisig")
 	addr[0] = addr[0] + 1
@@ -408,12 +400,12 @@ func TestMoreThanMaxSigsInMultisig(t *testing.T) {
 		pks[i] = secrets[i].SignatureVerifier
 	}
 
-	addr, err := MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	sigs := make([]MultisigSig, multiSigLen)
 
 	for i := 0; i < len(sigs); i++ {
+		var err error
 		sigs[i], err = MultisigSign(txid, addr, version, threshold, pks, *secrets[i])
 		require.NoError(t, err, "Multisig: unexpected failure in generating sig from pk %v", i)
 	}
@@ -444,12 +436,12 @@ func TestOneSignatureIsEmpty(t *testing.T) {
 		pks[i] = secrets[i].SignatureVerifier
 	}
 
-	addr, err := MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	sigs := make([]MultisigSig, multiSigLen)
 
 	for i := 0; i < multiSigLen; i++ {
+		var err error
 		sigs[i], err = MultisigSign(txid, addr, version, threshold, pks, *secrets[i])
 		require.NoError(t, err, "Multisig: unexpected failure in generating sig from pk %v", i)
 	}
@@ -483,12 +475,12 @@ func TestOneSignatureIsInvalid(t *testing.T) {
 		pks[i] = userkeypair[i].SignatureVerifier
 	}
 
-	addr, err := MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	sigs := make([]MultisigSig, multiSigLen)
 
 	for i := 0; i < multiSigLen; i++ {
+		var err error
 		sigs[i], err = MultisigSign(txid, addr, version, threshold, pks, *userkeypair[i])
 		require.NoError(t, err, "Multisig: unexpected failure in generating sig from pk %v", i)
 	}
@@ -516,7 +508,6 @@ func TestMultisigLessThanTrashold(t *testing.T) {
 	var pks []crypto.PublicKey
 
 	var err error
-	var addr crypto.Digest
 
 	version := uint8(1)
 	threshold := uint8(3)
@@ -534,8 +525,7 @@ func TestMultisigLessThanTrashold(t *testing.T) {
 	pks[1] = secrets[1].SignatureVerifier
 	pks[2] = secrets[2].SignatureVerifier
 	pks[3] = secrets[3].SignatureVerifier
-	addr, err = MultisigAddrGen(version, threshold, pks)
-	require.NoError(t, err, "Multisig: unexpected failure generating message digest")
+	addr := requireMultisigDigest(t, UnsignedMultisig(version, threshold, pks))
 
 	sigs = make([]MultisigSig, 3)
 	sigs[0], err = MultisigSign(txid, addr, version, threshold, pks, *secrets[0])

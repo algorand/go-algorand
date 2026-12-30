@@ -1001,10 +1001,11 @@ func (sw *SQLiteWallet) DeleteKey(addr crypto.Digest, pw []byte) (err error) {
 // ImportMultisigAddr imports a multisig address, taking in version, threshold,
 // and public keys
 func (sw *SQLiteWallet) ImportMultisigAddr(version, threshold uint8, pks []crypto.PublicKey) (addr crypto.Digest, err error) {
-	addr, err = transactions.MultisigAddrGen(version, threshold, pks)
+	msigAddr, err := transactions.UnsignedMultisig(version, threshold, pks).Address()
 	if err != nil {
-		return
+		return crypto.Digest{}, err
 	}
+	addr = crypto.Digest(msigAddr)
 
 	// Connect to the database
 	db, err := sqlx.Connect("sqlite3", dbConnectionURL(sw.dbPath))
@@ -1051,8 +1052,9 @@ func (sw *SQLiteWallet) LookupMultisigPreimage(addr crypto.Digest) (version, thr
 	}
 
 	// Sanity check: make sure the preimage is correct
-	addr2, err := transactions.MultisigAddrGen(uint8(versionCandidate), uint8(thresholdCandidate), pksCandidate)
-	if addr2 != addr {
+	msig := transactions.UnsignedMultisig(uint8(versionCandidate), uint8(thresholdCandidate), pksCandidate)
+	addr2, err := msig.Address()
+	if crypto.Digest(addr2) != addr {
 		err = errTampering
 		return
 	}

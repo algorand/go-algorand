@@ -1588,7 +1588,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			for x := 0; x < msigSize; x++ {
 				pks[x] = secrets[(i+x)%numUsers].SignatureVerifier
 			}
-			multiSigAddr, err := transactions.MultisigAddrGen(msigVer, msigTHld, pks)
+			multiSigAddr, err := transactions.UnsignedMultisig(msigVer, msigTHld, pks).Address()
 			if err != nil {
 				select {
 				case errChan <- err:
@@ -1602,7 +1602,7 @@ func signMSigTransactionGroups(txnGroups [][]transactions.Transaction, secrets [
 			sigsForTxn := make([]transactions.MultisigSig, msigTHld)
 
 			for t := range txnGroups[i] {
-				txnGroups[i][t].Sender = basics.Address(multiSigAddr)
+				txnGroups[i][t].Sender = multiSigAddr
 				for s := range sigsForTxn {
 					sig, err := transactions.MultisigSign(txnGroups[i][t], crypto.Digest(multiSigAddr), msigVer, msigTHld, pks, *secrets[(i+s)%numUsers])
 					if err != nil {
