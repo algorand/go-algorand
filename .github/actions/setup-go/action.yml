@@ -5,6 +5,10 @@ inputs:
     description: 'Cache prefix for advanced caching (e.g., "test", "build-e2e", "buildsrc")'
     required: false
     default: ''
+  cache:
+    description: 'Set to "false" to restore and save no Go module or build caches'
+    required: false
+    default: 'true'
 runs:
   using: 'composite'
   steps:
@@ -16,19 +20,19 @@ runs:
       uses: actions/setup-go@v7
       with:
         go-version: ${{ env.GO_VERSION }}
-        cache: ${{ inputs.cache-prefix == '' }}
+        cache: ${{ inputs.cache != 'false' && inputs.cache-prefix == '' }}
     # branch-aware caching with fallback key prefixes following examples from:
     # https://github.com/algorand/go-algorand/blob/ab03c94d2008dd349b761ef2b949e17b361996a3/.circleci/config.yml#L407-L439
     # https://danp.net/posts/github-actions-go-cache/
     - name: Set cache date and paths
-      if: inputs.cache-prefix != ''
+      if: inputs.cache != 'false' && inputs.cache-prefix != ''
       shell: bash
       run: |
         echo "GO_CACHE_DATE=$(date +'%Y-%m-%d')" >> $GITHUB_ENV
         echo "GOMODCACHE=$(go env GOMODCACHE)" >> $GITHUB_ENV
         echo "GOCACHE=$(go env GOCACHE)" >> $GITHUB_ENV
     - name: Cache Go modules
-      if: inputs.cache-prefix != ''
+      if: inputs.cache != 'false' && inputs.cache-prefix != ''
       uses: actions/cache@v6
       with:
         path: ${{ env.GOMODCACHE }}
@@ -39,7 +43,7 @@ runs:
           ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-go-mod-master-
           ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-go-mod-
     - name: Cache Go build cache
-      if: inputs.cache-prefix != ''
+      if: inputs.cache != 'false' && inputs.cache-prefix != ''
       uses: actions/cache@v6
       with:
         path: ${{ env.GOCACHE }}
@@ -50,6 +54,6 @@ runs:
           ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-go-build-master-
           ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-go-build-
     - name: Download Go modules
-      if: inputs.cache-prefix != ''
+      if: inputs.cache != 'false' && inputs.cache-prefix != ''
       shell: bash
       run: go mod download

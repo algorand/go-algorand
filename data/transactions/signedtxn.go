@@ -68,6 +68,13 @@ func (s SignedTxn) ID() Txid {
 	return s.Txn.ID()
 }
 
+// Parse decodes the structured salted-key signatures of s, including one that
+// delegates its LogicSig. The conditions of SaltedKeySig.Parse apply.
+func (s *SignedTxn) Parse() {
+	s.SKsig.Parse()
+	s.Lsig.SKsig.Parse()
+}
+
 // Summary returns a one-line description of s for logs and errors: its ID,
 // type, sender, validity, group, authorizer and the kinds of signature it
 // carries. It prints counts and sizes in place of variable-length fields, so
@@ -288,8 +295,12 @@ func logicSigArgsFeeContribution(txgroup []SignedTxnWithAD, proto config.Consens
 	for i := range txgroup {
 		txad := &txgroup[i]
 		argsBytes += txad.SignedTxn.Lsig.ArgsLen()
-		if sksig := txad.SignedTxn.SKsig; sksig.IsLogicSig() {
-			argsBytes += encodedLogicSigArgsLen(sksig.Signature)
+		if sksig := &txad.SignedTxn.SKsig; sksig.IsLogicSig() {
+			// Block evaluation can get here before verification finishes.
+			// Malformed args contribute zero because verification rejects them.
+			if lsig, err := sksig.Lsig(); err == nil {
+				argsBytes += lsig.ArgsLen()
+			}
 		}
 	}
 
