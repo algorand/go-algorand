@@ -84,14 +84,14 @@ var multisigCmd = &cobra.Command{
 				os.Exit(1)
 			}
 
-			addr, err1 := stxn.Msig.Address()
+			msig := stxn.Msig
+			addr, err1 := msig.Address()
 			if err1 != nil {
 				fmt.Fprintf(os.Stderr, "Cannot generate multisig addr: %v\n", err1)
 				os.Exit(1)
 			}
 
-			ver, thresh, pks := stxn.Msig.Preimage()
-			stxn.Msig, err1 = transactions.MultisigSign(stxn.Txn, crypto.Digest(addr), ver, thresh, pks, *key)
+			stxn.Msig, err1 = transactions.MultisigSign(stxn.Txn, crypto.Digest(addr), msig.Version, msig.Threshold, msig.Members(), *key)
 			if err1 != nil {
 				fmt.Fprintf(os.Stderr, "Cannot add multisig signature: %v\n", err1)
 				os.Exit(1)

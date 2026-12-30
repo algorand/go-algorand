@@ -47,6 +47,20 @@ func MultisigSigPrint(sig MultisigSig) {
 	}
 }
 
+func TestMultisigSigMembers(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	keys := []crypto.PublicKey{{2}, {1}, {2}}
+	msig := UnsignedMultisig(1, 2, keys)
+	msig.Subsigs[1].Sig = crypto.Signature{1}
+	members := msig.Members()
+	require.Equal(t, keys, members)
+
+	members[0] = crypto.PublicKey{}
+	require.Equal(t, keys[0], msig.Subsigs[0].Key)
+	require.Empty(t, MultisigSig{}.Members())
+}
+
 // test cases for address generation
 // detect invalid threshold and versions
 func TestMultisigAddr(t *testing.T) {

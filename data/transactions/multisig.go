@@ -111,13 +111,13 @@ func (msig MultisigSig) Blank() bool {
 	return true
 }
 
-// Preimage returns the version, threshold, and list of all public keys in a (partial) multisig address
-func (msig MultisigSig) Preimage() (version, threshold uint8, pks []crypto.PublicKey) {
-	pks = make([]crypto.PublicKey, len(msig.Subsigs))
-	for i, subsig := range msig.Subsigs {
-		pks[i] = subsig.Key
+// Members returns the public keys in multisig order, including duplicates.
+func (msig MultisigSig) Members() []crypto.PublicKey {
+	pks := make([]crypto.PublicKey, len(msig.Subsigs))
+	for i := range msig.Subsigs {
+		pks[i] = msig.Subsigs[i].Key
 	}
-	return msig.Version, msig.Threshold, pks
+	return pks
 }
 
 // Signatures returns the actual number of signatures included in the

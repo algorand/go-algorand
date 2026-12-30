@@ -1254,8 +1254,7 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 	}
 
 	// Sign the transaction, and merge the multisig into the partial
-	version, threshold, pks := partial.Preimage()
-	msig2, err := transactions.MultisigSign(tx, addr, version, threshold, pks, *secrets)
+	msig2, err := transactions.MultisigSign(tx, addr, partial.Version, partial.Threshold, partial.Members(), *secrets)
 	if err != nil {
 		return
 	}
@@ -1347,13 +1346,11 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 	}
 
 	// Sign the program and merge the multisig into the partial
-	version, threshold, pks := partial.Preimage()
-	var msig2 transactions.MultisigSig
-	if useLegacyMsig {
-		msig2, err = transactions.MultisigSign(logic.Program(data), addr, version, threshold, pks, *secrets)
-	} else {
-		msig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: addr, Program: data}, addr, version, threshold, pks, *secrets)
+	var program crypto.Hashable = logic.Program(data)
+	if !useLegacyMsig {
+		program = logic.MultisigProgram{Addr: addr, Program: data}
 	}
+	msig2, err := transactions.MultisigSign(program, addr, partial.Version, partial.Threshold, partial.Members(), *secrets)
 	if err != nil {
 		return
 	}
