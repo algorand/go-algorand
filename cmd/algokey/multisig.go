@@ -84,14 +84,14 @@ var multisigCmd = &cobra.Command{
 				os.Exit(1)
 			}
 
-			ver, thresh, pks := stxn.Msig.Preimage()
-			addr, err1 := transactions.MultisigAddrGen(ver, thresh, pks)
+			addr, err1 := stxn.Msig.Address()
 			if err1 != nil {
 				fmt.Fprintf(os.Stderr, "Cannot generate multisig addr: %v\n", err1)
 				os.Exit(1)
 			}
 
-			stxn.Msig, err1 = transactions.MultisigSign(stxn.Txn, addr, ver, thresh, pks, *key)
+			ver, thresh, pks := stxn.Msig.Preimage()
+			stxn.Msig, err1 = transactions.MultisigSign(stxn.Txn, crypto.Digest(addr), ver, thresh, pks, *key)
 			if err1 != nil {
 				fmt.Fprintf(os.Stderr, "Cannot add multisig signature: %v\n", err1)
 				os.Exit(1)
@@ -155,21 +155,19 @@ var appendAuthAddrCmd = &cobra.Command{
 			pks[i] = crypto.PublicKey(addr)
 		}
 
-		addr, err := transactions.MultisigAddrGen(1, uint8(threshold), pks)
+		stxn.Msig = transactions.UnsignedMultisig(1, uint8(threshold), pks)
+		addr, err := stxn.Msig.Address()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Cannot generate multisig addr: %v\n", err)
 			os.Exit(1)
 		}
 
-		// Generate the multisig and assign to the txn
-		stxn.Msig = transactions.UnsignedMultisig(1, uint8(threshold), pks)
-
 		// Append the signer since it's a rekey txn
-		if basics.Address(addr) == stxn.Txn.Sender {
+		if addr == stxn.Txn.Sender {
 			fmt.Fprintf(os.Stderr, "The sender at the msig address should not be the same: %v\n", err)
 			os.Exit(1)
 		}
-		stxn.AuthAddr = basics.Address(addr)
+		stxn.AuthAddr = addr
 
 		// Write the txn
 		outBytes = append(outBytes, protocol.Encode(&stxn)...)

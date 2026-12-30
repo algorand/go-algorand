@@ -155,6 +155,10 @@ func TestMultisigSigAddressErrors(t *testing.T) {
 			addr, err := tc.msig.Address()
 			require.ErrorIs(t, err, tc.err)
 			require.Zero(t, addr)
+
+			digest, err := MultisigAddrGen(tc.msig.Preimage())
+			require.ErrorIs(t, err, tc.err)
+			require.Zero(t, digest)
 		})
 	}
 }
@@ -198,8 +202,13 @@ func TestMultisig(t *testing.T) {
 	_, err = MultisigSign(txid, addr, version+1, threshold, pks, *secrets[0])
 	require.ErrorIs(t, err, errUnknownVersion, "should be able to detect invalid version number")
 	//	check if invalid secret key can be detected
-	_, err = MultisigSign(txid, addr, version, threshold, pks, *secrets[4])
+	msig, err = MultisigSign(txid, addr, version, threshold, pks, *secrets[4])
 	require.ErrorIs(t, err, errKeyNotExist, "should be able to detect invalid secret key used")
+	require.Equal(t, MultisigSig{Version: version, Threshold: threshold, Subsigs: make([]MultisigSubsig, len(pks))}, msig)
+
+	msig, err = MultisigSign(txid, crypto.Digest{}, version, threshold, pks, *secrets[0])
+	require.ErrorIs(t, err, errInvalidAddress)
+	require.Zero(t, msig)
 
 	// test assembling
 	// test1: assemble a single signature -- should return failure
@@ -229,6 +238,21 @@ func TestMultisig(t *testing.T) {
 	require.NoError(t, err, "Multisig: unexpected verification failure with err")
 	res := br.Verify()
 	require.NoError(t, res, "Multisig: batch verification failed")
+}
+
+func TestMultisigSignRepeatedKey(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	sk := crypto.GenerateSignatureSecrets(crypto.Seed{1})
+	pks := []crypto.PublicKey{sk.SignatureVerifier, {2}, sk.SignatureVerifier}
+	addr, err := MultisigAddrGen(1, 2, pks)
+	require.NoError(t, err)
+
+	msg := multisigTestMessage("repeated key")
+	msig, err := MultisigSign(msg, addr, 1, 2, pks, *sk)
+	require.NoError(t, err)
+	require.Zero(t, msig.Subsigs[1].Sig)
+	require.NoError(t, MultisigVerify(msg, addr, msig))
 }
 
 // test multisig merge functions
