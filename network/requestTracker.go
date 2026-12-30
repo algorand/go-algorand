@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -219,7 +220,8 @@ type RequestTracker struct {
 
 	hostRequests        hostsIncomingMap             // maps a request host to a request data (i.e. "1.2.3.4" -> *hostIncomingRequests )
 	acceptedConnections map[net.Addr]*TrackerRequest // maps a local address interface  to a tracked request data (i.e. "1.2.3.4:1560" -> *TrackerRequest ); used to associate connection between the Accept and the ServeHTTP
-	hostRequestsMu      deadlock.Mutex               // used to syncronize access to the hostRequests and acceptedConnections variables
+	openConnections     map[string]uint              // maps a remote host to the number of connections Accept returned for it that are not closed yet
+	hostRequestsMu      deadlock.Mutex               // used to syncronize access to the hostRequests, acceptedConnections and openConnections variables
 
 	httpHostRequests  hostsIncomingMap             // maps a request host to a request data (i.e. "1.2.3.4" -> *hostIncomingRequests )
 	httpConnections   map[net.Addr]*TrackerRequest // maps a local address interface  to a tracked request data (i.e. "1.2.3.4:1560" -> *TrackerRequest ); used to associate connection between the Accept and the ServeHTTP
@@ -234,9 +236,41 @@ func makeRequestsTracker(downstreamHandler http.Handler, log logging.Logger, con
 		config:              config,
 		hostRequests:        make(map[string]*hostIncomingRequests, 0),
 		acceptedConnections: make(map[net.Addr]*TrackerRequest, 0),
+		openConnections:     make(map[string]uint),
 		httpConnections:     make(map[net.Addr]*TrackerRequest, 0),
 		httpHostRequests:    make(map[string]*hostIncomingRequests, 0),
 	}
+}
+
+// requestTrackedConnection is a connection returned by RequestTracker.Accept.
+// Closing it removes it from acceptedConnections and openConnections.
+type requestTrackedConnection struct {
+	net.Conn
+	tracker    *RequestTracker
+	localAddr  net.Addr
+	remoteHost string
+	closeOnce  sync.Once
+}
+
+// UnderlyingConn returns the wrapped connection.
+func (c *requestTrackedConnection) UnderlyingConn() net.Conn {
+	return c.Conn
+}
+
+// Close implements net.Conn.
+func (c *requestTrackedConnection) Close() error {
+	c.closeOnce.Do(func() {
+		rt := c.tracker
+		rt.hostRequestsMu.Lock()
+		defer rt.hostRequestsMu.Unlock()
+		delete(rt.acceptedConnections, c.localAddr)
+		if rt.openConnections[c.remoteHost] > 1 {
+			rt.openConnections[c.remoteHost]--
+		} else {
+			delete(rt.openConnections, c.remoteHost)
+		}
+	})
+	return c.Conn.Close()
 }
 
 // Accept waits for and returns the next connection to the listener.
@@ -257,6 +291,11 @@ func (rt *RequestTracker) Accept() (conn net.Conn, err error) {
 		rt.hostRequests.addRequest(trackerRequest)
 		rt.hostRequests.pruneRequests(rateLimitingWindowStartTime)
 		originConnections := rt.hostRequests.countOriginConnections(trackerRequest.remoteHost, rateLimitingWindowStartTime)
+		// ConnectionsRateLimitingCount also limits the connections a host holds open.
+		// With UseXForwardedForAddressField the remote host is a proxy.
+		if rt.config.UseXForwardedForAddressField == "" {
+			originConnections = max(originConnections, rt.openConnections[trackerRequest.remoteHost]+1)
+		}
 
 		rateLimitedRemoteHost := (!rt.config.DisableLocalhostConnectionRateLimit) || (!isLocalhost(trackerRequest.remoteHost))
 		connectionLimitEnabled := rt.config.ConnectionsRateLimitingWindowSeconds > 0 && rt.config.ConnectionsRateLimitingCount > 0
@@ -291,7 +330,9 @@ func (rt *RequestTracker) Accept() (conn net.Conn, err error) {
 		rt.pruneAcceptedConnections(trackerRequest.created.Add(-maxHeaderReadTimeout))
 		// add an entry to the acceptedConnections so that the ServeHTTP could find the connection quickly.
 		rt.acceptedConnections[conn.LocalAddr()] = trackerRequest
+		rt.openConnections[trackerRequest.remoteHost]++
 		rt.hostRequestsMu.Unlock()
+		conn = &requestTrackedConnection{Conn: conn, tracker: rt, localAddr: conn.LocalAddr(), remoteHost: trackerRequest.remoteHost}
 		return
 	}
 }
@@ -332,11 +373,11 @@ func (rt *RequestTracker) sendBlockedConnectionResponse(conn net.Conn, requestTi
 }
 
 // pruneAcceptedConnections clean stale items form the acceptedConnections map; it's syncornized via the hostRequestsMu mutex which is expected to be taken by the caller.
-// in case the created is 0, the pruning is disabled for this connection. The HTTP handlers would call Close to have this entry cleared out.
+// It removes the connections accepted before pruneStartDate.
 func (rt *RequestTracker) pruneAcceptedConnections(pruneStartDate time.Time) {
 	localAddrToRemove := []net.Addr{}
 	for localAddr, request := range rt.acceptedConnections {
-		if !request.created.Before(pruneStartDate) {
+		if request.created.Before(pruneStartDate) {
 			localAddrToRemove = append(localAddrToRemove, localAddr)
 		}
 	}

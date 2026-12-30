@@ -32,6 +32,7 @@ import (
 	crouting "github.com/libp2p/go-libp2p/core/routing"
 	"github.com/libp2p/go-libp2p/p2p/discovery/backoff"
 	"github.com/libp2p/go-libp2p/p2p/discovery/routing"
+	"github.com/multiformats/go-multiaddr"
 	"github.com/multiformats/go-multihash"
 
 	"github.com/algorand/go-algorand/config"
@@ -70,6 +71,44 @@ func dhtMode(cfg config.Local) dht.ModeOpt {
 
 // maxProviderAddrs is the number of addresses kept from a provider announcement.
 const maxProviderAddrs = 16
+
+// maxDNSNameLen is the longest DNS name, in bytes, accepted in an address.
+const maxDNSNameLen = 253
+
+// isHostTCPAddr reports whether addr is an IP address or a DNS name of at most
+// maxDNSNameLen bytes, followed by a TCP port and nothing else.
+// go-multiaddr does not limit the length of a DNS name, so a single address
+// could otherwise be as large as a DHT message.
+func isHostTCPAddr(addr multiaddr.Multiaddr) bool {
+	if len(addr) != 2 || addr[1].Code() != multiaddr.P_TCP {
+		return false
+	}
+	switch addr[0].Code() {
+	case multiaddr.P_IP4, multiaddr.P_IP6:
+		return true
+	case multiaddr.P_DNS, multiaddr.P_DNS4, multiaddr.P_DNS6:
+		return len(addr[0].RawValue()) <= maxDNSNameLen
+	default:
+		return false
+	}
+}
+
+// filterAddrs returns the addresses the DHT may keep in the peerstore and send to other peers.
+// Nodes listen on TCP only, and relays are configured as IP or DNS name with a port.
+func filterAddrs(addrs []multiaddr.Multiaddr) []multiaddr.Multiaddr {
+	return multiaddr.FilterAddrs(addrs, isHostTCPAddr)
+}
+
+// FilterProviderAddrs returns at most maxProviderAddrs of the addresses accepted by filterAddrs.
+// kad-dht does not apply dht.AddressFilter to the addresses FindProvidersAsync returns
+// from a GET_PROVIDERS reply, so the caller must filter them before storing them.
+func FilterProviderAddrs(addrs []multiaddr.Multiaddr) []multiaddr.Multiaddr {
+	addrs = filterAddrs(addrs)
+	if len(addrs) > maxProviderAddrs {
+		addrs = addrs[:maxProviderAddrs]
+	}
+	return addrs
+}
 
 // makeProviderRequestHook returns a dht.OnRequestHook that only lets ADD_PROVIDER
 // messages through for the DHT keys derived from the given discovery namespaces.
@@ -110,6 +149,7 @@ func MakeDHT(h host.Host, networkID algoproto.NetworkID, cfg config.Local, boots
 		dht.DisableValues(),
 		dht.ProtocolPrefix(dhtProtocolPrefix(networkID)),
 		dht.BootstrapPeersFunc(bootstrapFunc),
+		dht.AddressFilter(filterAddrs),
 	}
 
 	if len(namespaces) > 0 {

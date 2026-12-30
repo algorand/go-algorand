@@ -146,6 +146,12 @@ var (
 	TransactionMessagesP2PUndeliverableMessage = MetricName{Name: "algod_transaction_messages_p2p_undeliverable", Description: "Number of undeliverable p2p pubsub transaction messages"}
 	// TransactionMessagesP2PValidateMessage "Number of p2p pubsub transaction messages received for validation"
 	TransactionMessagesP2PValidateMessage = MetricName{Name: "algod_transaction_messages_p2p_validate", Description: "Number of p2p pubsub transaction messages received for validation"}
+	// TransactionMessagesP2PWithinRelayLimits "Number of p2p transaction messages counted by the relay limits and within them"
+	TransactionMessagesP2PWithinRelayLimits = MetricName{Name: "algod_transaction_messages_p2p_within_relay_limits", Description: "Number of p2p transaction messages counted by the relay limits and within them"}
+	// TransactionMessagesP2PNotBridgedAppAddress "Number of p2p transaction messages not relayed because of the per application and address limit"
+	TransactionMessagesP2PNotBridgedAppAddress = MetricName{Name: "algod_transaction_messages_p2p_not_bridged_app_address", Description: "Number of p2p transaction messages not relayed because of the per application and address limit"}
+	// TransactionMessagesP2PNotBridgedSender "Number of p2p transaction messages not relayed because of the per sender limit"
+	TransactionMessagesP2PNotBridgedSender = MetricName{Name: "algod_transaction_messages_p2p_not_bridged_sender", Description: "Number of p2p transaction messages not relayed because of the per sender limit"}
 
 	// TransactionGroupTxSyncHandled "Number of transaction groups handled via txsync"
 	TransactionGroupTxSyncHandled = MetricName{Name: "algod_transaction_group_txsync_handled", Description: "Number of transaction groups handled via txsync"}

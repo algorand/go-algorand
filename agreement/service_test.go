@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
 	"math/rand"
@@ -32,6 +33,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/algorand/go-deadlock"
@@ -2750,6 +2752,195 @@ func TestAgreementServiceStartDeadline(t *testing.T) {
 	}
 	require.Equal(t, testConsensusParams.AgreementFilterTimeoutPeriod0, demuxSignal.Deadline.Duration)
 	require.Equal(t, baseLedger.NextRound(), demuxSignal.CurrentRound)
+}
+
+// TestAgreementServiceRestoreSeedsPersistedState checks that a Service that
+// starts from a restored crash state persists that same state if the replayed
+// actions persist again (they carry the attest that caused the snapshot), rather
+// than an empty one.
+func TestAgreementServiceRestoreSeedsPersistedState(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	accessor, err := db.MakeAccessor(t.Name()+"_crash.db", false, true)
+	require.NoError(t, err)
+	defer accessor.Close()
+
+	_, balances := createTestAccountsAndBalances(t, 1, (&[32]byte{})[:])
+	baseLedger := makeTestLedger(balances).(*testLedger)
+
+	// store a snapshot of the kind the attest action persists: the state of the
+	// ledger's next round, with the attest itself pending
+	log := serviceLogger{Logger: logging.TestingLog(t)}
+	log.Logger.SetLevel(logging.Error)
+	clock := timers.MakeMonotonicClock[TimeoutType](time.Date(2015, 1, 2, 5, 6, 7, 8, time.UTC))
+	status := player{Round: baseLedger.NextRound(), Period: 3, Step: next, Deadline: Deadline{Duration: 23 * time.Second, Type: TimeoutDeadline}, lowestCredentialArrivals: makeCredentialArrivalHistory(dynamicFilterCredentialArrivalHistory)}
+	router := makeRootRouter(status)
+	a := []action{pseudonodeAction{T: attest, Round: status.Round, Period: status.Period, Step: status.Step, Proposal: bottom}}
+	require.True(t, persistent(a))
+	accessor.Atomic(func(ctx context.Context, tx *sql.Tx) error {
+		return agreeInstallDatabase(tx)
+	}) // ignore error
+	require.NoError(t, persist(log, accessor, status.Round, status.Period, status.Step, encode(clock, router, status, a, false)))
+
+	s := Service{
+		log: log,
+		parameters: parameters{
+			Accessor: accessor,
+			Ledger:   baseLedger,
+			Clock:    timers.MakeMonotonicClock[TimeoutType](time.Now()),
+		},
+	}
+
+	inputCh := make(chan externalEvent, 1)
+	close(inputCh)
+	output := make(chan []action, 10)
+	ready := make(chan externalDemuxSignals, 1)
+	s.wg.Add(1)
+	s.mainLoop(inputCh, output, ready)
+
+	// the restored actions are handed out for execution...
+	require.Equal(t, a, <-output)
+	// ...and the state they would persist is the restored one, not a zero one
+	require.Equal(t, clock, s.Clock)
+	require.Equal(t, status, s.persistStatus)
+	require.Equal(t, router, s.persistRouter)
+	require.Equal(t, a, s.persistActions)
+}
+
+// TestRestartKeepsCrashState stops and starts a participating node twice within
+// one round, on the same ledger, keys and crash database, as an operator
+// restarting algod would. After the first restart the crash database must still
+// describe that round, and after the second one the node must not soft-vote
+// for a different block in a period it has already soft-voted in.
+func TestRestartKeepsCrashState(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// set up
+	// With this seed account 0 draws the better proposer credential in round 1.
+	// Each account holds half of the stake, so no vote reaches a threshold and
+	// both ledgers stay at NextRound() == 1 for the whole test.
+	const peer, node = nodeID(0), nodeID(1)
+	accounts, balances := createTestAccountsAndBalances(t, 2, make([]byte, 32))
+	network := makeTestingNetwork(2, 100, testBlockValidator{})
+	ledgers := []Ledger{makeTestLedger(balances), makeTestLedger(balances)}
+	crashDBs := make([]db.Accessor, 2)
+	for i := range crashDBs {
+		var err error
+		crashDBs[i], err = db.MakeAccessor(t.Name()+"_crash_"+strconv.Itoa(i), false, true)
+		require.NoError(t, err)
+		defer crashDBs[i].Close()
+	}
+	silent := logging.NewLogger()
+	silent.SetOutput(io.Discard)
+
+	startService := func(id nodeID) (*Service, *testingClock) {
+		clock := makeTestingClock(nil)
+		service, err := MakeService(Parameters{
+			Logger:         silent,
+			Ledger:         ledgers[id],
+			Network:        network.testingNetworkEndpoint(id),
+			KeyManager:     makeRecordingKeyManager([]account.Participation{accounts[id]}),
+			BlockValidator: testBlockValidator{},
+			BlockFactory:   testBlockFactory{Owner: int(id)},
+			Clock:          clock,
+			Accessor:       crashDBs[id],
+			RandomSource:   &testingRand{},
+		})
+		require.NoError(t, err)
+		service.Start()
+		return service, clock
+	}
+
+	// storedPlayer reads a crash DB the way a starting Service does; it does not write to it.
+	storedPlayer := func(id nodeID) player {
+		log := makeServiceLogger(silent)
+		raw, err := restore(log, crashDBs[id])
+		require.NoError(t, err)
+		_, _, p, _, err := decode(raw, makeTestingClock(nil), log, false)
+		require.NoError(t, err)
+		return p
+	}
+
+	type sentVote struct {
+		from nodeID
+		vote rawVote
+	}
+	var mu deadlock.Mutex
+	var wire []sentVote
+	network.intercept(func(m multicastParams) multicastParams {
+		if m.tag == protocol.AgreementVoteTag {
+			var uv unauthenticatedVote
+			if err := protocol.Decode(m.data, &uv); err != nil {
+				panic(err)
+			}
+			mu.Lock()
+			wire = append(wire, sentVote{from: m.source, vote: uv.R})
+			mu.Unlock()
+		}
+		return m
+	})
+	// votesSent returns the votes for step s that signer signed and node `from`
+	// sent or relayed, in the order they went out.
+	votesSent := func(from, signer nodeID, s step) []rawVote {
+		mu.Lock()
+		defer mu.Unlock()
+		var votes []rawVote
+		for _, sent := range wire {
+			if sent.from == from && sent.vote.Sender == accounts[signer].Parent && sent.vote.Step == s {
+				votes = append(votes, sent.vote)
+			}
+		}
+		return votes
+	}
+	waitUntil := func(what string, happened func() bool) {
+		require.Eventually(t, happened, 30*time.Second, 10*time.Millisecond, "timed out waiting for "+what)
+	}
+
+	// first run: the node sees only its own proposal and soft-votes for it
+	service, clock := startService(node)
+	waitUntil("the node's proposal", func() bool { return len(votesSent(node, node, propose)) == 1 })
+	clock.fire(TimeoutFilter)
+	waitUntil("soft vote 1", func() bool { return len(votesSent(node, node, soft)) == 1 })
+	storedBeforeRestart := storedPlayer(node)
+	service.Shutdown()
+
+	// first restart: the node restores its crash state and sends its soft vote again
+	service, _ = startService(node)
+	waitUntil("soft vote 2", func() bool { return len(votesSent(node, node, soft)) == 2 })
+	storedAfterRestart := storedPlayer(node)
+	service.Shutdown()
+
+	// while the node is down, the peer's proposal (the better credential) is queued for it
+	peerService, _ := startService(peer)
+	defer peerService.Shutdown()
+	waitUntil("the peer's proposal", func() bool { return len(votesSent(peer, peer, propose)) == 1 })
+
+	// second restart
+	service, clock = startService(node)
+	defer service.Shutdown()
+	waitUntil("the node to relay the peer's proposal", func() bool { return len(votesSent(node, peer, propose)) == 1 })
+	// A node that restored its crash state runs on the clock decoded from it and
+	// replays its soft vote. Only a node that starts round 1 from scratch arms a
+	// filter timeout on the clock passed to it here.
+	if _, err := clock.when(TimeoutFilter); err == nil {
+		clock.fire(TimeoutFilter)
+	}
+	waitUntil("soft vote 3", func() bool { return len(votesSent(node, node, soft)) == 3 })
+
+	// check
+	t.Logf("stored in the crash DB before the first restart: round=%d period=%d step=%d",
+		storedBeforeRestart.Round, storedBeforeRestart.Period, storedBeforeRestart.Step)
+	t.Logf("stored in the crash DB after the first restart:  round=%d period=%d step=%d",
+		storedAfterRestart.Round, storedAfterRestart.Period, storedAfterRestart.Step)
+	softVotes := votesSent(node, node, soft)
+	for i, v := range softVotes {
+		t.Logf("soft vote %d signed by the node: round=%d period=%d step=%d block=%v",
+			i+1, v.Round, v.Period, v.Step, v.Proposal.BlockDigest)
+	}
+	assert.Equal(t, storedBeforeRestart.Round, storedAfterRestart.Round,
+		"the first restart replaced the crash state with an empty one")
+	assert.Equal(t, softVotes[0].Proposal.BlockDigest.String(), softVotes[2].Proposal.BlockDigest.String(),
+		"the node signed soft votes for two different blocks in the same round and period")
 }
 
 // total returns the number of outstanding coservice tasks across all nodes.

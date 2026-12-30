@@ -80,30 +80,6 @@ type GroupContext struct {
 	consensusParams config.ConsensusParams
 	signedGroupTxns []transactions.SignedTxn
 	evalParams      *logic.EvalParams
-
-	// sksigLsigs holds, by group index, the LogicSig each ls-scheme SaltedKeySig
-	// carries, filled in by sksigLsig. Its args sit encoded in the SaltedKeySig,
-	// and decoding them includes a canonical-encoding check that re-encodes them,
-	// so the group size check and evaluation share one decode rather than paying
-	// twice.
-	sksigLsigs []*transactions.LogicSig
-}
-
-// sksigLsig returns the LogicSig carried by the ls-scheme SaltedKeySig of the
-// gith transaction, decoding it on first use.
-func (g *GroupContext) sksigLsig(gi int) (transactions.LogicSig, error) {
-	if g.sksigLsigs == nil {
-		g.sksigLsigs = make([]*transactions.LogicSig, len(g.signedGroupTxns))
-	}
-	if lsig := g.sksigLsigs[gi]; lsig != nil {
-		return *lsig, nil
-	}
-	lsig, err := g.signedGroupTxns[gi].SKsig.Lsig()
-	if err != nil {
-		return transactions.LogicSig{}, err
-	}
-	g.sksigLsigs[gi] = &lsig
-	return lsig, nil
 }
 
 var errTxnSigHasNoSig = errors.New("signedtxn has no sig")
@@ -280,79 +256,88 @@ func txnGroupBatchPrep(stxs []transactions.SignedTxn, contextHdr *bookkeeping.Bl
 		}
 	}
 
+	// Only the checks above use evalParams. It keeps the stack and scratch space
+	// of every program evaluated for the group reachable, and callers hold on to
+	// groupCtx until the whole batch it belongs to has been verified, so drop it.
+	groupCtx.evalParams = nil
+
 	return groupCtx, nil
 }
 
-// logicSigGroupSizeCheck checks group-level LogicSig size limits and the
-// handling of content attached to program-less LogicSigs: ignored before
-// LogicSig size pooling, args counted in the size pool once pooling exists, and
-// any content rejected after transaction size pricing.
+// logicSigGroupSizeCheck checks the per-LogicSig args limit, group size pools,
+// and content attached to LogicSigs without programs. Content without a program
+// is ignored before size pooling, args count toward the group pool once pooling
+// is enabled, and nonempty content is rejected once transaction size pricing is
+// enabled.
 func logicSigGroupSizeCheck(groupCtx *GroupContext) *TxGroupError {
 	stxs := groupCtx.signedGroupTxns
-	lSigPooledSize := 0
-	lSigArgsSize := 0
-	lSigArgsNeedSizePooling := false
+	proto := &groupCtx.consensusParams
+	maxArgsSize := proto.MaxAbsoluteLogicSigArgsSize
+	// Paid args require the rule that prevents appending unread arguments.
+	argsPricingEnabled := proto.RequireLogicSigArgAccess
+	txnSizePricingEnabled := proto.TxnSizePricingEnabled()
+	poolOrphanArgs := proto.MaxAbsoluteLogicSigProgramSize > proto.LogicSigMaxSize
 
-	rejectOrphanLSigContent := groupCtx.consensusParams.TxnSizePricingEnabled()
-	poolOrphanLSigArgs := groupCtx.consensusParams.MaxAbsoluteLogicSigProgramSize > groupCtx.consensusParams.LogicSigMaxSize
-
+	totalSize := 0
+	totalArgsSize := 0
 	for i := range stxs {
 		lsig := &stxs[i].Lsig
-		countLsig := true
 		if !lsig.HasProgram() {
-			if !lsig.Blank() && rejectOrphanLSigContent {
+			if !lsig.Blank() && txnSizePricingEnabled {
 				return &TxGroupError{
 					err:        errors.New("LogicSig fields without LogicSig program"),
 					GroupIndex: i,
 					Reason:     TxGroupErrorReasonNotWellFormed,
 				}
 			}
-			countLsig = poolOrphanLSigArgs
 		}
 
-		programLen, argsLen := 0, 0
-		if countLsig {
-			programLen += len(lsig.Logic)
-			argsLen += lsig.ArgsLen()
+		programSize, argsSize := 0, 0
+		if lsig.HasProgram() || poolOrphanArgs {
+			programSize = len(lsig.Logic)
+			argsSize = lsig.ArgsLen()
 		}
-		// A program authorizing from an ls-scheme SaltedKeySig costs the group what one
-		// in a LogicSig costs. Malformed args are rejected here rather than
-		// counted, since there is no honest size to charge for them.
+		// An ls-scheme SaltedKeySig contributes its program and decoded argument
+		// bytes to the same limits and pools as a LogicSig. Reject malformed args.
 		if stxs[i].SKsig.IsLogicSig() {
-			sksigLsig, err := groupCtx.sksigLsig(i)
+			sksigLsig, err := stxs[i].SKsig.Lsig()
 			if err != nil {
 				return &TxGroupError{err: err, GroupIndex: i, Reason: TxGroupErrorReasonNotWellFormed}
 			}
-			programLen += len(sksigLsig.Logic)
-			argsLen += sksigLsig.ArgsLen()
+			programSize += len(sksigLsig.Logic)
+			argsSize += sksigLsig.ArgsLen()
 		}
+		if uint64(argsSize) > maxArgsSize {
+			return &TxGroupError{
+				err:        fmt.Errorf("LogicSig had %d bytes of args, more than the absolute maximum of %d bytes", argsSize, maxArgsSize),
+				GroupIndex: i,
+				Reason:     TxGroupErrorReasonNotWellFormed,
+			}
+		}
+		totalSize += programSize + argsSize
+		totalArgsSize += argsSize
+	}
 
-		lSigPooledSize += programLen + argsLen
-		lSigArgsSize += argsLen
-		if uint64(argsLen) > groupCtx.consensusParams.LogicSigMaxSize {
-			lSigArgsNeedSizePooling = true
+	availablePool := len(stxs) * int(proto.LogicSigMaxSize)
+
+	// Before transaction size pricing, programs and args must fit within the group size pool.
+	if !txnSizePricingEnabled && totalSize > availablePool {
+		return &TxGroupError{
+			err:        fmt.Errorf("txgroup had %d bytes of LogicSigs, more than the available pool of %d bytes", totalSize, availablePool),
+			GroupIndex: -1,
+			Reason:     TxGroupErrorReasonNotWellFormed,
 		}
 	}
 
-	lSigAvailablePool := len(stxs) * int(groupCtx.consensusParams.LogicSigMaxSize)
-	// Protocols without per-byte surcharge cannot pay for LogicSig bytes above
-	// group pool. Keep those protocols on the legacy total LogicSig size check.
-	if !groupCtx.consensusParams.TxnSizePricingEnabled() && lSigPooledSize > lSigAvailablePool {
-		errorMsg := fmt.Errorf(
-			"txgroup had %d bytes of LogicSigs, more than the available pool of %d bytes",
-			lSigPooledSize, lSigAvailablePool,
-		)
-		return &TxGroupError{err: errorMsg, GroupIndex: -1, Reason: TxGroupErrorReasonNotWellFormed}
-	}
-	// LogicSig args are unpriced.
-	// Each LogicSig may carry up to LogicSigMaxSize without pooling.
-	// Larger args are allowed only when the group's pool covers the group's total args.
-	if lSigArgsNeedSizePooling && lSigArgsSize > lSigAvailablePool {
-		errorMsg := fmt.Errorf(
-			"txgroup had %d bytes of LogicSig args, more than the available size pool of %d bytes (per-LogicSig allowance is %d)",
-			lSigArgsSize, lSigAvailablePool, groupCtx.consensusParams.LogicSigMaxSize,
-		)
-		return &TxGroupError{err: errorMsg, GroupIndex: -1, Reason: TxGroupErrorReasonNotWellFormed}
+	// Before args pricing, args must fit within the group pool, even once program
+	// bytes can be purchased. With args pricing, SummarizeFees charges for args
+	// beyond the pool instead.
+	if !argsPricingEnabled && totalArgsSize > availablePool {
+		return &TxGroupError{
+			err:        fmt.Errorf("txgroup had %d bytes of LogicSig args, more than the available pool of %d bytes", totalArgsSize, availablePool),
+			GroupIndex: -1,
+			Reason:     TxGroupErrorReasonNotWellFormed,
+		}
 	}
 
 	return nil
@@ -501,7 +486,7 @@ func sigProgramSanityCheck(program []byte, name string, groupCtx *GroupContext) 
 
 // evalSigProgram evaluates a program that authorizes the ith transaction, and
 // reports whether it approved.
-func evalSigProgram(gi int, groupCtx *GroupContext, lsig transactions.LogicSig) error {
+func evalSigProgram(gi int, groupCtx *GroupContext, lsig *transactions.LogicSig) error {
 	pass, cx, err := logic.EvalSignatureProgram(lsig.Logic, lsig.Args, gi, groupCtx.evalParams)
 	if err != nil {
 		logicErrTotal.Inc(nil)
@@ -525,22 +510,22 @@ func evalSigProgram(gi int, groupCtx *GroupContext, lsig transactions.LogicSig) 
 
 // saltedKeySigLogicSigSanityCheckPrep checks an ls-scheme SaltedKeySig as far as can be done
 // without evaluating its program, and returns the logic signature it carries.
-func saltedKeySigLogicSigSanityCheckPrep(gi int, groupCtx *GroupContext) (transactions.LogicSig, error) {
+func saltedKeySigLogicSigSanityCheckPrep(gi int, groupCtx *GroupContext) (*transactions.LogicSig, error) {
 	if groupCtx.consensusParams.LogicSigVersion == 0 {
-		return transactions.LogicSig{}, errors.New("LogicSig not enabled")
+		return nil, errors.New("LogicSig not enabled")
 	}
 	txn := &groupCtx.signedGroupTxns[gi]
 
 	if err := txn.SKsig.ValidateEnvelope(groupCtx.consensusParams, txn.Authorizer()); err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 
-	lsig, err := groupCtx.sksigLsig(gi)
+	lsig, err := txn.SKsig.Lsig()
 	if err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 	if err := sigProgramSanityCheck(lsig.Logic, "SKsig LogicSig", groupCtx); err != nil {
-		return transactions.LogicSig{}, err
+		return nil, err
 	}
 	return lsig, nil
 }
@@ -651,7 +636,7 @@ func logicSigVerify(gi int, groupCtx *GroupContext) error {
 		return err
 	}
 
-	return evalSigProgram(gi, groupCtx, groupCtx.signedGroupTxns[gi].Lsig)
+	return evalSigProgram(gi, groupCtx, &groupCtx.signedGroupTxns[gi].Lsig)
 }
 
 // PaysetGroups verifies that the payset have a good signature and that the underlying

@@ -90,8 +90,21 @@ func (v *Verifier) Verify(round basics.Round, data MessageHash, s *StateProof) e
 		}
 	}
 
-	sigs := make(map[uint64]crypto.Hashable)
+	// Check the reveals against the trusted participant commitment before the
+	// signature checks below. They cost a Falcon verification and several
+	// Sumhash computations per reveal, and verifySignature remembers the
+	// signatures that pass, so it must see only the participants' keys.
 	parts := make(map[uint64]crypto.Hashable)
+	for pos, r := range s.Reveals {
+		parts[pos] = r.Part
+	}
+
+	// verify all the reveals proofs on the participant commitment.
+	if err := merklearray.VerifyVectorCommitment(v.participantsCommitment[:], parts, &s.PartProofs); err != nil {
+		return err
+	}
+
+	sigs := make(map[uint64]crypto.Hashable)
 
 	for pos, r := range s.Reveals {
 		sig, err := buildCommittableSignature(r.SigSlot)
@@ -100,14 +113,9 @@ func (v *Verifier) Verify(round basics.Round, data MessageHash, s *StateProof) e
 		}
 
 		sigs[pos] = sig
-		parts[pos] = r.Part
 
 		// verify that the msg and the signature is valid under the given participant's Pk
-		err = r.Part.PK.VerifyBytes(
-			uint64(round),
-			data[:],
-			&r.SigSlot.Sig,
-		)
+		err = verifySignature(&r.Part.PK, uint64(round), data, &r.SigSlot.Sig)
 
 		if err != nil {
 			return fmt.Errorf("signature in reveal pos %d does not verify. error is %w", pos, err)
@@ -116,11 +124,6 @@ func (v *Verifier) Verify(round basics.Round, data MessageHash, s *StateProof) e
 
 	// verify all the reveals proofs on the signature commitment.
 	if err := merklearray.VerifyVectorCommitment(s.SigCommit[:], sigs, &s.SigProofs); err != nil {
-		return err
-	}
-
-	// verify all the reveals proofs on the participant commitment.
-	if err := merklearray.VerifyVectorCommitment(v.participantsCommitment[:], parts, &s.PartProofs); err != nil {
 		return err
 	}
 

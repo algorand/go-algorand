@@ -60,10 +60,12 @@ const incomingThreads = 20
 const messageFilterSize = 5000 // messages greater than that size may be blocked by incoming/outgoing filter
 
 // httpServerReadHeaderTimeout is the amount of time allowed to read
-// request headers. The connection's read deadline is reset
-// after reading the headers and the Handler can decide what
-// is considered too slow for the body.
+// request headers.
 const httpServerReadHeaderTimeout = time.Second * 10
+
+// httpServerReadTimeout is the amount of time allowed to read a whole
+// request, headers and body. It does not apply once a connection is hijacked.
+const httpServerReadTimeout = time.Second * 30
 
 // httpServerWriteTimeout is the maximum duration before timing out
 // writes of the response. It is reset whenever a new
@@ -186,6 +188,11 @@ type WebsocketNetwork struct {
 	// peersClosed is set by innerStop under peersLock. Once it is set, addPeer
 	// must not register new peers, because nothing would close them.
 	peersClosed bool
+	// incomingPending counts, per remote host, the incoming connections that passed
+	// checkIncomingConnectionLimits and are not in peers yet. incomingPendingTotal is
+	// their sum. Both are protected by peersLock.
+	incomingPending      map[string]int
+	incomingPendingTotal int
 
 	broadcaster msgBroadcaster
 	handler     msgHandler
@@ -603,6 +610,7 @@ func (wn *WebsocketNetwork) setup() error {
 	wn.upgrader.ReadBufferSize = 4096
 	wn.upgrader.WriteBufferSize = 4096
 	wn.upgrader.EnableCompression = false
+	wn.incomingPending = make(map[string]int)
 	wn.router = http.NewServeMux()
 	// Every request matches at least this catch-all, so ServeMux returns 404
 	// without first searching all methods to decide between 404 and 405.
@@ -618,6 +626,7 @@ func (wn *WebsocketNetwork) setup() error {
 		wn.server.Handler = wn.requestsTracker
 	}
 	wn.server.ReadHeaderTimeout = httpServerReadHeaderTimeout
+	wn.server.ReadTimeout = httpServerReadTimeout
 	wn.server.WriteTimeout = httpServerWriteTimeout
 	wn.server.IdleTimeout = httpServerIdleTimeout
 	wn.server.MaxHeaderBytes = httpServerMaxHeaderBytes
@@ -1025,37 +1034,28 @@ func getCommonHeaders(headers http.Header) (otherTelemetryGUID, otherInstanceNam
 }
 
 // checkIncomingConnectionLimits perform the connection limits counting for the incoming connections.
+// When it returns http.StatusOK, the connection is counted in incomingPending until addPeer registers
+// the peer or the caller calls releaseIncomingConnectionLocked.
 func (wn *WebsocketNetwork) checkIncomingConnectionLimits(response http.ResponseWriter, request *http.Request, remoteHost, otherTelemetryGUID, otherInstanceName string) int {
-	if wn.numIncomingPeers() >= wn.config.IncomingConnectionsLimit {
-		networkConnectionsDroppedTotal.Inc(map[string]string{"reason": "incoming_connection_limit"})
-		wn.log.EventWithDetails(telemetryspec.Network, telemetryspec.ConnectPeerFailEvent,
-			telemetryspec.ConnectPeerFailEventDetails{
-				Address:       remoteHost,
-				TelemetryGUID: otherTelemetryGUID,
-				Incoming:      true,
-				InstanceName:  otherInstanceName,
-				Reason:        "Connection Limit",
-			})
-		response.WriteHeader(http.StatusServiceUnavailable)
-		return http.StatusServiceUnavailable
+	err := wn.reserveIncomingConnection(remoteHost)
+	if err == nil {
+		return http.StatusOK
 	}
-
-	totalConnections := wn.connectedForIP(remoteHost)
-	if totalConnections >= wn.config.MaxConnectionsPerIP {
-		networkConnectionsDroppedTotal.Inc(map[string]string{"reason": "incoming_connection_per_ip_limit"})
-		wn.log.EventWithDetails(telemetryspec.Network, telemetryspec.ConnectPeerFailEvent,
-			telemetryspec.ConnectPeerFailEventDetails{
-				Address:       remoteHost,
-				TelemetryGUID: otherTelemetryGUID,
-				Incoming:      true,
-				InstanceName:  otherInstanceName,
-				Reason:        "Remote IP Connection Limit",
-			})
-		response.WriteHeader(http.StatusServiceUnavailable)
-		return http.StatusServiceUnavailable
+	metricReason, eventReason := "incoming_connection_limit", "Connection Limit"
+	if errors.Is(err, errIncomingConnectionsPerIP) {
+		metricReason, eventReason = "incoming_connection_per_ip_limit", "Remote IP Connection Limit"
 	}
-
-	return http.StatusOK
+	networkConnectionsDroppedTotal.Inc(map[string]string{"reason": metricReason})
+	wn.log.EventWithDetails(telemetryspec.Network, telemetryspec.ConnectPeerFailEvent,
+		telemetryspec.ConnectPeerFailEventDetails{
+			Address:       remoteHost,
+			TelemetryGUID: otherTelemetryGUID,
+			Incoming:      true,
+			InstanceName:  otherInstanceName,
+			Reason:        eventReason,
+		})
+	response.WriteHeader(http.StatusServiceUnavailable)
+	return http.StatusServiceUnavailable
 }
 
 // checkProtocolVersionMatch test ProtocolAcceptVersionHeader and ProtocolVersionHeader headers from the request/response and see if it can find a match.
@@ -1142,6 +1142,15 @@ func (wn *WebsocketNetwork) ServeHTTP(response http.ResponseWriter, request *htt
 		// we've already logged and written all response(s).
 		return
 	}
+	// addPeer removes the connection from incomingPending when it registers the peer
+	registered := false
+	defer func() {
+		if !registered {
+			wn.peersLock.Lock()
+			wn.releaseIncomingConnectionLocked(trackedRequest.remoteHost)
+			wn.peersLock.Unlock()
+		}
+	}()
 
 	matchingVersion, otherVersion := checkProtocolVersionMatch(request.Header, wn.supportedProtocolVersions)
 	if matchingVersion == "" {
@@ -1217,6 +1226,7 @@ func (wn *WebsocketNetwork) ServeHTTP(response http.ResponseWriter, request *htt
 		peer.CloseAndWait(time.Now().Add(peerShutdownDisconnectionAckDuration))
 		return
 	}
+	registered = true
 	wn.log.With("event", "ConnectedIn").With("remote", trackedRequest.remoteAddress()).With("local", localAddr).Infof("Accepted incoming connection from peer %s", trackedRequest.remoteAddr)
 	wn.log.EventWithDetails(telemetryspec.Network, telemetryspec.ConnectPeerEvent,
 		telemetryspec.PeerEventDetails{
@@ -1309,7 +1319,7 @@ func (wn *msgHandler) messageHandlerThread(wg *sync.WaitGroup, peersConnectivity
 				}
 			case Respond:
 				err := msg.Sender.(*wsPeer).Respond(wn.ctx, msg, outmsg)
-				if err != nil && err != wn.ctx.Err() {
+				if err != nil && err != wn.ctx.Err() && err != errSendQFull {
 					wn.log.Warnf("WebsocketNetwork.messageHandlerThread: wsPeer.Respond returned unexpected error %v", err)
 				}
 			default:
@@ -1659,17 +1669,53 @@ func (wn *WebsocketNetwork) isConnectedTo(addr string) bool {
 	return false
 }
 
-// connectedForIP returns number of peers with same host
-func (wn *WebsocketNetwork) connectedForIP(host string) (totalConnections int) {
-	wn.peersLock.RLock()
-	defer wn.peersLock.RUnlock()
-	totalConnections = 0
+// errIncomingConnectionsLimit and errIncomingConnectionsPerIP name the limit that
+// reserveIncomingConnection found reached.
+var (
+	errIncomingConnectionsLimit = errors.New("incoming connections limit reached")
+	errIncomingConnectionsPerIP = errors.New("incoming connections per IP limit reached")
+)
+
+// reserveIncomingConnection counts the incoming connections, in total and from host, in both wn.peers and
+// incomingPending. If they are below IncomingConnectionsLimit and MaxConnectionsPerIP, it adds this
+// connection to incomingPending and returns nil; otherwise it returns the limit reached. Counting and
+// adding under one lock keeps concurrent handshakes from all passing the limits.
+func (wn *WebsocketNetwork) reserveIncomingConnection(host string) error {
+	wn.peersLock.Lock()
+	defer wn.peersLock.Unlock()
+	numIncoming, fromHost := wn.incomingPendingTotal, wn.incomingPending[host]
 	for _, peer := range wn.peers {
+		if !peer.outgoing {
+			numIncoming++
+		}
 		if host == peer.OriginAddress() {
-			totalConnections++
+			fromHost++
 		}
 	}
-	return
+	if numIncoming >= wn.config.IncomingConnectionsLimit {
+		return errIncomingConnectionsLimit
+	}
+	if fromHost >= wn.config.MaxConnectionsPerIP {
+		return errIncomingConnectionsPerIP
+	}
+	wn.incomingPending[host]++
+	wn.incomingPendingTotal++
+	return nil
+}
+
+// releaseIncomingConnectionLocked removes a connection from host from incomingPending.
+// addPeer calls it for every incoming peer it registers, so it does nothing if host has none.
+// The caller holds peersLock.
+func (wn *WebsocketNetwork) releaseIncomingConnectionLocked(host string) {
+	if wn.incomingPending[host] == 0 {
+		return
+	}
+	wn.incomingPendingTotal--
+	if wn.incomingPending[host] == 1 {
+		delete(wn.incomingPending, host)
+	} else {
+		wn.incomingPending[host]--
+	}
 }
 
 const cliqueResolveInterval = 5 * time.Minute
@@ -2013,6 +2059,8 @@ var errNetworkClosing = errors.New("WebsocketNetwork shutting down")
 var errBcastCallerCancel = errors.New("caller cancelled broadcast")
 
 var errBcastQFull = errors.New("broadcast queue full")
+
+var errSendQFull = errors.New("peer send queue full")
 
 // tryConnectReserveAddr synchronously checks that addr is not already being connected to, returns (websocket URL or "", true if connection may proceed)
 func (wn *WebsocketNetwork) tryConnectReserveAddr(addr string) (gossipAddr string, ok bool) {
@@ -2461,6 +2509,10 @@ func (wn *WebsocketNetwork) addPeer(peer *wsPeer) peerAdmission {
 		peer.throttledOutgoingConnection = claimThrottleSlot(&wn.throttledOutgoingConnections)
 	}
 	heap.Push(peersHeap{wn}, peer)
+	if !peer.outgoing {
+		// wn.peers counts the peer from here on
+		wn.releaseIncomingConnectionLocked(peer.OriginAddress())
+	}
 	wn.prioTracker.setPriority(peer, peer.prioAddress, peer.prioWeight)
 	peer.start()
 	wn.peersChangeCounter.Add(1)

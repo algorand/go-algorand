@@ -46,6 +46,7 @@ import (
 type mockUnicastPeer struct {
 	responseTopics network.Topics
 	outMsg         network.OutgoingMessage
+	routingAddr    []byte
 }
 
 func (mup *mockUnicastPeer) GetAddress() string {
@@ -70,7 +71,7 @@ func (mup *mockUnicastPeer) GetNetwork() network.GossipNode {
 }
 
 func (mup *mockUnicastPeer) RoutingAddr() []byte {
-	panic("not implemented")
+	return mup.routingAddr
 }
 
 // TestHandleCatchupReqNegative covers the error reporting in handleCatchupReq
@@ -417,6 +418,87 @@ func TestWsBlockLimiting(t *testing.T) {
 	require.Nil(t, peer.outMsg.OnRelease)
 	callback()
 	require.Zero(t, bs1.wsMemoryUsed.Load())
+}
+
+// TestCatchupReqsServesHostsInTurn checks that while one host keeps catchupReqs full, a request
+// from another host is queued and taken within one turn, and that the requests dropped to make
+// room are counted.
+func TestCatchupReqsServesHostsInTurn(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	cfg := config.GetDefaultLocal()
+	// the block service is not started, so nothing takes requests from catchupReqs
+	bs := MakeBlockService(logging.TestingLog(t), cfg, nil, &httpTestPeerSource{}, "test-genesis-ID")
+	queueLen := int(cfg.CatchupParallelBlocks * blockServerCatchupRequestBufferSize)
+
+	busy := &mockUnicastPeer{routingAddr: []byte{192, 0, 2, 1}}
+	other := &mockUnicastPeer{routingAddr: []byte{192, 0, 2, 2}}
+	droppedBefore := wsBlockRequestsQueueDroppedCounter.GetUint64Value()
+	for range 2 * queueLen {
+		bs.processIncomingMessage(network.IncomingMessage{Sender: busy, Tag: protocol.UniEnsBlockReqTag})
+	}
+	bs.processIncomingMessage(network.IncomingMessage{Sender: other, Tag: protocol.UniEnsBlockReqTag})
+	// other tests in the package may add to the counter at the same time
+	require.GreaterOrEqual(t, wsBlockRequestsQueueDroppedCounter.GetUint64Value()-droppedBefore, uint64(queueLen+1))
+
+	var senders []network.DisconnectableAddressablePeer
+	for range 2 {
+		reqMsg, ok := bs.catchupReqs.Take()
+		require.True(t, ok)
+		senders = append(senders, reqMsg.Sender)
+	}
+	require.Contains(t, senders, network.DisconnectableAddressablePeer(other))
+}
+
+// TestHTTPBlockMemoryPerHost checks that rawBlockBytes refuses a host whose charge is over
+// hostMemoryCap while it serves other hosts, that ServeBlockPath answers that host with 503 and
+// releases the charge of a response it has written, and how httpRequestHost groups addresses.
+func TestHTTPBlockMemoryPerHost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	ledger := makeLedger(t, "l1")
+	defer ledger.Close()
+	addBlock(t, ledger)
+	blk, err := RawBlockBytes(ledger, 1)
+	require.NoError(t, err)
+	blockSize := uint64(len(blk))
+
+	bs := MakeBlockService(logging.TestingLog(t), config.GetDefaultLocal(), ledger, &httpTestPeerSource{}, "test-genesis-ID")
+	bs.memoryCap = 100 * blockSize
+	bs.hostMemoryCap = 2 * blockSize
+
+	// like memoryUsed, a host's charge may go over its cap by the response that crosses it
+	for range 3 {
+		_, err = bs.rawBlockBytes(1, "192.0.2.1")
+		require.NoError(t, err)
+	}
+	var capErr errMemoryAtCapacity
+	_, err = bs.rawBlockBytes(1, "192.0.2.1")
+	require.ErrorAs(t, err, &capErr)
+	_, err = bs.rawBlockBytes(1, "192.0.2.2")
+	require.NoError(t, err)
+
+	serve := func(remoteAddr string) int {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remoteAddr
+		r.SetPathValue("genesisID", "test-genesis-ID")
+		r.SetPathValue("round", "1")
+		w := httptest.NewRecorder()
+		bs.ServeBlockPath(w, r)
+		return w.Code
+	}
+	require.Equal(t, http.StatusServiceUnavailable, serve("192.0.2.1:4160"))
+	require.Equal(t, http.StatusOK, serve("192.0.2.3:4160"))
+	require.NotContains(t, bs.memoryUsedByHost, "192.0.2.3")
+
+	hostOf := func(remoteAddr string) string { return httpRequestHost(&http.Request{RemoteAddr: remoteAddr}) }
+	require.Equal(t, "2001:db8::", hostOf("[2001:db8::1]:4160"))
+	require.Equal(t, "2001:db8::", hostOf("[2001:db8::2:1]:4160"))
+	require.Equal(t, "2001:db8:0:1::", hostOf("[2001:db8:0:1::1]:4160"))
+	require.Equal(t, "192.0.2.1", hostOf("[::ffff:192.0.2.1]:4160"))
+	require.Equal(t, "QmPeerID", hostOf("QmPeerID"))
 }
 
 // TestRedirectExceptions tests exception cases:

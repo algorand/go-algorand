@@ -20,6 +20,8 @@ package agreement
 import (
 	"context"
 	"io"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -250,6 +252,18 @@ func (s *Service) mainLoop(input <-chan externalEvent, output chan<- []action, r
 		a = append(a, a1, a2)
 	} else {
 		s.Clock = clock
+		var requests []action
+		status, requests = requestRestoredPayloads(s.tracer, &router, status, a)
+		s.log.Infof("agreement: requestRestoredPayloads produced %d actions", len(requests))
+		a = append(a, requests...)
+		// The restored actions carry the attest that caused this state to be
+		// persisted. Replaying it calls persistState before the loop below
+		// has assigned these fields, so seed them with the restored state as
+		// requestRestoredPayloads left it: otherwise the replay overwrites the
+		// snapshot with an empty one.
+		s.persistRouter = router
+		s.persistStatus = status
+		s.persistActions = a
 	}
 
 	for {
@@ -275,6 +289,51 @@ func (s *Service) mainLoop(input <-chan externalEvent, output chan<- []action, r
 		}
 	}
 	close(output)
+}
+
+// requestRestoredPayloads is called once, when mainLoop carries on from the
+// state it read back from disk.  That state has each block the node took in
+// and whether it was validated, but not the validation request, which was
+// with the cryptoVerifier, nor blockAssembler.held.  A block that was received
+// and not yet validated would otherwise never be validated after a restart,
+// and blockAssembler.pipeline refuses later copies of it.
+//
+// The restart cancelled those validations, so the state machine is told so:
+// as for any cancelled validation, the proposalStore requests the block again
+// or holds it until a period that wants it starts.  A block the validator had
+// rejected is validated once more.  A request already among the restored
+// actions is not issued twice.
+func requestRestoredPayloads(t *tracer, router *rootRouter, status player, restored []action) (player, []action) {
+	rr := router.Children[status.Round]
+	if rr == nil {
+		return status, nil
+	}
+	requested := make(map[proposalValue]bool)
+	for _, a := range restored {
+		if ca, ok := a.(cryptoAction); ok && ca.T == verifyPayload && ca.Round == status.Round {
+			requested[ca.M.UnauthenticatedProposal.value()] = true
+		}
+	}
+	// The pinned proposal-value first and the others by period, so that the
+	// requests go out in the same order after every restart.
+	store := rr.ProposalStore
+	pvs := []proposalValue{store.Pinned}
+	for _, per := range slices.Sorted(maps.Keys(store.Relevant)) {
+		pvs = append(pvs, store.Relevant[per])
+	}
+	var actions []action
+	for _, pv := range pvs {
+		ea := store.Assemblers[pv]
+		if !ea.Filled || ea.Assembled || requested[pv] {
+			continue
+		}
+		requested[pv] = true
+		e := messageEvent{T: payloadVerified, Input: message{UnauthenticatedProposal: ea.Pipeline}, Cancelled: true, Err: makeSerErrStr("validation interrupted by a restart")}
+		var as []action
+		status, as = router.submitTop(t, status, e)
+		actions = append(actions, as...)
+	}
+	return status, actions
 }
 
 // persistState encodes the existing state of the agreement service and enqueue the

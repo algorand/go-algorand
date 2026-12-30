@@ -46,7 +46,7 @@ type sigslotCommit struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
 	// Sig is a signature by the participant on the expected message.
-	Sig merklesignature.Signature `codec:"s"`
+	Sig merklesignature.Signature `codec:"s,required"`
 
 	// L is the total weight of signatures in lower-numbered slots.
 	// This is initialized once the builder has collected a sufficient
@@ -60,7 +60,7 @@ type sigslotCommit struct {
 type Reveal struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	SigSlot sigslotCommit      `codec:"s"`
+	SigSlot sigslotCommit      `codec:"s,required"`
 	Part    basics.Participant `codec:"p,required"`
 }
 

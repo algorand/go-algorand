@@ -27,6 +27,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -4695,4 +4696,44 @@ func TestLookupApplicationResourcesEmptyPageDoesNotError(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, latestRound, rnd)
 	require.Len(t, resources, 0)
+}
+
+// TestCompactDeltasAllocation checks that compacting a long range of rounds reserves memory in proportion to
+// the number of changes, not to the changes of the first round times the number of rounds.
+func TestCompactDeltasAllocation(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	const accounts = 1000
+	const rounds = 316
+	stateDeltas := make([]ledgercore.StateDelta, rounds)
+	stateDeltas[0].KvMods = make(map[string]ledgercore.KvValueDelta, accounts)
+	stateDeltas[0].Creatables = make(map[basics.CreatableIndex]ledgercore.ModifiedCreatable, accounts)
+	for i := 0; i < accounts; i++ {
+		addr := ledgertesting.RandomAddress()
+		stateDeltas[0].Accts.Upsert(addr, ledgercore.AccountData{})
+		stateDeltas[0].Accts.UpsertAssetResource(addr, basics.AssetIndex(i+1), ledgercore.AssetParamsDelta{}, ledgercore.AssetHoldingDelta{})
+		stateDeltas[0].KvMods[strconv.Itoa(i)] = ledgercore.KvValueDelta{}
+		stateDeltas[0].Creatables[basics.CreatableIndex(i+1)] = ledgercore.ModifiedCreatable{Ctype: basics.AssetCreatable, Created: true, Creator: addr}
+	}
+	accountDeltas := make([]ledgercore.AccountDeltas, rounds)
+	accountDeltas[0] = stateDeltas[0].Accts
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	outAccounts := makeCompactAccountDeltas(stateDeltas, 0, true, lruAccounts{})
+	outResources := makeCompactResourceDeltas(stateDeltas, 0, true, lruAccounts{}, lruResources{})
+	outOnlineAccounts := makeCompactOnlineAccountDeltas(accountDeltas, 0, lruOnlineAccounts{})
+	outCreatables := compactCreatableDeltas(stateDeltas)
+	runtime.ReadMemStats(&after)
+
+	require.Equal(t, accounts, outAccounts.len())
+	require.Equal(t, accounts, outResources.len())
+	require.Equal(t, accounts, outOnlineAccounts.len())
+	require.Len(t, outCreatables, accounts)
+	// the slices only need room for the entries of the single non-empty round
+	require.LessOrEqual(t, cap(outAccounts.deltas), 2*accounts)
+	require.LessOrEqual(t, cap(outResources.deltas), 2*accounts)
+	require.LessOrEqual(t, cap(outOnlineAccounts.deltas), 2*accounts)
+	// about 3 MB when sized by the changes of a single round, more than 600 MB when extrapolated from the first round
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(30_000_000))
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
@@ -28,6 +29,8 @@ func TestConsensusParams(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
 	for proto, params := range Consensus {
+		require.LessOrEqual(t, params.SigCostVersion, uint64(MaxSigCostVersion), proto)
+
 		// Our implementation of Payset.Commit() assumes that
 		// SupportSignedTxnInBlock implies not PaysetCommitUnsupported.
 		if params.SupportSignedTxnInBlock && params.PaysetCommit == PaysetCommitUnsupported {
@@ -57,6 +60,11 @@ func TestConsensusParams(t *testing.T) {
 		if params.MaxAbsoluteLogicSigProgramSize < params.LogicSigMaxSize {
 			t.Errorf("Protocol %s: MaxAbsoluteLogicSigProgramSize is smaller than LogicSigMaxSize", proto)
 		}
+		if params.RequireLogicSigArgAccess {
+			require.True(t, params.TxnSizePricingEnabled(), "Protocol %s: priced LogicSig args require transaction size pricing", proto)
+		}
+
+		require.GreaterOrEqual(t, params.MaxAbsoluteLogicSigArgsSize, params.LogicSigMaxSize, "Protocol %s", proto)
 	}
 }
 
@@ -205,4 +213,30 @@ func TestConsensusStateProofParams(t *testing.T) {
 				"Validity period divided by StateProofInterval should allow for no more than %d generated keys", 1<<16)
 		}
 	}
+}
+
+// TestConsensusMaxAppKeyLen checks that MaxAppKeyLen does not decrease. Every
+// box opcode, box_del included, rejects a name longer than MaxAppKeyLen, so a
+// lower limit would leave existing boxes with longer names unreachable and
+// their minimum balance locked.
+func TestConsensusMaxAppKeyLen(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// The value set in v24, the first version with applications.
+	const minMaxAppKeyLen = 64
+
+	for proto, params := range Consensus {
+		if params.Application {
+			require.GreaterOrEqual(t, params.MaxAppKeyLen, minMaxAppKeyLen, "Protocol %s", proto)
+		}
+		for next := range params.ApprovedUpgrades {
+			require.Contains(t, Consensus, next, "Protocol %s: unknown upgrade %s", proto, next)
+			require.GreaterOrEqual(t, Consensus[next].MaxAppKeyLen, params.MaxAppKeyLen,
+				"Protocol %s: upgrade to %s decreases MaxAppKeyLen", proto, next)
+		}
+	}
+
+	// ConsensusFuture is not in the ApprovedUpgrades of any version.
+	require.GreaterOrEqual(t, Consensus[protocol.ConsensusFuture].MaxAppKeyLen,
+		Consensus[protocol.ConsensusCurrentVersion].MaxAppKeyLen)
 }

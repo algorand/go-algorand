@@ -347,7 +347,7 @@ type Local struct {
 	// ConnectionsRateLimitingCount is being used along with ConnectionsRateLimitingWindowSeconds to determine if
 	// a connection request should be accepted or not. The gossip network examines all the incoming requests in the past
 	// ConnectionsRateLimitingWindowSeconds seconds that share the same origin. If the total count exceed the ConnectionsRateLimitingCount
-	// value, the connection is refused.
+	// value, the connection is refused. It also limits the number of connections a single origin may hold open.
 	ConnectionsRateLimitingCount uint `version[4]:"60"`
 
 	// EnableRequestLogger enabled the logging of the incoming requests to the telemetry server.

@@ -1982,3 +1982,244 @@ func TestRecomputeReplayNeedsVerify(t *testing.T) {
 		})
 	}
 }
+
+// blockAddingTracer adds an empty block to the ledger, without notifying the
+// pool, right before the block evaluator runs its addAt-th transaction group.
+type blockAddingTracer struct {
+	logic.NullEvalTracer
+	t      *testing.T
+	ledger *ledger.Ledger
+	addAt  int
+	groups int
+}
+
+func (b *blockAddingTracer) BeforeTxnGroup(ep *logic.EvalParams) {
+	b.groups++
+	if b.groups != b.addAt {
+		return
+	}
+	ufblk, err := newBlockEvaluator(b.t, b.ledger).GenerateBlock(nil)
+	require.NoError(b.t, err)
+	vb := ledgercore.MakeValidatedBlock(ufblk.UnfinishedBlock(), ufblk.UnfinishedDeltas())
+	require.NoError(b.t, b.ledger.AddValidatedBlock(vb, agreement.Certificate{}))
+}
+
+// TestRecomputeBlockEvaluatorOvertaken checks that recomputeBlockEvaluator stops
+// evaluating once the ledger has a block for the round being evaluated, keeps
+// the groups it did not reach pending and in order, and evaluates them in the
+// recompute for that block.
+func TestRecomputeBlockEvaluatorOvertaken(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	const numOfAccounts = 10
+	const addAt = 3
+	secrets, addresses := generateAccounts(numOfAccounts)
+
+	mockLedger := makeMockLedger(t, initAccFixed(addresses, 1<<32))
+	cfg := config.GetDefaultLocal()
+	transactionPool := MakeTransactionPool(mockLedger, cfg, logging.Base(), nil)
+
+	// Only evaluators created by later recomputes use the tracer, so the
+	// admission below does not count towards tracer.groups.
+	tracer := &blockAddingTracer{t: t, ledger: mockLedger, addAt: addAt}
+	transactionPool.evalTracer = tracer
+
+	var txids []transactions.Txid
+	var stxns []transactions.SignedTxn
+	for i, sender := range addresses {
+		tx := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender:      sender,
+				Fee:         basics.MicroAlgos{Raw: proto.MinTxnFee},
+				FirstValid:  0,
+				LastValid:   basics.Round(proto.MaxTxnLife),
+				GenesisHash: mockLedger.GenesisHash(),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{
+				Receiver: addresses[(i+1)%numOfAccounts],
+				Amount:   basics.MicroAlgos{Raw: 1},
+			},
+		}
+		signedTx := tx.Sign(secrets[i])
+		require.NoError(t, transactionPool.rememberOne(signedTx))
+		txids = append(txids, signedTx.ID())
+		stxns = append(stxns, signedTx)
+	}
+	require.Len(t, transactionPool.PendingTxGroups(), numOfAccounts)
+
+	// Block 1 starts a recompute for round 2. Before the third group is
+	// evaluated the tracer adds block 2 to the ledger, so that group is the
+	// last one evaluated.
+	commitTxns(t, mockLedger, transactionPool)
+	require.Equal(t, basics.Round(2), mockLedger.Latest())
+	require.Equal(t, addAt, tracer.groups)
+
+	// Nothing was dropped, and the order is unchanged.
+	pending := transactionPool.PendingTxGroups()
+	require.Len(t, pending, numOfAccounts)
+	for i, txgroup := range pending {
+		require.Equal(t, txids[i], txgroup[0].ID())
+	}
+
+	// A group that was not evaluated is not in pendingBlockEvaluator, but
+	// submitting it again is still rejected as a duplicate.
+	for _, i := range []int{0, numOfAccounts - 1} {
+		dup := []transactions.SignedTxn{stxns[i]}
+		var tile *ledgercore.TransactionInLedgerError
+		require.ErrorAs(t, transactionPool.Test(dup), &tile)
+		require.ErrorAs(t, transactionPool.Remember(dup), &tile)
+	}
+	require.Len(t, transactionPool.PendingTxGroups(), numOfAccounts)
+
+	// A group that becomes pending, unevaluated, while Remember waits for
+	// OnNewBlock is rejected as well. Remember releases pool.mu while it waits
+	// (pendingBlockEvaluator is for round 2, which the ledger already has), and
+	// the group is made pending directly meanwhile. If Remember has not started
+	// waiting by then, its first duplicate check rejects the group instead.
+	late := transactions.Transaction{
+		Type: protocol.PaymentTx,
+		Header: transactions.Header{
+			Sender:      addresses[0],
+			Fee:         basics.MicroAlgos{Raw: proto.MinTxnFee},
+			FirstValid:  0,
+			LastValid:   basics.Round(proto.MaxTxnLife),
+			GenesisHash: mockLedger.GenesisHash(),
+		},
+		PaymentTxnFields: transactions.PaymentTxnFields{
+			Receiver: addresses[1],
+			Amount:   basics.MicroAlgos{Raw: 2},
+		},
+	}
+	lateTx := late.Sign(secrets[0])
+	rememberErr := make(chan error)
+	go func() {
+		rememberErr <- transactionPool.Remember([]transactions.SignedTxn{lateTx})
+	}()
+	time.Sleep(timeoutOnNewBlock / 10)
+	transactionPool.mu.Lock()
+	transactionPool.pendingMu.Lock()
+	transactionPool.pendingTxGroups = append(transactionPool.pendingTxGroups, []transactions.SignedTxn{lateTx})
+	transactionPool.pendingTxids[lateTx.ID()] = lateTx
+	transactionPool.pendingMu.Unlock()
+	transactionPool.mu.Unlock()
+	var tile *ledgercore.TransactionInLedgerError
+	require.ErrorAs(t, <-rememberErr, &tile)
+	require.Len(t, transactionPool.PendingTxGroups(), numOfAccounts+1)
+
+	// The recompute for block 2 evaluates every group for round 3.
+	blk, err := mockLedger.Block(2)
+	require.NoError(t, err)
+	transactionPool.OnNewBlock(blk, ledgercore.StateDelta{})
+	require.Equal(t, addAt+numOfAccounts+1, tracer.groups)
+
+	ub, err := transactionPool.AssembleBlock(3, time.Now().Add(cfg.ProposalAssemblyTime))
+	require.NoError(t, err)
+	require.Len(t, ub.UnfinishedBlock().Payset, numOfAccounts+1)
+}
+
+// TestAppCallPoolReserve checks that checkPendingQueueSize keeps one in
+// appCallReservedPoolPart of the pool for the groups without an application
+// call: with the rest in use, it refuses an application call and still admits
+// a payment.
+func TestAppCallPoolReserve(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	const poolSize = 10
+	const appCallLimit = poolSize - poolSize/appCallReservedPoolPart
+	secrets, addresses := generateAccounts(poolSize + 1)
+	mockLedger := makeMockLedger(t, initAccFixed(addresses, 1<<32))
+	cfg := config.GetDefaultLocal()
+	cfg.TxPoolSize = poolSize
+	transactionPool := MakeTransactionPool(mockLedger, cfg, logging.Base(), nil)
+
+	payment := func(i int) []transactions.SignedTxn {
+		tx := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender:      addresses[i],
+				Fee:         basics.MicroAlgos{Raw: proto.MinTxnFee},
+				LastValid:   basics.Round(proto.MaxTxnLife),
+				GenesisHash: mockLedger.GenesisHash(),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{
+				Receiver: addresses[0],
+				Amount:   basics.MicroAlgos{Raw: 1},
+			},
+		}
+		return []transactions.SignedTxn{tx.Sign(secrets[i])}
+	}
+	for i := 0; i < appCallLimit; i++ {
+		require.NoError(t, transactionPool.Remember(payment(i)))
+	}
+
+	// The check comes before anything else, so the call needs no fields.
+	appCall := []transactions.SignedTxn{{Txn: transactions.Transaction{Type: protocol.ApplicationCallTx}}}
+	require.ErrorIs(t, transactionPool.Test(appCall), ErrPendingQueueReachedMaxCap)
+	require.ErrorIs(t, transactionPool.Remember(appCall), ErrPendingQueueReachedMaxCap)
+
+	// The last slot goes to a payment, and then the pool is full for it too.
+	require.NoError(t, transactionPool.Test(payment(appCallLimit)))
+	require.NoError(t, transactionPool.Remember(payment(appCallLimit)))
+	require.ErrorIs(t, transactionPool.Remember(payment(appCallLimit+1)), ErrPendingQueueReachedMaxCap)
+}
+
+// TestRecomputeDeferredVerifiedAfterHeaderChange checks that a group deferred
+// by a replay that had to verify pending groups again, because the header
+// changed, is verified when a later replay evaluates it, even if the header
+// does not change again before that replay.
+func TestRecomputeDeferredVerifiedAfterHeaderChange(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	secrets, addresses := generateAccounts(3)
+	mockLedger := makeMockLedger(t, initAccFixed(addresses, 1<<32))
+	t.Cleanup(mockLedger.Close)
+	transactionPool := MakeTransactionPool(mockLedger, config.GetDefaultLocal(), logging.Base(), nil)
+
+	var pending [][]transactions.SignedTxn
+	for i := range 2 {
+		tx := transactions.Transaction{
+			Type: protocol.PaymentTx,
+			Header: transactions.Header{
+				Sender:      addresses[i],
+				Fee:         basics.MicroAlgos{Raw: proto.MinTxnFee},
+				LastValid:   basics.Round(proto.MaxTxnLife),
+				GenesisHash: mockLedger.GenesisHash(),
+			},
+			PaymentTxnFields: transactions.PaymentTxnFields{
+				Receiver: addresses[2],
+				Amount:   basics.MicroAlgos{Raw: 1},
+			},
+		}
+		signedTx := tx.Sign(secrets[i])
+		require.NoError(t, transactionPool.rememberOne(signedTx))
+		pending = append(pending, []transactions.SignedTxn{signedTx})
+	}
+
+	// The header changes, so this replay must verify the pending groups again,
+	// but a spent time budget defers all of them without evaluating them.
+	budget := transactionPool.reevalTimeBudget
+	transactionPool.reevalTimeBudget = -1
+	transactionPool.pendingBlockHeader.CurrentProtocol = "test-other-protocol"
+	callsBefore := transactionPool.verifyForPendingBlockCalls
+	transactionPool.recomputeBlockEvaluator(nil, 0, false)
+	require.True(t, transactionPool.replayNeedsVerify)
+	require.Zero(t, transactionPool.verifyForPendingBlockCalls-callsBefore)
+	require.Equal(t, pending, transactionPool.PendingTxGroups())
+
+	// The next replay has the same header, and evaluates both groups: neither
+	// has been verified under it yet.
+	transactionPool.reevalTimeBudget = budget
+	callsBefore = transactionPool.verifyForPendingBlockCalls
+	transactionPool.recomputeBlockEvaluator(nil, 0, false)
+	require.Equal(t, 2, transactionPool.verifyForPendingBlockCalls-callsBefore)
+	require.Equal(t, pending, transactionPool.PendingTxGroups())
+
+	// Once they have been verified under it, a replay with the same header skips it.
+	callsBefore = transactionPool.verifyForPendingBlockCalls
+	transactionPool.recomputeBlockEvaluator(nil, 0, false)
+	require.Zero(t, transactionPool.verifyForPendingBlockCalls-callsBefore)
+}

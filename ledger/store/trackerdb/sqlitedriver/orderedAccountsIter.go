@@ -187,6 +187,10 @@ func (iterator *orderedAccountsIter) Next(ctx context.Context) (acct []trackerdb
 			err = errors.New("resource table entries exceed the ones specified in the accountbase table")
 			return
 		}
+		if err = iterator.resourcesRows.Err(); err != nil {
+			iterator.Close(ctx)
+			return
+		}
 
 		processedRecords = count
 		iterator.accountBaseRows.Close()
@@ -237,6 +241,10 @@ func (iterator *orderedAccountsIter) Next(ctx context.Context) (acct []trackerdb
 				// we're done with this iteration.
 				return
 			}
+		}
+		if err = iterator.hashesRows.Err(); err != nil {
+			iterator.Close(ctx)
+			return
 		}
 		acct = acct[:acctIdx]
 		iterator.step = oaiStepShutdown
@@ -302,6 +310,9 @@ func processAllBaseAccountRecords(
 			pendingBase = pendingBaseRow{}
 		} else {
 			if !baseRows.Next() {
+				if err = baseRows.Err(); err != nil {
+					return 0, pendingBaseRow{}, pendingResourceRow{}, err
+				}
 				break
 			}
 
@@ -393,6 +404,9 @@ func processAllResources(
 			pr = pendingResourceRow{}
 		} else {
 			if !resRows.Next() {
+				if err = resRows.Err(); err != nil {
+					return pendingResourceRow{}, count, err
+				}
 				err = callback(addr, 0, nil, nil, false)
 				if err != nil {
 					return pendingResourceRow{}, count, err

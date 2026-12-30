@@ -804,3 +804,64 @@ func TestDemuxTokenizerRejectsStepAboveDown(t *testing.T) {
 		})
 	}
 }
+
+// gatedProposalNetwork is a tokenizerTestNetwork whose NextProposal, once its
+// ctx is done, closes cancelled and then does not return until gate is closed.
+type gatedProposalNetwork struct {
+	tokenizerTestNetwork
+	cancelled chan struct{}
+	gate      chan struct{}
+}
+
+func (n *gatedProposalNetwork) NextProposal(ctx context.Context) (Message, bool) {
+	<-ctx.Done()
+	close(n.cancelled)
+	<-n.gate
+	return Message{}, false
+}
+
+// TestDemuxQuitWaitsForTokenizers checks that demux.quit, which Service.Shutdown
+// waits for, does not return while a tokenizeMessages goroutine is still
+// running after its context is cancelled.
+func TestDemuxQuitWaitsForTokenizers(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	net := &gatedProposalNetwork{cancelled: make(chan struct{}), gate: make(chan struct{})}
+	voteVerifier := MakeAsyncVoteVerifier(nil)
+	defer voteVerifier.Quit()
+	d := makeDemux(demuxParams{net: net, ledger: &demuxTester{T: t}, voteVerifier: voteVerifier, log: logging.TestingLog(t)})
+
+	quitDone := make(chan struct{})
+	go func() {
+		d.quit()
+		close(quitDone)
+	}()
+
+	// quit has cancelled the tokenizers, and the proposal tokenizer is now
+	// held inside NextProposal until the gate opens.
+	select {
+	case <-net.cancelled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("quit did not cancel the proposal tokenizer")
+	}
+	select {
+	case <-quitDone:
+		t.Fatal("quit returned while the proposal tokenizer was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(net.gate)
+	select {
+	case <-quitDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("quit did not return after the proposal tokenizer exited")
+	}
+	// The tokenizer closes rawProposals before it is counted as done, so the
+	// channel must already be closed once quit has returned.
+	select {
+	case _, ok := <-d.rawProposals:
+		require.False(t, ok, "rawProposals delivered a message")
+	default:
+		t.Fatal("rawProposals is still open after quit returned")
+	}
+}

@@ -18,7 +18,9 @@ package network
 
 import (
 	"bytes"
+	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -314,4 +316,128 @@ func TestGetForwardedConnectionAddress(t *testing.T) {
 	require.Equal(t, "234.234.234.234", ip.String())
 	msgs = bufNewLogger.String()
 	require.Empty(t, msgs)
+}
+
+// TestRequestTrackerOpenConnections checks that Accept counts a host's open connections
+// against ConnectionsRateLimitingCount until they are closed.
+func TestRequestTrackerOpenConnections(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	const host = "127.0.0.1"
+	for _, tc := range []struct {
+		name                  string
+		useXForwardedForField string
+		limited               bool
+	}{
+		{name: "direct", limited: true},
+		// the connecting host is a proxy
+		{name: "proxy", useXForwardedForField: "X-Forwarded-For"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testConfig := defaultConfig
+			testConfig.ConnectionsRateLimitingCount = 3
+			testConfig.ConnectionsRateLimitingWindowSeconds = 1
+			testConfig.DisableLocalhostConnectionRateLimit = false
+			testConfig.UseXForwardedForAddressField = tc.useXForwardedForField
+			rt := makeRequestsTracker(nil, logging.TestingLog(t), testConfig)
+
+			tcpListener, err := net.Listen("tcp", host+":0")
+			require.NoError(t, err)
+			listener := rt.Listener(tcpListener)
+			defer listener.Close()
+			accepted := make(chan net.Conn, 10)
+			go func() {
+				for {
+					conn, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					accepted <- conn
+				}
+			}()
+
+			dial := func() net.Conn {
+				conn, err := net.Dial("tcp", tcpListener.Addr().String())
+				require.NoError(t, err)
+				t.Cleanup(func() { conn.Close() })
+				return conn
+			}
+			accept := func() net.Conn {
+				select {
+				case conn := <-accepted:
+					return conn
+				case <-time.After(5 * time.Second):
+					require.Fail(t, "connection was not accepted")
+					return nil
+				}
+			}
+			requireTracked := func(open uint, accepted int) {
+				rt.hostRequestsMu.Lock()
+				defer rt.hostRequestsMu.Unlock()
+				expected := map[string]uint{}
+				if open > 0 {
+					expected[host] = open
+				}
+				require.Equal(t, expected, rt.openConnections)
+				require.Len(t, rt.acceptedConnections, accepted)
+			}
+
+			var serverConns []net.Conn
+			for range testConfig.ConnectionsRateLimitingCount {
+				dial()
+				serverConns = append(serverConns, accept())
+			}
+			requireTracked(3, 3)
+
+			// Forget the connection attempts, as if ConnectionsRateLimitingWindowSeconds had passed.
+			rt.hostRequestsMu.Lock()
+			rt.hostRequests = make(hostsIncomingMap)
+			rt.hostRequestsMu.Unlock()
+
+			fourth := dial()
+			if !tc.limited {
+				serverConns = append(serverConns, accept())
+				requireTracked(4, 4)
+				return
+			}
+			// sendBlockedConnectionResponse answers once it has read the request to its end
+			require.NoError(t, fourth.(*net.TCPConn).CloseWrite())
+			require.NoError(t, fourth.SetReadDeadline(time.Now().Add(5*time.Second)))
+			response, err := io.ReadAll(fourth)
+			require.NoError(t, err)
+			require.Contains(t, string(response), "HTTP/1.1 429 Too Many Requests")
+			requireTracked(3, 3)
+
+			// Closing a connection that never sent a request removes it from both maps, once.
+			require.NoError(t, serverConns[0].Close())
+			requireTracked(2, 2)
+			require.ErrorIs(t, serverConns[0].Close(), net.ErrClosed)
+			requireTracked(2, 2)
+
+			dial()
+			serverConns = append(serverConns, accept())
+			requireTracked(3, 3)
+
+			for _, conn := range serverConns[1:] {
+				require.NoError(t, conn.Close())
+			}
+			requireTracked(0, 0)
+		})
+	}
+}
+
+// TestPruneAcceptedConnections checks that pruneAcceptedConnections removes the connections
+// accepted before the given time and keeps the later ones.
+func TestPruneAcceptedConnections(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	rt := makeRequestsTracker(nil, logging.TestingLog(t), defaultConfig)
+	now := time.Now()
+	staleAddr, freshAddr := &net.TCPAddr{Port: 1}, &net.TCPAddr{Port: 2}
+	fresh := makeTrackerRequest("1.2.3.4:2", "", "", now)
+	rt.acceptedConnections[staleAddr] = makeTrackerRequest("1.2.3.4:1", "", "", now.Add(-2*maxHeaderReadTimeout))
+	rt.acceptedConnections[freshAddr] = fresh
+
+	rt.pruneAcceptedConnections(now.Add(-maxHeaderReadTimeout))
+	require.Equal(t, map[net.Addr]*TrackerRequest{freshAddr: fresh}, rt.acceptedConnections)
 }
