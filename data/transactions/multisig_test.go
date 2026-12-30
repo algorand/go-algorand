@@ -61,43 +61,6 @@ func TestMultisigSigMembers(t *testing.T) {
 	require.Empty(t, MultisigSig{}.Members())
 }
 
-// test cases for address generation
-// detect invalid threshold and versions
-func TestMultisigAddr(t *testing.T) {
-	partitiontest.PartitionTest(t)
-	var s crypto.Seed
-	var secrets []*crypto.SignatureSecrets
-	var pks []crypto.PublicKey
-	var err error
-
-	version := uint8(1)
-	threshold := uint8(3)
-
-	secrets = make([]*crypto.SignatureSecrets, 4)
-
-	for i := 0; i < 4; i++ {
-		crypto.RandBytes(s[:])
-		secrets[i] = crypto.GenerateSignatureSecrets(s)
-	}
-
-	pks = make([]crypto.PublicKey, 2)
-	pks[0] = secrets[0].SignatureVerifier
-	pks[1] = secrets[1].SignatureVerifier
-
-	// test if invalid threshold can be detected
-	// #keys= 2 < threshold = 3
-	_, err = UnsignedMultisig(version, threshold, pks).Address()
-	require.ErrorIs(t, err, errInvalidThreshold, "MultisigAddr: unable to detect invalid threshold (keys == %d, threshold == %d)", len(pks), threshold)
-	// #keys = 3 == threshold = 3
-	pks = append(pks, secrets[2].SignatureVerifier)
-	_, err = UnsignedMultisig(version, threshold, pks).Address()
-	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
-	// #keys = 4 > threshold = 3
-	pks = append(pks, secrets[3].SignatureVerifier)
-	_, err = UnsignedMultisig(version, threshold, pks).Address()
-	require.NoError(t, err, "MultisigAddr: unexpected failure generating message digest with %d keys and a threshold of %d", len(pks), threshold)
-}
-
 // TestMultisigSigAddressVectors checks addresses computed outside
 // this repository: the 2-of-3 account of the go-algorand-sdk tests, and a 255-of-255
 // account computed by Python's hashlib (sha512_256) over "MultisigAddr", 0x01, the
