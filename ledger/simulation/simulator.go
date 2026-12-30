@@ -197,7 +197,7 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 		message = logic.SKsigDelegatedProgram{Addr: root, Program: txn.Lsig.Logic}
 		kind = "signature delegation"
 	}
-	planned, err := sig.CheckHybridPlan(proto, message)
+	planned, err := checkPlannedSlots(proto, sig, message)
 	if err != nil {
 		// Match the prefix that the group verifier uses for a complete proof.
 		return basics.Address{}, fmt.Errorf("salted-key %s validation failed: %w", kind, err)
@@ -206,6 +206,55 @@ func checkHybridPlan(proto config.ConsensusParams, txn *transactions.SignedTxn) 
 		return basics.Address{}, nil
 	}
 	return root, nil
+}
+
+// checkPlannedSlots reports whether an hs proof selects a member without its
+// signature. It checks everything else in such a plan. A complete proof is
+// left to the group verifier.
+func checkPlannedSlots(proto config.ConsensusParams, sig transactions.SaltedKeySig, message crypto.Hashable) (planned bool, err error) {
+	if err = sig.ValidateScheme(proto); err != nil {
+		return false, err
+	}
+	policy, err := transactions.DecodeHybridPolicy(sig.PublicKey)
+	if err != nil {
+		return false, err
+	}
+	if len(sig.Signature) == 0 {
+		return false, errors.New("empty hs proof: it must list the selected signers")
+	}
+	slots, err := transactions.DecodeHybridProof(sig.Signature, len(policy.Members))
+	if err != nil {
+		return false, err
+	}
+	schemes := make([]protocol.SigScheme, len(slots))
+	for i, slot := range slots {
+		schemes[i] = slot.Scheme
+		if !slot.Blank() && len(slot.Signature) == 0 {
+			planned = true
+		}
+	}
+	if !planned {
+		return false, nil
+	}
+	// The quote checks the weight, the size and the member schemes.
+	if _, err = transactions.HybridPlanCost(proto, sig.PublicKey, schemes); err != nil {
+		return false, err
+	}
+	for i, slot := range slots {
+		if slot.Blank() {
+			continue
+		}
+		member := policy.Members[i].Address
+		if len(slot.Signature) == 0 {
+			err = slot.ValidateEnvelope(proto, member)
+		} else {
+			err = slot.Verify(proto, message, member)
+		}
+		if err != nil {
+			return false, fmt.Errorf("hs slot %d: %w", i, err)
+		}
+	}
+	return true, nil
 }
 
 func txnNeedsSyntheticSignature(txn transactions.SignedTxn) bool {

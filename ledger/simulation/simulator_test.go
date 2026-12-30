@@ -111,6 +111,96 @@ func TestCheckHybridPlan(t *testing.T) {
 	}
 }
 
+func TestCheckPlannedSlots(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	proto := config.Consensus[protocol.ConsensusFuture]
+	txn := transactions.Transaction{Type: protocol.PaymentTx}
+	slot := func(k basics_testing.SaltedKeySigTestAccount, message crypto.Hashable) transactions.SaltedKeySig {
+		s := transactions.SaltedKeySig{Scheme: k.Scheme, Salt: k.Salt, PublicKey: k.PublicKey}
+		if message != nil {
+			var err error
+			s.Signature, err = k.Signer.Sign(message)
+			require.NoError(t, err)
+		}
+		return s
+	}
+	// These seeds give a < b < c in raw address order.
+	a := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeEd25519)
+	b := basics_testing.MakeSaltedKeySigTestAccount(t, 2, protocol.SigSchemeFalcon1024)
+	c := basics_testing.MakeSaltedKeySigTestAccount(t, 1, protocol.SigSchemeEd25519)
+	pk, err := transactions.HybridPolicy{Threshold: 2, Members: []transactions.HybridMember{
+		{Address: a.Address}, {Address: b.Address, ExtraWeight: 1}, {Address: c.Address},
+	}}.Encode()
+	require.NoError(t, err)
+	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, PublicKey: pk}
+	proof := func(slots ...transactions.SaltedKeySig) transactions.SaltedKeySig {
+		p := hs
+		var err error
+		p.Signature, err = transactions.EncodeHybridProof(slots)
+		require.NoError(t, err)
+		return p
+	}
+	blank := transactions.SaltedKeySig{}
+	other := transactions.Transaction{Type: protocol.PaymentTx, Header: transactions.Header{FirstValid: 1}}
+
+	for _, plan := range []transactions.SaltedKeySig{
+		proof(slot(a, nil), blank, slot(c, nil)),
+		proof(slot(a, txn), blank, slot(c, nil)),
+		proof(blank, slot(b, nil), blank),
+		proof(slot(a, txn), slot(b, txn), slot(c, nil)),
+	} {
+		planned, err := checkPlannedSlots(proto, plan, txn)
+		require.NoError(t, err)
+		require.True(t, planned)
+		require.ErrorContains(t, plan.Verify(proto, txn, plan.Address()), "signature is empty")
+	}
+	// The group verifier decides on complete proofs, valid or not.
+	for _, complete := range []transactions.SaltedKeySig{
+		proof(slot(a, txn), blank, slot(c, txn)),
+		proof(slot(a, other), blank, blank),
+	} {
+		planned, err := checkPlannedSlots(proto, complete, txn)
+		require.NoError(t, err)
+		require.False(t, planned)
+	}
+
+	small := proto
+	small.MaxHybridBytes = 300
+	noncanonical := proof(slot(a, nil), blank, slot(c, nil))
+	noncanonical.Signature = append([]byte{0xdc, 0, 3}, noncanonical.Signature[1:]...)
+	wrongSalt := slot(c, nil)
+	wrongSalt.Salt++
+	for _, test := range []struct {
+		proto config.ConsensusParams
+		plan  transactions.SaltedKeySig
+		want  string
+	}{
+		{config.Consensus[protocol.ConsensusV43], hs, "not enabled"},
+		{small, proof(slot(a, nil), blank, slot(c, nil)), "logical bytes"},
+		{proto, transactions.SaltedKeySig{Scheme: hs.Scheme}, "invalid hs policy"},
+		{proto, hs, "empty hs proof"},
+		{proto, proof(slot(a, nil), blank), "proof count"},
+		{proto, noncanonical, "noncanonical hs proof"},
+		{proto, proof(blank, blank, slot(c, nil)), "threshold"},
+		{proto, proof(slot(a, other), blank, slot(c, nil)), "hs slot 0"},
+		{proto, proof(blank, slot(b, other), slot(c, nil)), "hs slot 1"},
+		// The unsigned Falcon alone meets the threshold. Surplus slots are still checked.
+		{proto, proof(blank, slot(b, nil), slot(c, other)), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), wrongSalt), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), slot(a, nil)), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), transactions.SaltedKeySig{Salt: 1}), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), transactions.SaltedKeySig{Scheme: c.Scheme}), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid}), "hs slot 2"},
+		{proto, proof(blank, slot(b, nil), transactions.SaltedKeySig{Scheme: protocol.SigSchemeLogicSig}), "hs slot 2"},
+	} {
+		planned, err := checkPlannedSlots(test.proto, test.plan, txn)
+		require.ErrorContains(t, err, test.want)
+		require.False(t, planned)
+	}
+}
+
 func TestTxnNeedsSyntheticSignatureLogicSigContent(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
