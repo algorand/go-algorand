@@ -137,19 +137,21 @@ func TestHybridFees(t *testing.T) {
 		require.Contains(t, result.FailureMessage, "fees is less than")
 		require.Equal(t, basics.Micros(1_206_400), result.GroupUsage)
 
+		// Usage still reports the price of a decodable proof below the threshold.
 		for _, invalid := range []struct {
 			proof transactions.SaltedKeySig
+			usage basics.Micros
 			want  string
 		}{
-			{transactions.SaltedKeySig{Scheme: hs.Scheme}, "invalid hs policy"},
-			{hs, "validation failed: empty hs proof"},
-			{sign(msg, 1, 1), "validation failed: hs weight 1 below threshold 2"},
+			{transactions.SaltedKeySig{Scheme: hs.Scheme}, 1e6, "invalid hs policy"},
+			{hs, 1e6, "validation failed: empty hs proof"},
+			{sign(msg, 1, 1), 1_015_000, "validation failed: hs weight 1 below threshold 2"},
 		} {
 			*proof = invalid.proof
 			result = simulate(true, stxn)
 			require.Contains(t, result.FailureMessage, invalid.want)
 			require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
-			require.Equal(t, basics.Micros(1e6), result.GroupUsage)
+			require.Equal(t, invalid.usage, result.GroupUsage)
 			require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
 			require.Zero(t, result.Txns[0].LogicSigBudgetConsumed)
 		}

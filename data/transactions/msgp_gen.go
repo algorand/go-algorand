@@ -2575,6 +2575,13 @@ func (z *HybridMember) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState)
 			}
 		}
 	}
+	if (*z).Address.MsgIsZero() {
+		err = errors.New("missing required field: a")
+		if err != nil {
+			err = msgp.WrapError(err)
+			return
+		}
+	}
 	o = bts
 	return
 }
@@ -2759,6 +2766,13 @@ func (z *HybridPolicy) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState)
 							err = msgp.WrapError(err, "Members", zb0001)
 							return
 						}
+					}
+				}
+				if (*z).Members[zb0001].Address.MsgIsZero() {
+					err = errors.New("missing required field: a")
+					if err != nil {
+						err = msgp.WrapError(err, "Members", zb0001)
+						return
 					}
 				}
 			}
