@@ -171,18 +171,11 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
-	if err := p.checkAuthorizer(authorizer); err != nil {
-		return nil, err
+	if derived := p.Address(); derived != authorizer {
+		return nil, fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derived, authorizer)
 	}
 
 	return scheme.verifier, nil
-}
-
-func (p SaltedKeySig) checkAuthorizer(authorizer basics.Address) error {
-	if derived := p.Address(); derived != authorizer {
-		return fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derived, authorizer)
-	}
-	return nil
 }
 
 // ValidateEnvelope validates the stateless consensus-relevant salted-key signature
@@ -204,12 +197,12 @@ func (p SaltedKeySig) Verify(proto config.ConsensusParams, message crypto.Hashab
 // With a nil batch it verifies every signature inline. On error the caller
 // must discard any signatures enqueued for the failed group.
 func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	if p.Scheme == protocol.SigSchemeHybrid {
-		return p.verifyHybrid(proto, message, authorizer, batch)
-	}
 	verifier, err := p.validateEnvelope(proto, authorizer)
 	if err != nil {
 		return err
+	}
+	if p.Scheme == protocol.SigSchemeHybrid {
+		return p.verifyHybrid(proto, message, batch)
 	}
 	if verifier == nil {
 		return errLogicSigNotEvaluated
@@ -217,10 +210,6 @@ func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Has
 	if len(p.Signature) == 0 {
 		return errSaltedKeySigEmpty
 	}
-	return p.verifySignature(verifier, message, batch)
-}
-
-func (p SaltedKeySig) verifySignature(verifier crypto.SigSchemeVerifier, message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	if preparer, ok := verifier.(crypto.SigSchemeBatchPreparer); ok && batch != nil {
 		return preparer.BatchPrep(message, p.PublicKey, p.Signature, batch)
 	}

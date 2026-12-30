@@ -200,46 +200,25 @@ func decodeHybridSlots(sig []byte) ([]SaltedKeySig, error) {
 	return slots, nil
 }
 
-// Reject a disabled scheme or an oversized policy before decoding it.
-func checkHybridPolicy(proto config.ConsensusParams, pk []byte) (HybridPolicy, error) {
-	if !SigSchemeEnabled(proto, protocol.SigSchemeHybrid) {
-		return HybridPolicy{}, ErrSigSchemeNotEnabled
-	}
-	if len(pk) > proto.MaxHybridBytes {
-		return HybridPolicy{}, fmt.Errorf("hs policy exceeds %d logical bytes", proto.MaxHybridBytes)
-	}
-	return DecodeHybridPolicy(pk)
-}
-
 // HybridPlanCost quotes a signing set for an encoded policy.
 // Each position names the intended scheme or is zero for an unselected member.
 // Only a proof can establish the address bindings.
 func HybridPlanCost(proto config.ConsensusParams, pk []byte, schemes []protocol.SigScheme) (SigCost, error) {
-	policy, err := checkHybridPolicy(proto, pk)
+	if !SigSchemeEnabled(proto, protocol.SigSchemeHybrid) {
+		return SigCost{}, ErrSigSchemeNotEnabled
+	}
+	if len(pk) > proto.MaxHybridBytes {
+		return SigCost{}, fmt.Errorf("hs policy exceeds %d logical bytes", proto.MaxHybridBytes)
+	}
+	policy, err := DecodeHybridPolicy(pk)
 	if err != nil {
 		return SigCost{}, err
 	}
 	if n := len(policy.Members); len(schemes) != n {
 		return SigCost{}, fmt.Errorf("invalid hs plan count %d for %d members", len(schemes), n)
 	}
-	return policy.cost(proto, len(pk), schemes)
-}
 
-// hybridCost prices the policy bytes and the selected members' schemes. It
-// checks nothing: verifyHybrid rejects any proof that this prices wrongly.
-func hybridCost(proto config.ConsensusParams, policyLen int, slots []SaltedKeySig) SigCost {
-	cost := SigCost{Bytes: policyLen}
-	for _, slot := range slots {
-		if leaf, ok := SigSchemeCost(proto, slot.Scheme); ok {
-			cost = cost.Add(leaf)
-		}
-	}
-	return cost
-}
-
-// cost requires a checked policy and one scheme per member.
-func (p HybridPolicy) cost(proto config.ConsensusParams, policyLen int, schemes []protocol.SigScheme) (SigCost, error) {
-	cost := SigCost{Bytes: policyLen}
+	cost := SigCost{Bytes: len(pk)}
 	var weight uint64
 	for i, tag := range schemes {
 		if tag == (protocol.SigScheme{}) {
@@ -256,20 +235,28 @@ func (p HybridPolicy) cost(proto config.ConsensusParams, policyLen int, schemes 
 			return SigCost{}, fmt.Errorf("hs slot %d exceeds %d logical bytes", i, proto.MaxHybridBytes)
 		}
 		cost = cost.Add(leaf)
-		weight = p.Members[i].addWeightTo(weight)
+		weight = policy.Members[i].addWeightTo(weight)
 	}
-	if weight < p.Threshold {
-		return SigCost{}, fmt.Errorf("hs weight %d below threshold %d", weight, p.Threshold)
+	if weight < policy.Threshold {
+		return SigCost{}, fmt.Errorf("hs weight %d below threshold %d", weight, policy.Threshold)
 	}
 	return cost, nil
 }
 
-// verifyHybrid checks the outer envelope, the policy, the proof, and then each
-// selected member as an ordinary SaltedKeySig for its policy address.
-func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	if _, err := p.validateEnvelope(proto, authorizer); err != nil {
-		return err
+// hybridCost prices the policy bytes and the selected members' schemes. It
+// checks nothing: verifyHybrid rejects any proof that this prices wrongly.
+func hybridCost(proto config.ConsensusParams, policyLen int, slots []SaltedKeySig) SigCost {
+	cost := SigCost{Bytes: policyLen}
+	for _, slot := range slots {
+		if leaf, ok := SigSchemeCost(proto, slot.Scheme); ok {
+			cost = cost.Add(leaf)
+		}
 	}
+	return cost
+}
+
+// verifyHybrid checks the policy and proof after BatchPrep validates the envelope.
+func (p SaltedKeySig) verifyHybrid(proto config.ConsensusParams, message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	policy, err := DecodeHybridPolicy(p.PublicKey)
 	if err != nil {
 		return err
