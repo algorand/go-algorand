@@ -98,12 +98,16 @@ func TestHybridFees(t *testing.T) {
 		require.Contains(t, result.FailureMessage, "fees is less than")
 		require.Equal(t, basics.Micros(1_206_400), result.GroupUsage)
 
-		for _, invalid := range []transactions.SaltedKeySig{{Scheme: hs.Scheme}, hs, sign(msg, 1)} {
-			*proof = invalid
+		// Usage still reports the price of a decodable proof below the threshold.
+		for _, invalid := range []struct {
+			proof transactions.SaltedKeySig
+			usage basics.Micros
+		}{{transactions.SaltedKeySig{Scheme: hs.Scheme}, 1e6}, {hs, 1e6}, {sign(msg, 1), 1_015_000}} {
+			*proof = invalid.proof
 			result = simulate(stxn)
 			require.NotEmpty(t, result.FailureMessage)
 			require.Equal(t, simulation.TxnPath{0}, result.FailedAt)
-			require.Equal(t, basics.Micros(1e6), result.GroupUsage)
+			require.Equal(t, invalid.usage, result.GroupUsage)
 			require.EqualValues(t, 1111, result.GroupFeesPaid.Raw)
 		}
 	}

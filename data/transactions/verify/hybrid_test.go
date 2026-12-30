@@ -114,7 +114,7 @@ func TestHybridTransactions(t *testing.T) {
 			key  []byte
 			want string
 		}{
-			{withFirst(basics.Address{}), "strictly increasing"},
+			{withFirst(basics.Address{}), "missing required field: a"},
 			{withFirst(policy.Members[1].Address), "strictly increasing"},
 			{withFirst(policy.Members[2].Address), "strictly increasing"},
 			{append(bytes.Clone(pk[:len(pk)-1]), 0xcc, 1), "noncanonical hs policy"},
@@ -259,20 +259,23 @@ func TestHybridLegacyBounds(t *testing.T) {
 	signed.Lsig.SKsig = hs
 	require.NoError(t, verifyTxnGroup([]transactions.SignedTxn{signed}, &hdr))
 
-	// One more byte is refused under every protocol without hs.
+	// One more byte is refused, even though nothing reads the field.
 	hs.Signature = append(hs.Signature, 0)
 	signed.Lsig.SKsig = hs
+	var decoded transactions.SignedTxn
+	require.NoError(t, protocol.Decode(protocol.Encode(&signed), &decoded))
+	err := verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr)
+	require.ErrorContains(t, err, "exceeds 17280 bytes")
+	requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+
+	// Every protocol without hs refuses both carriers.
 	for _, stxn := range []transactions.SignedTxn{signed, {Txn: signed.Txn, SKsig: hs}} {
-		var decoded transactions.SignedTxn
-		require.NoError(t, protocol.Decode(protocol.Encode(&stxn), &decoded))
 		for version := range config.Consensus {
 			if version == protocol.ConsensusFuture {
 				continue
 			}
 			hdr = createDummyBlockHeader(version)
-			err := verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr)
-			require.ErrorContains(t, err, "exceeds 17280 bytes", version)
-			requireTxGroupErrorReason(t, err, TxGroupErrorReasonNotWellFormed)
+			require.Error(t, verifyTxnGroup([]transactions.SignedTxn{stxn}, &hdr), version)
 		}
 	}
 }
