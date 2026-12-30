@@ -100,6 +100,8 @@ def sdkize(input, prefix=""):
     # Keep codec options that follow a bound, such as required on HybridPolicy.Members.
     input = re.sub(r',(allocbound|maxtotalbytes)=[^,"]+', '', input)
     input = re.sub("^\\s*//msgp:(allocbound|sort|ignore).*\n", '', input, flags=re.MULTILINE)
+    # Drop fields that are never encoded, with the comments and blank lines above them.
+    input = re.sub(r'\n(?:[ \t]*(?://.*)?\n)*.*`codec:"-"`.*', '', input)
 
     # protocol.ConsensusVersion and protocolConsensusVxx constants are
     # the only things that stay in the protocol package. So we "hide"
