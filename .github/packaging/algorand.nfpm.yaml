@@ -1,0 +1,239 @@
+# nFPM configuration for the main algorand package
+# Generates both .deb and .rpm from a single config
+# Reference: https://nfpm.goreleaser.com/configuration/
+#
+# Required environment variables:
+#   VERSION         - Package version (e.g., 4.5.0)
+#   CHANNEL         - Release channel (stable, beta, nightly, dev)
+#   PKG_NAME        - Package name: "algorand" for stable, "algorand-<channel>" otherwise
+#   DEFAULTNETWORK  - Default genesis network (mainnet, betanet, devnet)
+#   BINDIR              - Directory containing built binaries
+#   CONFLICTS_PKG_NAME_1..3 - The other three channels' package names
+#
+# package-names.sh sets the package name variables.
+
+name: ${PKG_NAME}
+arch: ${GOARCH}
+version: ${VERSION}
+platform: linux
+
+maintainer: Algorand developers <dev@algorand.com>
+vendor: Algorand Inc.
+homepage: https://www.algorand.com
+license: AGPL-3.0-or-later
+description: |
+  Algorand node software.
+  This package provides an implementation of the Algorand protocol.
+
+# Package relationships
+depends:
+  - systemd
+conflicts:
+  - ${CONFLICTS_PKG_NAME_1}
+  - ${CONFLICTS_PKG_NAME_2}
+  - ${CONFLICTS_PKG_NAME_3}
+
+contents:
+  # Main binaries (expand: true required for env var expansion in src/dst)
+  - src: ${BINDIR}/algocfg
+    dst: /usr/bin/algocfg
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/algod
+    dst: /usr/bin/algod
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/algoh
+    dst: /usr/bin/algoh
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/algokey
+    dst: /usr/bin/algokey
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/diagcfg
+    dst: /usr/bin/diagcfg
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/goal
+    dst: /usr/bin/goal
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/kmd
+    dst: /usr/bin/kmd
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: ${BINDIR}/node_exporter
+    dst: /usr/bin/node_exporter
+    expand: true
+    file_info:
+      mode: 0755
+
+  # Library files
+  - src: ${BINDIR}/updater
+    dst: /usr/lib/algorand/updater
+    expand: true
+    file_info:
+      mode: 0755
+
+  - src: scripts/find-nodes.sh
+    dst: /usr/lib/algorand/find-nodes.sh
+    file_info:
+      mode: 0755
+
+  # Configuration files
+  - src: installer/config.json.example
+    dst: /var/lib/algorand/config.json.example
+    file_info:
+      mode: 0644
+
+  - src: installer/system.json
+    dst: /var/lib/algorand/system.json
+    type: config|noreplace
+    file_info:
+      mode: 0644
+
+  # Genesis files - all networks
+  - src: installer/genesis/mainnet/genesis.json
+    dst: /var/lib/algorand/genesis/mainnet/genesis.json
+    file_info:
+      mode: 0644
+
+  - src: installer/genesis/testnet/genesis.json
+    dst: /var/lib/algorand/genesis/testnet/genesis.json
+    file_info:
+      mode: 0644
+
+  - src: installer/genesis/betanet/genesis.json
+    dst: /var/lib/algorand/genesis/betanet/genesis.json
+    file_info:
+      mode: 0644
+
+  - src: installer/genesis/devnet/genesis.json
+    dst: /var/lib/algorand/genesis/devnet/genesis.json
+    file_info:
+      mode: 0644
+
+  - src: installer/genesis/alphanet/genesis.json
+    dst: /var/lib/algorand/genesis/alphanet/genesis.json
+    file_info:
+      mode: 0644
+
+  # Default genesis.json (channel-specific, set by DEFAULTNETWORK)
+  - src: installer/genesis/${DEFAULTNETWORK}/genesis.json
+    dst: /var/lib/algorand/genesis.json
+    type: config|noreplace
+    expand: true
+    file_info:
+      mode: 0644
+
+  # Systemd service files
+  - src: installer/algorand.service
+    dst: /lib/systemd/system/algorand.service
+    file_info:
+      mode: 0644
+
+  - src: installer/algorand@.service
+    dst: /lib/systemd/system/algorand@.service
+    file_info:
+      mode: 0644
+
+  # Data directory (empty, with correct permissions)
+  - dst: /var/lib/algorand
+    type: dir
+    file_info:
+      mode: 0775
+
+  # Debian copyright file (deb only, generated at build time)
+  - src: .github/packaging/generated/copyright
+    dst: /usr/share/doc/${PKG_NAME}/copyright
+    expand: true
+    packager: deb
+    file_info:
+      mode: 0644
+
+  # License file (rpm only; deb uses the copyright file above)
+  - src: COPYING
+    dst: /usr/share/licenses/${PKG_NAME}/COPYING
+    expand: true
+    packager: rpm
+    file_info:
+      mode: 0644
+
+  # Hourly auto-update cron job (rpm only). Upgrades only the Algorand
+  # package from whatever repository the operator has configured under
+  # /etc/yum.repos.d. The package no longer ships a repo file or GPG key;
+  # repository setup is left to the operator. Dotless filename so that
+  # run-parts (which skips names containing ".") executes it.
+  - src: installer/rpm/algorand/algorand-auto-upgrade.cron
+    dst: /etc/cron.hourly/algorand-auto-upgrade
+    type: config|noreplace
+    packager: rpm
+    file_info:
+      mode: 0755
+
+  # Unattended upgrades configuration (deb only, generated at build time)
+  - src: .github/packaging/generated/51algorand-upgrades
+    dst: /etc/apt/apt.conf.d/51algorand-upgrades
+    type: config|noreplace
+    packager: deb
+    file_info:
+      mode: 0644
+
+# Debian-specific configuration
+deb:
+  compression: xz
+  fields:
+    Bugs: https://github.com/algorand/go-algorand/issues
+
+# RPM-specific configuration
+rpm:
+  # Defaults to the runner's hostname, which differs on every CI run.
+  buildhost: localhost
+  group: Applications/Internet
+  compression: gzip
+  summary: Algorand node software
+
+# Maintainer scripts are per packager because dpkg and rpm pass different
+# arguments, and a host can have both tools installed.
+overrides:
+  deb:
+    recommends:
+      - unattended-upgrades
+    # Replaces is deb only. nFPM writes it to an rpm as an unversioned
+    # Obsoletes, which makes dnf upgrade move a host to another channel's
+    # package whenever a repository that carries one is enabled.
+    replaces:
+      - ${CONFLICTS_PKG_NAME_1}
+      - ${CONFLICTS_PKG_NAME_2}
+      - ${CONFLICTS_PKG_NAME_3}
+    scripts:
+      preinstall: .github/packaging/scripts/deb/preinst.sh
+      postinstall: .github/packaging/scripts/deb/postinst.sh
+      preremove: .github/packaging/scripts/deb/prerm.sh
+      postremove: .github/packaging/scripts/deb/postrm.sh
+  rpm:
+    scripts:
+      preinstall: .github/packaging/scripts/rpm/pre.sh
+      postinstall: .github/packaging/scripts/rpm/post.sh
+      preremove: .github/packaging/scripts/rpm/preun.sh
+      postremove: .github/packaging/scripts/rpm/postun.sh
+    depends:
+      - systemd
+      - shadow-utils
+      # cronie services /etc/cron.hourly, where the auto-update job is installed
+      - cronie
