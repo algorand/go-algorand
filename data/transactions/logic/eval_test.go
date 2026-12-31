@@ -2964,11 +2964,11 @@ func TestReplace(t *testing.T) {
 
 	// Both copy all of A, so they are charged for its length.
 	testCost(t, "pushint 4096; bzero; byte 0x01; replace2 0; pop; pushint 1", 6, lengthCostVersion-1)
-	testCost(t, "pushint 4096; bzero; byte 0x01; replace2 0; pop; pushint 1", 5+(1+128), lengthCostVersion)
-	testCost(t, "byte 0x01; byte 0x02; replace2 0; pop; pushint 1", 4+(1+1), lengthCostVersion)
+	testCost(t, "pushint 4096; bzero; byte 0x01; replace2 0; pop; pushint 1", 5+128, lengthCostVersion)
+	testCost(t, "byte 0x01; byte 0x02; replace2 0; pop; pushint 1", 4+1, lengthCostVersion)
 	testCost(t, "pushint 4096; bzero; pushint 0; byte 0x01; replace3; pop; pushint 1", 7, lengthCostVersion-1)
-	testCost(t, "pushint 4096; bzero; pushint 0; byte 0x01; replace3; pop; pushint 1", 6+(1+128), lengthCostVersion)
-	testCost(t, "byte 0x01; pushint 0; byte 0x02; replace3; pop; pushint 1", 5+(1+1), lengthCostVersion)
+	testCost(t, "pushint 4096; bzero; pushint 0; byte 0x01; replace3; pop; pushint 1", 6+128, lengthCostVersion)
+	testCost(t, "byte 0x01; pushint 0; byte 0x02; replace3; pop; pushint 1", 5+1, lengthCostVersion)
 }
 
 func TestLoadStore(t *testing.T) {
@@ -5201,8 +5201,8 @@ func TestBits(t *testing.T) {
 	// setbit copies all of a byte-array A, so it is charged for its length.
 	// Uints are always cheap.
 	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbit; pop; pushint 1", 7, lengthCostVersion-1)
-	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbit; pop; pushint 1", 6+(1+128), lengthCostVersion)
-	testCost(t, "byte 0x01; pushint 3; pushint 1; setbit; pop; pushint 1", 5+(1+1), lengthCostVersion)
+	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbit; pop; pushint 1", 6+128, lengthCostVersion)
+	testCost(t, "byte 0x01; pushint 3; pushint 1; setbit; pop; pushint 1", 5+1, lengthCostVersion)
 	testCost(t, "pushint 8; pushint 3; pushint 1; setbit; pop; pushint 1", 6, lengthCostVersion)
 
 }
@@ -5235,8 +5235,12 @@ func TestBytes(t *testing.T) {
 
 	// setbyte copies all of A, so it is charged for its length.
 	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 7, lengthCostVersion-1)
-	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 6+(1+128), lengthCostVersion)
-	testCost(t, "byte 0x01; pushint 0; pushint 1; setbyte; pop; pushint 1", 5+(1+1), lengthCostVersion)
+	testCost(t, "pushint 4096; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 6+128, lengthCostVersion)
+	testCost(t, "byte 0x01; pushint 0; pushint 1; setbyte; pop; pushint 1", 5+1, lengthCostVersion)
+	// Up to 32 bytes, the cost is unchanged from earlier versions
+	testCost(t, "pushint 32; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 6+1, lengthCostVersion-1)
+	testCost(t, "pushint 32; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 6+1, lengthCostVersion)
+	testCost(t, "pushint 33; bzero; pushint 3; pushint 1; setbyte; pop; pushint 1", 6+2, lengthCostVersion)
 
 	testAccepts(t, `byte "john"; byte "john"; ==`, 1)
 }
@@ -5630,8 +5634,10 @@ func TestBitLen(t *testing.T) {
 	// Uints are always cheap.
 	testCost(t, "pushint 4096; bzero; bitlen; pop; int 1", 5, fullByteMathVersion-1)
 	testCost(t, "int 8; bitlen; pop; int 1", 4, fullByteMathVersion)
-	testCost(t, "byte 0x01; bitlen; pop; int 1", 3+(1+1), fullByteMathVersion)
-	testCost(t, "pushint 4096; bzero; bitlen; pop; int 1", 4+(1+128), fullByteMathVersion)
+	testCost(t, "byte 0x01; bitlen; pop; int 1", 3+1, fullByteMathVersion)
+	testCost(t, "pushint 4096; bzero; bitlen; pop; int 1", 4+16, fullByteMathVersion)
+	testCost(t, "pushint 256; bzero; bitlen; pop; int 1", 4+1, fullByteMathVersion)
+	testCost(t, "pushint 257; bzero; bitlen; pop; int 1", 4+2, fullByteMathVersion)
 }
 
 // BenchmarkBytesModExpRealistic is used to benchmark bmodexp for more realistic
@@ -5927,13 +5933,15 @@ func TestBytesMath(t *testing.T) {
 	testAcceptRange(t, p, fullByteMathVersion, AssemblerMaxVersion)
 
 	// b- charges for the longer input, even when it's B (with leading zeros)
-	testCost(t, "pushbytes 0x05; pushint 100; bzero; b-; pushbytes 0x05; b==", 4+(2+4)+(1+1), fullByteMathVersion)
+	testCost(t, "pushbytes 0x05; pushint 100; bzero; b-; pushbytes 0x05; b==", 4+(2+4)+1, fullByteMathVersion)
 
 	// Comparisons scan their inputs, so they are charged for the longer one.
 	for _, op := range []string{"b<", "b>", "b<=", "b>=", "b==", "b!="} {
-		testCost(t, "pushbytes 0x05; pushbytes 0x07; "+op+"; pop; int 1", 4+(1+1), fullByteMathVersion)
-		testCost(t, "pushint 4096; bzero; pushbytes 0x07; "+op+"; pop; int 1", 5+(1+128), fullByteMathVersion)
-		testCost(t, "pushbytes 0x07; pushint 4096; bzero; "+op+"; pop; int 1", 5+(1+128), fullByteMathVersion)
+		testCost(t, "pushbytes 0x05; pushbytes 0x07; "+op+"; pop; int 1", 4+1, fullByteMathVersion)
+		testCost(t, "pushint 4096; bzero; pushbytes 0x07; "+op+"; pop; int 1", 5+32, fullByteMathVersion)
+		testCost(t, "pushbytes 0x07; pushint 4096; bzero; "+op+"; pop; int 1", 5+32, fullByteMathVersion)
+		testCost(t, "pushbytes 0x07; pushint 128; bzero; "+op+"; pop; int 1", 5+1, fullByteMathVersion)
+		testCost(t, "pushbytes 0x07; pushint 129; bzero; "+op+"; pop; int 1", 5+2, fullByteMathVersion)
 	}
 
 	// Division is charged by the lengths of the quotient and divisor, so
@@ -5992,6 +6000,31 @@ func TestBytesMath(t *testing.T) {
 	testCost(t, p, 145, fullByteMathVersion) // 141 + 4
 }
 
+// TestEqualsCost shows that == and != charge for the length of B, but only once
+// it is long enough to matter.
+func TestEqualsCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, op := range []string{"==", "!="} {
+		uints := "pushint 7; pushint 7; " + op + "; pop; pushint 1"
+		testCost(t, uints, 4+1, lengthCostVersion-1)
+		testCost(t, uints, 4+1, lengthCostVersion)
+
+		for _, tc := range []struct{ size, cost uint64 }{
+			{0, 1}, {1, 1}, {32, 1}, {512, 1}, {513, 2}, {1024, 2}, {1025, 3}, {4096, 8},
+		} {
+			p := fmt.Sprintf("pushint %d; bzero; dup; %s; pop; pushint 1", tc.size, op)
+			testCost(t, p, 5+1, lengthCostVersion-1)
+			testCost(t, p, 5+tc.cost, lengthCostVersion)
+		}
+
+		// When lengths differ, only B's matters
+		testCost(t, "pushint 4096; bzero; pushbytes 0x01; "+op+"; pop; pushint 1", 5+1, lengthCostVersion)
+		testCost(t, "pushbytes 0x01; pushint 4096; bzero; "+op+"; pop; pushint 1", 5+8, lengthCostVersion)
+	}
+}
+
 // TestCostByLongest shows that ops costed with costByLongest charge the same
 // regardless of which argument is long.
 func TestCostByLongest(t *testing.T) {
@@ -6014,16 +6047,26 @@ func TestCostByLongest(t *testing.T) {
 	a.Equal("1 + 1 per 32 bytes of the longer of A and B", bor.OpDetails.docCost(2, fullByteMathVersion))
 	a.Equal("2 + 1 per 32 bytes of the longer of A and B", bplus.OpDetails.docCost(2, fullByteMathVersion))
 	three := costDescriptor{baseCost: 2, chunkCost: 3, chunkSize: 8, longestOf: 3}.check()
-	a.Equal("2 + 3 per 8 bytes of the longest of A, B and C", three.docCost(3, ""))
+	a.Equal("2 + 3 per 8 bytes of the longest of A, B and C", three.docCost(3))
 	a.Equal(2+3*2, three.compute(nil, 0, []stackValue{{Bytes: make([]byte, 9)}, {Bytes: make([]byte, 1)}, {}}))
 
-	// The count comes from the byte after the opcode. It can be combined with
-	// chunk costs, and is missing (so free) if the program ends early.
-	counted := costDescriptor{baseCost: 1, chunkCost: 1, chunkSize: 32, countCost: 2}.check()
-	a.Equal("1 + 1 per 32 bytes of A + 2 per thing", counted.docCost(1, "thing"))
-	a.Equal(1+2+2*7, counted.compute([]byte{0x00, 0x01, 0x07}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
-	a.Equal(1+2, counted.compute([]byte{0x00, 0x01}, 1, []stackValue{{Bytes: make([]byte, 33)}}))
-	a.Panics(func() { costByLength(1, 1, 32, 0).costByCount(1, 256) })
+	// Without a baseCost, at least one chunk is charged
+	noBase := costDescriptor{chunkCost: 3, chunkSize: 8}.check()
+	a.Equal("3 per 8 bytes of A, minimum 3", noBase.docCost(1))
+	for size, cost := range map[int]int{0: 3, 1: 3, 8: 3, 9: 3 * 2, 16: 3 * 2, 17: 3 * 3} {
+		a.Equal(cost, noBase.compute(nil, 0, []stackValue{{Bytes: make([]byte, size)}}), size)
+	}
+	a.Panics(func() { costDescriptor{}.check() })
+	a.Panics(func() { costDescriptor{baseCost: 1, chunkCost: -1, chunkSize: 8}.check() })
+
+	// The count comes from the byte after the opcode. It is missing (so only
+	// the opcode itself is charged) if the program ends early.
+	counted := costDescriptor{baseCost: 2, chunkCost: 1, chunkSize: 32, perCount: true}.check()
+	a.Equal("1 + N * (2 + 1 per 32 bytes of B)", counted.docCost(1))
+	stack := []stackValue{{Bytes: make([]byte, 33)}}
+	a.Equal(1+7*(2+2), counted.compute([]byte{0x00, 0x01, 0x07}, 1, stack))
+	a.Equal(1, counted.compute([]byte{0x00, 0x01, 0x00}, 1, stack))
+	a.Equal(1, counted.compute([]byte{0x00, 0x01}, 1, stack))
 
 	a.Panics(func() { costDescriptor{baseCost: 1, longestOf: 2}.check() })
 	// the constructors take ints, but must not let them wrap in the narrow fields
@@ -7222,8 +7265,19 @@ one:  int 0;
 	// match may compare B to every case, so it charges for each. Nothing
 	// matches here, so each falls through to the next instruction.
 	testCost(t, "pushint 1; pushint 2; pushint 3; match l0 l1\nl0:\nl1:\npushint 1", 5, lengthCostVersion-1)
-	testCost(t, "pushint 1; pushint 2; pushint 3; match l0 l1\nl0:\nl1:\npushint 1", 4+(1+2*2), lengthCostVersion)
+	testCost(t, "pushint 1; pushint 2; pushint 3; match l0 l1\nl0:\nl1:\npushint 1", 4+(1+2), lengthCostVersion)
 	testCost(t, "pushint 3; match; pushint 1", 2+1, lengthCostVersion)
+
+	// Each case costs as much as an == with B
+	for _, tc := range []struct{ size, cost uint64 }{
+		{0, 1}, {512, 1}, {513, 2}, {4096, 8},
+	} {
+		p := fmt.Sprintf("pushbytes 0x01; dup; dup; pushint %d; bzero; match l0 l1 l2\nl0:\nl1:\nl2:\npushint 1", tc.size)
+		testCost(t, p, 6+1, lengthCostVersion-1)
+		testCost(t, p, 6+(1+3*tc.cost), lengthCostVersion)
+	}
+	// Only the length of B matters, not the lengths of the cases
+	testCost(t, "pushint 4096; bzero; pushbytes 0x01; match l0\nl0:\npushint 1", 4+(1+1), lengthCostVersion)
 }
 
 // TestShortMatch ensures a clean error when a match ends early

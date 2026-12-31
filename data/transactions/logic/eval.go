@@ -2768,6 +2768,11 @@ func nonzero(b []byte) []byte {
 	for len(b) >= len(zeroChunk) && bytes.Equal(b[:len(zeroChunk)], zeroChunk[:]) {
 		b = b[len(zeroChunk):]
 	}
+	// Fewer than 64 zeros may remain. Checking them individually would dominate
+	// the time taken by short inputs.
+	for len(b) >= 8 && binary.NativeEndian.Uint64(b) == 0 {
+		b = b[8:]
+	}
 	for i := range b {
 		if b[i] != 0 {
 			return b[i:]
