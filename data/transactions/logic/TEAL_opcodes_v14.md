@@ -746,6 +746,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x50
 - Stack: ..., A: []byte, B: []byte &rarr; ..., []byte
 - join A and B
+- **Cost**: 1 per 32 bytes of A and B combined, minimum 1
 - Availability: v2
 
 `concat` fails if the result would be greater than 4096 bytes.

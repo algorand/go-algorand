@@ -101,7 +101,7 @@ const fullByteMathVersion = 14
 // every one of them. == and != need only the length of B, because bytes.Equal
 // examines contents only when the lengths match. cover and uncover charge by
 // depth, because they move every stack value above it. dupn charges for the
-// number of copies.
+// number of copies. concat charges for the length of its result.
 const lengthCostVersion = 14
 
 // cryptoCostVersion is the first version with the current costs of sha256,
@@ -132,6 +132,8 @@ type costDescriptor struct {
 	// longestOf charges for the longest of this many arguments, starting at
 	// depth. Zero means just the argument at depth.
 	longestOf uint8
+	// totalOf is like longestOf, but charges for the sum of the lengths.
+	totalOf uint8
 	// chunkCount makes chunkCost apply to the count in the opcode's first
 	// immediate byte, such as the depth of a cover, instead of to the length of
 	// an argument.
@@ -156,6 +158,7 @@ func (cd costDescriptor) Empty() bool {
 		cd.chunkSize == 0 &&
 		cd.depth == 0 &&
 		cd.longestOf == 0 &&
+		cd.totalOf == 0 &&
 		!cd.chunkCount &&
 		!cd.perCount &&
 		cd.fn == nil &&
@@ -175,7 +178,10 @@ func (cd costDescriptor) check() costDescriptor {
 	if cd.longestOf > 0 && cd.chunkCost == 0 {
 		panic(fmt.Sprintf("longestOf without a chunk cost %+v", cd))
 	}
-	if cd.chunkCount && (cd.chunkCost == 0 || cd.depth != 0 || cd.longestOf != 0 || cd.perCount) {
+	if cd.totalOf > 0 && (cd.chunkCost == 0 || cd.longestOf > 0) {
+		panic(fmt.Sprintf("totalOf without a chunk cost, or with longestOf %+v", cd))
+	}
+	if cd.chunkCount && (cd.chunkCost == 0 || cd.depth != 0 || cd.longestOf != 0 || cd.totalOf != 0 || cd.perCount) {
 		panic(fmt.Sprintf("chunkCount without a chunk cost, or with another use of arguments or the count %+v", cd))
 	}
 	if cd.fn != nil && cd.doc == "" {
@@ -206,6 +212,9 @@ func (cd *costDescriptor) computeDynamic(program []byte, pc int, stack []stackVa
 			count = len(stack[top].Bytes)
 			for i := 1; i < int(cd.longestOf); i++ {
 				count = max(count, len(stack[top-i].Bytes))
+			}
+			for i := 1; i < int(cd.totalOf); i++ {
+				count += len(stack[top-i].Bytes)
 			}
 		}
 		// Uses basics.DivCeil rather than (count/chunkSize) to match how Ethereum discretizes hashing costs.
@@ -268,17 +277,21 @@ func (cd *costDescriptor) chunkDoc(argLen int) string {
 	}
 	idxFromStart := argLen - int(cd.depth) - 1
 	stackArg := string(rune(int('A') + idxFromStart))
-	if cd.longestOf > 1 {
-		names := make([]string, cd.longestOf)
+	if args := int(max(cd.longestOf, cd.totalOf)); args > 1 {
+		names := make([]string, args)
 		for i := range names {
-			names[i] = string(rune(int('A') + idxFromStart - int(cd.longestOf) + 1 + i))
+			names[i] = string(rune(int('A') + idxFromStart - args + 1 + i))
 		}
 		last := len(names) - 1
-		which := "the longer of "
-		if cd.longestOf > 2 {
-			which = "the longest of "
+		list := strings.Join(names[:last], ", ") + " and " + names[last]
+		switch {
+		case cd.totalOf > 0:
+			stackArg = list + " combined"
+		case args > 2:
+			stackArg = "the longest of " + list
+		default:
+			stackArg = "the longer of " + list
 		}
-		stackArg = which + strings.Join(names[:last], ", ") + " and " + names[last]
 	}
 	if cd.chunkSize == 1 {
 		return fmt.Sprintf("%d per byte of %s", cd.chunkCost, stackArg)
@@ -571,6 +584,14 @@ func costByLongest(initial, perChunk, chunkSize, args int) OpDetails {
 	return d
 }
 
+// costByTotal is like costByLongest, but charges for the total length of the top
+// `args` stack values.
+func costByTotal(initial, perChunk, chunkSize, args int) OpDetails {
+	d := detDefault()
+	d.FullCost = costDescriptor{baseCost: initial, chunkCost: perChunk, chunkSize: narrow[uint16](chunkSize), totalOf: narrow[uint8](args)}.check()
+	return d
+}
+
 // immKind describes the immediate arguments to an opcode
 type immKind byte
 
@@ -850,6 +871,7 @@ var OpSpecs = []OpSpec{
 
 	// byteslice processing / StringOps
 	{0x50, "concat", opConcat, proto("bb:b"), 2, detDefault()},
+	{0x50, "concat", opConcat, proto("bb:b"), lengthCostVersion, costByTotal(0, 1, 32, 2)},
 	{0x51, "substring", opSubstring, proto("b:b"), 2, immediates("s", "e").assembler(asmSubstring)},
 	{0x52, "substring3", opSubstring3, proto("bii:b"), 2, detDefault()},
 	{0x53, "getbit", opGetBit, proto("ai:i"), 3, detDefault()},

@@ -3848,7 +3848,7 @@
         "[]byte"
       ],
       "Size": 1,
-      "DocCost": "1",
+      "DocCost": "1 per 32 bytes of A and B combined, minimum 1",
       "Doc": "join A and B",
       "DocExtra": "`concat` fails if the result would be greater than 4096 bytes.",
       "IntroducedVersion": 2,

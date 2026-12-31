@@ -5954,7 +5954,7 @@ func TestBytesMath(t *testing.T) {
 	testCost(t, fmt.Sprintf("pushbytes %s; pushbytes %s; b%%; len; pushint 0; ==", ff64, ff64), 5+18, fullByteMathVersion)
 	// A long divisor of 4095 leading zeros and a 1. 10 + (1+0)*(8+8/16)/2 + 4096/32
 	testCost(t, "pushbytes 0x0102030405060708; pushint 4095; bzero; pushbytes 0x01; concat; b/; len; pushint 8; ==",
-		8+142, fullByteMathVersion)
+		7+128+142, fullByteMathVersion) // 128 for concat
 
 	// Padding the divisor with leading zeros to the dividend's length does not
 	// make the division cheaper. Costs are the same 27 as the unpadded 64/32
@@ -5975,7 +5975,7 @@ func TestBytesMath(t *testing.T) {
 	testPanicRange(t, p, 4, fullByteMathVersion-1, "math attempted on large byte-array")
 	testAcceptRange(t, p, fullByteMathVersion, AssemblerMaxVersion)
 	assert.Equal(t, 16, mulComplexity(65, 1))
-	testCost(t, p, 24, fullByteMathVersion) // 16 + 8 (7 obvious instructions, plus bytecblock)
+	testCost(t, p, 26, fullByteMathVersion) // 16 + 3 for concat + 7 (6 obvious instructions, plus bytecblock)
 
 	testAccepts(t, "byte 0x01; bsqrt; byte 0x01; ==; return", 6)
 	testAccepts(t, "byte 0x00; bsqrt; byte 0x; ==; return", 6)
@@ -6056,6 +6056,20 @@ func TestDupnCost(t *testing.T) {
 	}
 }
 
+// TestConcatCost shows that concat charges for the length of its result.
+func TestConcatCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, tc := range []struct{ a, b, cost uint64 }{
+		{0, 0, 1}, {1, 1, 1}, {16, 16, 1}, {32, 0, 1}, {0, 32, 1}, {16, 17, 2}, {32, 32, 2}, {2048, 2048, 128}, {4096, 0, 128},
+	} {
+		p := fmt.Sprintf("pushint %d; bzero; pushint %d; bzero; concat; pop; pushint 1", tc.a, tc.b)
+		testCost(t, p, 6+1, lengthCostVersion-1)
+		testCost(t, p, 6+tc.cost, lengthCostVersion)
+	}
+}
+
 // TestCostByLongest shows that ops costed with costByLongest charge the same
 // regardless of which argument is long.
 func TestCostByLongest(t *testing.T) {
@@ -6080,6 +6094,12 @@ func TestCostByLongest(t *testing.T) {
 	three := costDescriptor{baseCost: 2, chunkCost: 3, chunkSize: 8, longestOf: 3}.check()
 	a.Equal("2 + 3 per 8 bytes of the longest of A, B and C", three.docCost(3))
 	a.Equal(2+3*2, three.compute(nil, 0, []stackValue{{Bytes: make([]byte, 9)}, {Bytes: make([]byte, 1)}, {}}))
+
+	total := costDescriptor{baseCost: 2, chunkCost: 3, chunkSize: 8, totalOf: 3}.check()
+	a.Equal("2 + 3 per 8 bytes of A, B and C combined", total.docCost(3))
+	a.Equal(2+3*2, total.compute(nil, 0, []stackValue{{Bytes: make([]byte, 7)}, {Bytes: make([]byte, 1)}, {Bytes: make([]byte, 1)}}))
+	a.Panics(func() { costDescriptor{baseCost: 1, totalOf: 2}.check() })
+	a.Panics(func() { costDescriptor{baseCost: 1, chunkCost: 1, chunkSize: 8, longestOf: 2, totalOf: 2}.check() })
 
 	// Without a baseCost, at least one chunk is charged
 	noBase := costDescriptor{chunkCost: 3, chunkSize: 8}.check()
