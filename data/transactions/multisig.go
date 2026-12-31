@@ -42,8 +42,8 @@ var errUnknownVersion = errors.New("unknown version")
 type MultisigSubsig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Key crypto.PublicKey `codec:"pk"` // all public keys that are possible signers for this address
-	Sig crypto.Signature `codec:"s"`  // may be either empty or a signature
+	Key crypto.PublicKey `codec:"pk" json:"pk"` // all public keys that are possible signers for this address
+	Sig crypto.Signature `codec:"s" json:"s"`   // may be either empty or a signature
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message.
@@ -67,9 +67,9 @@ func (z *MultisigSubsig) Msgsize() (s int) {
 type MultisigSig struct {
 	_struct struct{} `codec:",omitempty,omitemptyarray"`
 
-	Version   uint8            `codec:"v,required"`
-	Threshold uint8            `codec:"thr,required"`
-	Subsigs   []MultisigSubsig `codec:"subsig,allocbound=maxMultisig,required"`
+	Version   uint8            `codec:"v,required" json:"v"`
+	Threshold uint8            `codec:"thr,required" json:"thr"`
+	Subsigs   []MultisigSubsig `codec:"subsig,allocbound=maxMultisig,required" json:"subsig"`
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message.
