@@ -110,16 +110,18 @@ func opPopN(cx *EvalContext) error {
 }
 
 func opDupN(cx *EvalContext) error {
-	last := len(cx.Stack) - 1 // value
-
 	n := int(cx.program[cx.pc+1])
-	finalLen := len(cx.Stack) + n
-	if err := cx.ensureStackCap(finalLen); err != nil {
+	if err := cx.ensureStackCap(len(cx.Stack) + n); err != nil {
 		return err
 	}
-	for i := 0; i < n; i++ {
+	// Appending to a local is about three times faster than appending to
+	// cx.Stack, which would load and store the slice's length for every copy.
+	stack := cx.Stack
+	sv := stack[len(stack)-1]
+	for range n {
 		// There will be enough room that this will not allocate
-		cx.Stack = append(cx.Stack, cx.Stack[last])
+		stack = append(stack, sv)
 	}
+	cx.Stack = stack
 	return nil
 }

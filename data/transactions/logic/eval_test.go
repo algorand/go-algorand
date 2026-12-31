@@ -6037,8 +6037,22 @@ func TestCoverCost(t *testing.T) {
 		} {
 			p := fmt.Sprintf("pushint 1; dupn 254; %s %d; popn 254", op, tc.depth)
 			testCost(t, p, 3+1, lengthCostVersion-1)
-			testCost(t, p, 3+tc.cost, lengthCostVersion)
+			testCost(t, p, 2+8+tc.cost, lengthCostVersion) // dupn 254 costs 8
 		}
+	}
+}
+
+// TestDupnCost shows that dupn charges for how many copies it makes.
+func TestDupnCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, tc := range []struct{ copies, cost uint64 }{
+		{0, 1}, {1, 1}, {32, 1}, {33, 2}, {64, 2}, {65, 3}, {255, 8},
+	} {
+		p := fmt.Sprintf("pushint 1; dupn %d; popn %d", tc.copies, tc.copies)
+		testCost(t, p, 2+1, lengthCostVersion-1)
+		testCost(t, p, 2+tc.cost, lengthCostVersion)
 	}
 }
 

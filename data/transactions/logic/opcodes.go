@@ -100,7 +100,8 @@ const fullByteMathVersion = 14
 // match charges as much as == for each of its cases, since it may compare B to
 // every one of them. == and != need only the length of B, because bytes.Equal
 // examines contents only when the lengths match. cover and uncover charge by
-// depth, because they move every stack value above it.
+// depth, because they move every stack value above it. dupn charges for the
+// number of copies.
 const lengthCostVersion = 14
 
 // cryptoCostVersion is the first version with the current costs of sha256,
@@ -835,6 +836,7 @@ var OpSpecs = []OpSpec{
 	{0x45, "bury", opBury, proto("a:").stackExplain(opBuryStackChange), fpVersion, immediates("n").typed(typeBury)},
 	{0x46, "popn", opPopN, proto(":", "[N items]", "").stackExplain(opPopNStackChange), fpVersion, immediates("n").typed(typePopN).trust()},
 	{0x47, "dupn", opDupN, proto("a:", "", "A, [N copies of A]").stackExplain(opDupNStackChange), fpVersion, immediates("n").typed(typeDupN).trust()},
+	{0x47, "dupn", opDupN, proto("a:", "", "A, [N copies of A]").stackExplain(opDupNStackChange), lengthCostVersion, immediates("n").typed(typeDupN).trust().costByCount(0, 1, 32)},
 	{0x48, "pop", opPop, proto("a:"), 1, detDefault()},
 	{0x49, "dup", opDup, proto("a:aa", "A, A"), 1, typed(typeDup)},
 	{0x4a, "dup2", opDup2, proto("aa:aaaa", "A, B, A, B"), 2, typed(typeDupTwo)},

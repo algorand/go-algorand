@@ -3650,7 +3650,7 @@
         "any"
       ],
       "Size": 2,
-      "DocCost": "1",
+      "DocCost": "1 per 32 of N, minimum 1",
       "Doc": "duplicate A, N times",
       "ImmediateNote": [
         {

@@ -679,6 +679,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x47 {uint8}
 - Stack: ..., A &rarr; ..., A, [N copies of A]
 - duplicate A, N times
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v8
 
 ## pop
