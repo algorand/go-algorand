@@ -9183,6 +9183,114 @@ func TestUnnamedResourcesBoxIOBudget(t *testing.T) {
 	}
 }
 
+// TestUnnamedResourcesBoxWriteWithAccess ensures that box references in
+// tx.Access count towards the write budget, as those in tx.Boxes do. A call that
+// already names all it needs should get no suggestion for extra box references.
+func TestUnnamedResourcesBoxWriteWithAccess(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	sender := env.Accounts[0]
+
+	// Creates a box of 5,000 bytes, which takes three references of 2,048 bytes.
+	appID := env.CreateApp(sender.Addr, simulationtesting.AppParams{
+		ApprovalProgram: `#pragma version 12
+txn ApplicationID; bz end
+byte "A"; int 5000; box_create; pop
+end: int 1`,
+		ClearStateProgram: "#pragma version 12\nint 1",
+	})
+	env.TransferAlgos(sender.Addr, appID.Address(), 10_000_000)
+
+	box := transactions.BoxRef{Name: []byte("A")}
+	for name, call := range map[string]txntest.Txn{
+		"Boxes":  {Boxes: []transactions.BoxRef{box, {}, {}}},
+		"Access": {Access: []transactions.ResourceRef{{Box: box}, {}, {}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call.Type = protocol.ApplicationCallTx
+			call.Sender = sender.Addr
+			call.ApplicationID = appID
+			txn := env.TxnInfo.NewTxn(call)
+			stxn := txn.Txn().Sign(sender.Sk)
+			for _, unnamed := range []bool{false, true} {
+				result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+					TxnGroups:             [][]transactions.SignedTxn{{stxn}},
+					AllowUnnamedResources: unnamed,
+				})
+				require.NoError(t, err)
+				require.Empty(t, result.TxnGroups[0].FailureMessage)
+				require.Nil(t, result.TxnGroups[0].UnnamedResourcesAccessed)
+			}
+		})
+	}
+}
+
+// TestUnnamedResourcesFullGroupBoxWriteWithAccess ensures that a full group that
+// is valid because of the box references in tx.Access stays valid when unnamed
+// resources are allowed.
+func TestUnnamedResourcesFullGroupBoxWriteWithAccess(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	env := simulationtesting.PrepareSimulatorTest(t)
+	defer env.Close()
+	sender := env.Accounts[0]
+	proto := env.TxnInfo.CurrentProtocolParams()
+
+	// Creates a box of the maximum size if the call has an argument, its name.
+	appID := env.CreateApp(sender.Addr, simulationtesting.AppParams{
+		ApprovalProgram: fmt.Sprintf(`#pragma version 12
+txn NumAppArgs; bz end
+txn ApplicationArgs 0; int %d; box_create; pop
+end: int 1`, proto.MaxBoxSize),
+		ClearStateProgram: "#pragma version 12\nint 1",
+	})
+	// No single account can pay for the minimum balance of all boxes.
+	for _, acct := range env.Accounts {
+		if balance := acct.AcctData.MicroAlgos.Raw; balance > 5_000_000 {
+			env.TransferAlgos(acct.Addr, appID.Address(), balance-4_000_000)
+		}
+	}
+
+	// More bytes than a full group could write with tx.Boxes.
+	boxes := proto.MaxTxGroupSize*proto.MaxAppBoxReferences*int(proto.BytesPerBoxReference)/int(proto.MaxBoxSize) + 1
+	txns := make([]*txntest.Txn, proto.MaxTxGroupSize)
+	for i := range txns {
+		call := txntest.Txn{
+			Type:          protocol.ApplicationCallTx,
+			Sender:        sender.Addr,
+			ApplicationID: appID,
+			Access:        make([]transactions.ResourceRef, proto.MaxAppAccess),
+			Note:          []byte{byte(i)},
+		}
+		if i < boxes {
+			name := []byte{byte(i)}
+			call.ApplicationArgs = [][]byte{name}
+			call.Access[0].Box.Name = name
+		}
+		txn := env.TxnInfo.NewTxn(call)
+		txns[i] = &txn
+	}
+	txntest.Group(txns...)
+	group := make([]transactions.SignedTxn, len(txns))
+	for i, txn := range txns {
+		group[i] = txn.Txn().Sign(sender.Sk)
+	}
+
+	for _, unnamed := range []bool{false, true} {
+		result, err := simulation.MakeSimulator(env.Ledger, false).Simulate(simulation.Request{
+			TxnGroups:             [][]transactions.SignedTxn{group},
+			AllowUnnamedResources: unnamed,
+		})
+		require.NoError(t, err)
+		require.Empty(t, result.TxnGroups[0].FailureMessage)
+		require.Nil(t, result.TxnGroups[0].UnnamedResourcesAccessed)
+	}
+}
+
 func TestUnnamedResourcesBigProgramReadBudget(t *testing.T) {
 	partitiontest.PartitionTest(t)
 	t.Parallel()

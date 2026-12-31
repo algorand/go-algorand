@@ -139,6 +139,47 @@ func TestAddingToCacheOutOfLineSigs(t *testing.T) {
 	}
 }
 
+// TestAddingToCacheDropsDecodedForm checks that entries do not keep what
+// SignedTxn.Parse decoded, since retainedSize does not count it.
+func TestAddingToCacheDropsDecodedForm(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// Lsig returns the same pointer each time only if the decoded form is kept.
+	isParsed := func(p *transactions.SaltedKeySig) bool {
+		first, err := p.Lsig()
+		require.NoError(t, err)
+		second, err := p.Lsig()
+		require.NoError(t, err)
+		return first == second
+	}
+
+	ls := transactions.SaltedKeySig{
+		Scheme:    protocol.SigSchemeLogicSig,
+		PublicKey: []byte{14},
+		Signature: transactions.EncodeLogicSigArgs(transactions.LogicSigArgs{{1, 2, 3}}),
+	}
+	_, signedTxn, _, _ := generateTestObjects(1, 5, 0, 50)
+	txn := signedTxn[0]
+	txn.Sig = crypto.Signature{}
+	txn.SKsig = ls
+	txn.Lsig = transactions.LogicSig{Logic: []byte{14}, SKsig: ls}
+	txn.Parse()
+	group := []transactions.SignedTxn{txn}
+	groupCtx, err := PrepareGroupContext(group, blockHeader, nil, nil)
+	require.NoError(t, err)
+
+	impl := MakeVerifiedTransactionCache(500).(*verifiedTransactionCache)
+	impl.Add(groupCtx)
+	entry, has := impl.buckets[impl.base][txn.ID()]
+	require.True(t, has)
+	require.False(t, isParsed(entry.sigs.sksig))
+	require.False(t, isParsed(&entry.sigs.lsig.SKsig))
+
+	// The cached transaction itself stays parsed.
+	require.True(t, isParsed(&group[0].SKsig))
+	require.True(t, isParsed(&group[0].Lsig.SKsig))
+}
+
 func TestBucketCycling(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
