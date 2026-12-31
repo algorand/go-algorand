@@ -50,6 +50,33 @@ type SaltedKeySig struct {
 	Salt      basics.AddressSalt `codec:"slt"`
 	PublicKey []byte             `codec:"pk,allocbound=maxSigSchemePublicKeySize()"`
 	Signature []byte             `codec:"sig,allocbound=maxSigSchemeSignatureSize()"`
+
+	// A scheme whose PublicKey or Signature holds encoded structure keeps the
+	// decoded form in a field named for the scheme. Only Parse sets these, and
+	// nothing may modify what they point to, since copies of p share it. They
+	// are nil if Parse was not called or failed, so read them through a method
+	// that decodes in that case.
+
+	// ls is what Lsig returns for an ls-scheme SaltedKeySig.
+	ls *LogicSig `codec:"-"`
+}
+
+// Parse decodes the contents of a structured scheme once, for later use by
+// verification and fee accounting. Call it before sharing p with another
+// goroutine, and do not change PublicKey or Signature afterwards.
+//
+// It does not report malformed contents, because some protocols ignore them.
+// The methods that read the contents return the error.
+func (p *SaltedKeySig) Parse() {
+	if p.IsLogicSig() && p.ls == nil {
+		p.ls, _ = p.Lsig()
+	}
+}
+
+// Unparsed returns a copy of p that does not retain what Parse decoded.
+func (p SaltedKeySig) Unparsed() SaltedKeySig {
+	p.ls = nil
+	return p
 }
 
 // Blank returns true if the salted-key signature envelope is absent.
@@ -86,13 +113,17 @@ func (p SaltedKeySig) IsLogicSig() bool {
 // Lsig returns the logic signature an ls-scheme SaltedKeySig carries: the program
 // stands in for the public key, and its encoded arguments for the signature.
 // Returning a LogicSig lets a program authorizing from a SaltedKeySig be measured and
-// evaluated exactly like one in SignedTxn.Lsig.
-func (p SaltedKeySig) Lsig() (LogicSig, error) {
+// evaluated exactly like one in SignedTxn.Lsig. Callers must not modify the
+// result, which copies of p may share.
+func (p SaltedKeySig) Lsig() (*LogicSig, error) {
+	if p.ls != nil {
+		return p.ls, nil
+	}
 	args, err := DecodeLogicSigArgs(p.Signature)
 	if err != nil {
-		return LogicSig{}, err
+		return nil, err
 	}
-	return LogicSig{Logic: p.PublicKey, Args: args}, nil
+	return &LogicSig{Logic: p.PublicKey, Args: args}, nil
 }
 
 func (p SaltedKeySig) validateScheme(proto config.ConsensusParams) (sigScheme, error) {
