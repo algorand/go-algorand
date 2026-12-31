@@ -6025,6 +6025,23 @@ func TestEqualsCost(t *testing.T) {
 	}
 }
 
+// TestCoverCost shows that cover and uncover charge for how many stack values
+// they move.
+func TestCoverCost(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	for _, op := range []string{"cover", "uncover"} {
+		for _, tc := range []struct{ depth, cost uint64 }{
+			{0, 1}, {1, 1}, {32, 1}, {33, 2}, {64, 2}, {65, 3}, {254, 8},
+		} {
+			p := fmt.Sprintf("pushint 1; dupn 254; %s %d; popn 254", op, tc.depth)
+			testCost(t, p, 3+1, lengthCostVersion-1)
+			testCost(t, p, 3+tc.cost, lengthCostVersion)
+		}
+	}
+}
+
 // TestCostByLongest shows that ops costed with costByLongest charge the same
 // regardless of which argument is long.
 func TestCostByLongest(t *testing.T) {
@@ -6067,6 +6084,16 @@ func TestCostByLongest(t *testing.T) {
 	a.Equal(1+7*(2+2), counted.compute([]byte{0x00, 0x01, 0x07}, 1, stack))
 	a.Equal(1, counted.compute([]byte{0x00, 0x01, 0x00}, 1, stack))
 	a.Equal(1, counted.compute([]byte{0x00, 0x01}, 1, stack))
+
+	// chunkCount also uses that count, but charges for chunks of it
+	chunked := costDescriptor{chunkCost: 2, chunkSize: 32, chunkCount: true}.check()
+	a.Equal("2 per 32 of N, minimum 2", chunked.docCost(1))
+	for count, cost := range map[byte]int{0: 2, 1: 2, 32: 2, 33: 2 * 2, 255: 2 * 8} {
+		a.Equal(cost, chunked.compute([]byte{0x00, 0x01, count}, 1, nil), count)
+	}
+	a.Equal(2, chunked.compute([]byte{0x00, 0x01}, 1, nil))
+	a.Panics(func() { costDescriptor{baseCost: 1, chunkCount: true}.check() })
+	a.Panics(func() { costDescriptor{chunkCost: 1, chunkSize: 32, chunkCount: true, perCount: true}.check() })
 
 	a.Panics(func() { costDescriptor{baseCost: 1, longestOf: 2}.check() })
 	// the constructors take ints, but must not let them wrap in the narrow fields

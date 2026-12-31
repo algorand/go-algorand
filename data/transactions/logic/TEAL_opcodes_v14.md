@@ -728,6 +728,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x4e {uint8}
 - Stack: ..., [N items], A &rarr; ..., A, [N items]
 - remove top of stack, and place it deeper in the stack such that N elements are above it. Fails if stack depth <= N.
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v5
 
 ## uncover
@@ -736,6 +737,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x4f {uint8}
 - Stack: ..., A, [N items] &rarr; ..., [N items], A
 - remove the value at depth N in the stack and shift above items down so the Nth deep value is on top of the stack. Fails if stack depth <= N.
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v5
 
 ## concat

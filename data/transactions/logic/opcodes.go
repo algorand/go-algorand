@@ -99,7 +99,8 @@ const fullByteMathVersion = 14
 // for its length, == and != charge for the length of what they compare, and
 // match charges as much as == for each of its cases, since it may compare B to
 // every one of them. == and != need only the length of B, because bytes.Equal
-// examines contents only when the lengths match.
+// examines contents only when the lengths match. cover and uncover charge by
+// depth, because they move every stack value above it.
 const lengthCostVersion = 14
 
 // cryptoCostVersion is the first version with the current costs of sha256,
@@ -130,6 +131,10 @@ type costDescriptor struct {
 	// longestOf charges for the longest of this many arguments, starting at
 	// depth. Zero means just the argument at depth.
 	longestOf uint8
+	// chunkCount makes chunkCost apply to the count in the opcode's first
+	// immediate byte, such as the depth of a cover, instead of to the length of
+	// an argument.
+	chunkCount bool
 	// perCount charges 1, plus the cost described by the other fields for each
 	// unit of the count in the opcode's first immediate byte, such as the number
 	// of labels of a match.
@@ -150,6 +155,7 @@ func (cd costDescriptor) Empty() bool {
 		cd.chunkSize == 0 &&
 		cd.depth == 0 &&
 		cd.longestOf == 0 &&
+		!cd.chunkCount &&
 		!cd.perCount &&
 		cd.fn == nil &&
 		cd.doc == ""
@@ -167,6 +173,9 @@ func (cd costDescriptor) check() costDescriptor {
 	}
 	if cd.longestOf > 0 && cd.chunkCost == 0 {
 		panic(fmt.Sprintf("longestOf without a chunk cost %+v", cd))
+	}
+	if cd.chunkCount && (cd.chunkCost == 0 || cd.depth != 0 || cd.longestOf != 0 || cd.perCount) {
+		panic(fmt.Sprintf("chunkCount without a chunk cost, or with another use of arguments or the count %+v", cd))
 	}
 	if cd.fn != nil && cd.doc == "" {
 		panic(fmt.Sprintf("Cost fn is used without adding doc %+v", cd))
@@ -188,10 +197,15 @@ func (cd *costDescriptor) compute(program []byte, pc int, stack []stackValue) in
 func (cd *costDescriptor) computeDynamic(program []byte, pc int, stack []stackValue) int {
 	cost := cd.baseCost
 	if cd.chunkCost != 0 && cd.chunkSize != 0 {
-		top := len(stack) - 1 - int(cd.depth)
-		count := len(stack[top].Bytes)
-		for i := 1; i < int(cd.longestOf); i++ {
-			count = max(count, len(stack[top-i].Bytes))
+		var count int
+		if cd.chunkCount {
+			count = immediateCount(program, pc)
+		} else {
+			top := len(stack) - 1 - int(cd.depth)
+			count = len(stack[top].Bytes)
+			for i := 1; i < int(cd.longestOf); i++ {
+				count = max(count, len(stack[top-i].Bytes))
+			}
 		}
 		// Uses basics.DivCeil rather than (count/chunkSize) to match how Ethereum discretizes hashing costs.
 		chunks := basics.DivCeil(count, int(cd.chunkSize))
@@ -204,16 +218,20 @@ func (cd *costDescriptor) computeDynamic(program []byte, pc int, stack []stackVa
 		cost += cd.fn(stack)
 	}
 	if cd.perCount {
-		// The count may be missing, because cost is computed before checking
-		// that the immediates fit in the program. The error will be reported
-		// then.
-		count := 0
-		if pc+1 < len(program) {
-			count = int(program[pc+1])
-		}
-		cost = 1 + count*cost
+		cost = 1 + immediateCount(program, pc)*cost
 	}
 	return cost
+}
+
+// immediateCount returns the count in the first immediate byte of the opcode at
+// pc. The count may be missing, because the cost of opcodes without a fixed Size
+// is computed before checking that their immediates fit in the program. The
+// error will be reported then.
+func immediateCount(program []byte, pc int) int {
+	if pc+1 < len(program) {
+		return int(program[pc+1])
+	}
+	return 0
 }
 
 // docCost describes the cost of an opcode with argLen stack arguments.
@@ -244,6 +262,9 @@ func (cd *costDescriptor) docCost(argLen int) string {
 }
 
 func (cd *costDescriptor) chunkDoc(argLen int) string {
+	if cd.chunkCount {
+		return fmt.Sprintf("%d per %d of N", cd.chunkCost, cd.chunkSize)
+	}
 	idxFromStart := argLen - int(cd.depth) - 1
 	stackArg := string(rune(int('A') + idxFromStart))
 	if cd.longestOf > 1 {
@@ -419,6 +440,13 @@ func (d OpDetails) only(m RunMode) OpDetails {
 
 func (d OpDetails) costByLength(initial, perChunk, chunkSize, depth int) OpDetails {
 	d.FullCost = costByLength(initial, perChunk, chunkSize, depth).FullCost
+	return d
+}
+
+// costByCount is like costByLength, but charges for the count in the opcode's
+// first immediate byte.
+func (d OpDetails) costByCount(initial, perChunk, chunkSize int) OpDetails {
+	d.FullCost = costDescriptor{baseCost: initial, chunkCost: perChunk, chunkSize: narrow[uint16](chunkSize), chunkCount: true}.check()
 	return d
 }
 
@@ -814,7 +842,9 @@ var OpSpecs = []OpSpec{
 	{0x4c, "swap", opSwap, proto("aa:aa", "B, A"), 3, typed(typeSwap)},
 	{0x4d, "select", opSelect, proto("aai:a", "A or B"), 3, typed(typeSelect)},
 	{0x4e, "cover", opCover, proto("a:a", "[N items], A", "A, [N items]").stackExplain(opCoverStackChange), 5, immediates("n").typed(typeCover)},
+	{0x4e, "cover", opCover, proto("a:a", "[N items], A", "A, [N items]").stackExplain(opCoverStackChange), lengthCostVersion, immediates("n").typed(typeCover).costByCount(0, 1, 32)},
 	{0x4f, "uncover", opUncover, proto("a:a", "A, [N items]", "[N items], A").stackExplain(opUncoverStackChange), 5, immediates("n").typed(typeUncover)},
+	{0x4f, "uncover", opUncover, proto("a:a", "A, [N items]", "[N items], A").stackExplain(opUncoverStackChange), lengthCostVersion, immediates("n").typed(typeUncover).costByCount(0, 1, 32)},
 
 	// byteslice processing / StringOps
 	{0x50, "concat", opConcat, proto("bb:b"), 2, detDefault()},
@@ -1158,7 +1188,7 @@ var opsByOpcode [LogicVersion + 1][256]OpSpec
 func addToSubOps(table *[256]OpSpec, oi OpSpec) {
 	// compute() looks for the count right after the opcode byte, where a
 	// sub-opcode's own byte would be.
-	if oi.FullCost.perCount {
+	if oi.FullCost.chunkCount || oi.FullCost.perCount {
 		panic(fmt.Sprintf("%s: sub-opcodes cannot have count costs", oi.Name))
 	}
 	prefix := &table[oi.Opcode]
