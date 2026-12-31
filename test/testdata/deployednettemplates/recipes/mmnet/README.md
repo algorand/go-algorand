@@ -27,3 +27,5 @@ The analysis of mainnet relays was done on 2022-07-07, and the total number of r
 | AWS      | sa-east-1      | Sao Paulo, Brazil       | 4 (include 1 in Rio)                 |
 
 > `NOTE`: These values are represented by a dict in [gen_topology.py](./gen_topology.py)
+
+> `NOTE`: mmnet does not use `ap-south-1` (Mumbai) or `me-south-1` (Bahrain), because algonet's base AMI is not published there. Their hosts are placed in `ap-southeast-1` (Singapore) and `eu-south-1` (Milan) instead.

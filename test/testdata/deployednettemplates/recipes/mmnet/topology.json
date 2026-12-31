@@ -745,6 +745,14 @@
       "Template": "AWS-EU-SOUTH-1-m5d.4xl"
     },
     {
+      "Name": "R87",
+      "Template": "AWS-EU-SOUTH-1-m5d.4xl"
+    },
+    {
+      "Name": "R88",
+      "Template": "AWS-EU-SOUTH-1-m5d.4xl"
+    },
+    {
       "Name": "N90",
       "Template": "AWS-EU-SOUTH-1-m5d.4xl"
     },
@@ -761,16 +769,20 @@
       "Template": "AWS-EU-SOUTH-1-m5d.4xl"
     },
     {
+      "Name": "N94",
+      "Template": "AWS-EU-SOUTH-1-m5d.4xl"
+    },
+    {
+      "Name": "N95",
+      "Template": "AWS-EU-SOUTH-1-m5d.4xl"
+    },
+    {
       "Name": "NPN12",
       "Template": "AWS-EU-SOUTH-1-m5d.4xl"
     },
     {
-      "Name": "R87",
-      "Template": "AWS-AP-EAST-1-m5d.4xl"
-    },
-    {
-      "Name": "R88",
-      "Template": "AWS-AP-EAST-1-m5d.4xl"
+      "Name": "NPN13",
+      "Template": "AWS-EU-SOUTH-1-m5d.4xl"
     },
     {
       "Name": "R89",
@@ -785,11 +797,11 @@
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
-      "Name": "N94",
+      "Name": "R92",
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
-      "Name": "N95",
+      "Name": "R93",
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
@@ -825,7 +837,11 @@
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
-      "Name": "NPN13",
+      "Name": "N104",
+      "Template": "AWS-AP-EAST-1-m5d.4xl"
+    },
+    {
+      "Name": "N105",
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
@@ -833,28 +849,12 @@
       "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
-      "Name": "R92",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "R93",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
+      "Name": "NPN15",
+      "Template": "AWS-AP-EAST-1-m5d.4xl"
     },
     {
       "Name": "R94",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "N104",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "N105",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "NPN15",
-      "Template": "AWS-AP-SOUTH-1-m5d.4xl"
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
     {
       "Name": "R95",
@@ -905,6 +905,14 @@
       "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
     {
+      "Name": "R107",
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
+    },
+    {
+      "Name": "R108",
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
+    },
+    {
       "Name": "N106",
       "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
@@ -913,16 +921,20 @@
       "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
     {
+      "Name": "N108",
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
+    },
+    {
+      "Name": "N109",
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
+    },
+    {
       "Name": "NPN16",
       "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
     {
-      "Name": "R107",
-      "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
-    },
-    {
-      "Name": "R108",
-      "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
+      "Name": "NPN17",
+      "Template": "AWS-AP-SOUTHEAST-1-m5d.4xl"
     },
     {
       "Name": "R109",
@@ -933,11 +945,11 @@
       "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
-      "Name": "N108",
+      "Name": "R111",
       "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
-      "Name": "N109",
+      "Name": "R112",
       "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
@@ -949,32 +961,32 @@
       "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
-      "Name": "NPN17",
+      "Name": "N112",
       "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
-      "Name": "R111",
-      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
-    },
-    {
-      "Name": "N112",
-      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
-    },
-    {
       "Name": "N113",
-      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
+      "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
       "Name": "NPN18",
-      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
-    },
-    {
-      "Name": "R112",
-      "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
+      "Template": "AWS-AP-SOUTHEAST-2-m5d.4xl"
     },
     {
       "Name": "R113",
-      "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
+      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
+    },
+    {
+      "Name": "N114",
+      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
+    },
+    {
+      "Name": "N115",
+      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
+    },
+    {
+      "Name": "NPN19",
+      "Template": "AWS-AP-NORTHEAST-2-m5d.4xl"
     },
     {
       "Name": "R114",
@@ -1029,11 +1041,11 @@
       "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
-      "Name": "N114",
+      "Name": "R127",
       "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
-      "Name": "N115",
+      "Name": "R128",
       "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
@@ -1077,28 +1089,16 @@
       "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
-      "Name": "NPN19",
+      "Name": "N126",
       "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
-      "Name": "R127",
-      "Template": "AWS-ME-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "R128",
-      "Template": "AWS-ME-SOUTH-1-m5d.4xl"
-    },
-    {
-      "Name": "N126",
-      "Template": "AWS-ME-SOUTH-1-m5d.4xl"
-    },
-    {
       "Name": "N127",
-      "Template": "AWS-ME-SOUTH-1-m5d.4xl"
+      "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
       "Name": "NPN20",
-      "Template": "AWS-ME-SOUTH-1-m5d.4xl"
+      "Template": "AWS-AP-NORTHEAST-3-m5d.4xl"
     },
     {
       "Name": "R129",
