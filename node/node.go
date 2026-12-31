@@ -649,6 +649,11 @@ func (node *AlgorandFullNode) broadcastSignedTxGroup(txgroup []transactions.Sign
 		return err
 	}
 
+	// Verification and the transaction pool share the decoded form.
+	for i := range txgroup {
+		txgroup[i].Parse()
+	}
+
 	_, err = verify.TxnGroup(txgroup, &b, node.ledger.VerifiedTransactionCache(), node.ledger)
 	if err != nil {
 		node.log.With(transactions.LogEncoding(verify.RefusedTxns(txgroup, err))).Warnf("malformed transaction: %v", err)
