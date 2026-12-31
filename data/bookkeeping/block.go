@@ -887,6 +887,10 @@ func (block Block) DecodePaysetGroups() ([][]transactions.SignedTxnWithAD, error
 		if err != nil {
 			return nil, err
 		}
+		// Evaluation and signature verification share the decoded form.
+		for i := range group {
+			group[i].Parse()
+		}
 		res = append(res, group)
 	}
 	return res, nil
@@ -894,6 +898,8 @@ func (block Block) DecodePaysetGroups() ([][]transactions.SignedTxnWithAD, error
 
 // PaysetGroups decodes block.Payset using DecodeSignedTxn and yields
 // one transaction group at a time. It stops after yielding an error.
+// It does not call SignedTxn.Parse, so callers that read structured
+// signatures repeatedly should use DecodePaysetGroups.
 func (block Block) PaysetGroups() iter.Seq2[[]transactions.SignedTxnWithAD, error] {
 	return func(yield func([]transactions.SignedTxnWithAD, error) bool) {
 		var lastGroup []transactions.SignedTxnWithAD
