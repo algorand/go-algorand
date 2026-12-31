@@ -585,19 +585,17 @@ var sendCmd = &cobra.Command{
 				pks[i] = crypto.PublicKey(addr)
 			}
 
-			addr, err1 := transactions.MultisigAddrGen(1, uint8(threshold), pks)
+			stx.Msig = transactions.UnsignedMultisig(1, uint8(threshold), pks)
+			addr, err1 := stx.Msig.Address()
 			if err1 != nil {
 				reportErrorf(msigParseError, err1)
 			}
 
-			// Generate the multisig and assign to the txn
-			stx.Msig = transactions.MultisigPreimageFromPKs(1, uint8(threshold), pks)
-
 			// Append the signer since it's a rekey txn
-			if basics.Address(addr) == stx.Txn.Sender {
+			if addr == stx.Txn.Sender {
 				reportErrorf("AuthAddr cannot be the same as the transaction sender")
 			}
-			stx.AuthAddr = basics.Address(addr)
+			stx.AuthAddr = addr
 		}
 
 		if outFilename == "" {

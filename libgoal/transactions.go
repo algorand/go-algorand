@@ -149,11 +149,11 @@ func (c *Client) MultisigSignProgramWithWallet(walletHandle, pw, program []byte,
 	if err != nil {
 		return
 	}
-	msigAddr, err := transactions.MultisigAddrGenWithSubsigs(partial.Version, partial.Threshold, partial.Subsigs)
+	msigAddr, err := partial.Address()
 	if err != nil {
 		return
 	}
-	resp, err := kmd.MultisigSignProgram(walletHandle, pw, basics.Address(msigAddr).String(), program, crypto.PublicKey(addr), partial, useLegacyMsig)
+	resp, err := kmd.MultisigSignProgram(walletHandle, pw, msigAddr.String(), program, crypto.PublicKey(addr), partial, useLegacyMsig)
 	if err != nil {
 		return
 	}

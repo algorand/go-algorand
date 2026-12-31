@@ -294,9 +294,9 @@ func generateMultiSigAccounts(t *testing.T, numAccs int) ([]*crypto.SignatureSec
 
 	// create multiAccounts
 	for i := 0; i < numAccs; i += 3 {
-		multiSigAdd, err := transactions.MultisigAddrGen(1, 2, pks[i:i+3])
+		multiSigAddr, err := transactions.UnsignedMultisig(1, 2, pks[i:i+3]).Address()
 		require.NoError(t, err)
-		multiAddress[i/3] = basics.Address(multiSigAdd)
+		multiAddress[i/3] = multiSigAddr
 	}
 	return secrets, addresses, pks, multiAddress
 }
@@ -2572,15 +2572,16 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 	t.Run("MultisigToSingleSig", func(t *testing.T) {
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
+		msigAddr, err := transactions.UnsignedMultisig(1, 1, pks).Address()
 		require.NoError(t, err)
+		digest := crypto.Digest(msigAddr)
 
 		// Sign in multisig context
 		var msig transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			msig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: digest, Program: program}, digest, 1, 1, pks, *secrets[0])
 		} else { // v40: use Program directly
-			msig, err = transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secrets[0])
+			msig, err = transactions.MultisigSign(logic.Program(program), digest, 1, 1, pks, *secrets[0])
 		}
 		require.NoError(t, err)
 
@@ -2605,14 +2606,13 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 
 		// Create multisig with same key
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier}
-		msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
+		msigWithSingleSig := transactions.UnsignedMultisig(1, 1, pks)
+		msigAddr, err := msigWithSingleSig.Address()
 		require.NoError(t, err)
 
 		// Try to use single sig in multisig
-		stxn := makeTestTxn(basics.Address(msigAddr))
-		msigWithSingleSig := transactions.MultisigSig{Version: 1, Threshold: 1,
-			Subsigs: []transactions.MultisigSubsig{{Key: secrets[0].SignatureVerifier, Sig: singleSig}},
-		}
+		stxn := makeTestTxn(msigAddr)
+		msigWithSingleSig.Subsigs[0].Sig = singleSig
 
 		if useLMsig { // >=v41: use LMsig field
 			stxn.Lsig = transactions.LogicSig{Logic: program, LMsig: msigWithSingleSig}
@@ -2630,27 +2630,29 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		pks1 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier, secrets[2].SignatureVerifier}
 		pks2 := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
 
-		msigAddr1, err := transactions.MultisigAddrGen(1, 2, pks1)
+		msigAddr1, err := transactions.UnsignedMultisig(1, 2, pks1).Address()
 		require.NoError(t, err)
-		msigAddr2, err := transactions.MultisigAddrGen(1, 2, pks2)
+		digest1 := crypto.Digest(msigAddr1)
+		msigAddr2, err := transactions.UnsignedMultisig(1, 2, pks2).Address()
 		require.NoError(t, err)
+		digest2 := crypto.Digest(msigAddr2)
 
 		// Sign for each multisig
 		var sig1, sig2 transactions.MultisigSig
 		if useLMsig { // >=v41: use MultisigProgram with address binding
-			sig1, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr1, Program: program}, msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.MultisigProgram{Addr: digest1, Program: program}, digest1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr2, Program: program}, msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: digest2, Program: program}, digest2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		} else { // v40: use Program directly
-			sig1, err = transactions.MultisigSign(logic.Program(program), msigAddr1, 1, 2, pks1, *secrets[0])
+			sig1, err = transactions.MultisigSign(logic.Program(program), digest1, 1, 2, pks1, *secrets[0])
 			require.NoError(t, err)
-			sig2, err = transactions.MultisigSign(logic.Program(program), msigAddr2, 1, 2, pks2, *secrets[1])
+			sig2, err = transactions.MultisigSign(logic.Program(program), digest2, 1, 2, pks2, *secrets[1])
 			require.NoError(t, err)
 		}
 
 		// Try to mix signatures from different multisigs
-		stxn := makeTestTxn(basics.Address(msigAddr2))
+		stxn := makeTestTxn(msigAddr2)
 		mixedMsig := transactions.MultisigSig{Version: 1, Threshold: 2,
 			Subsigs: []transactions.MultisigSubsig{
 				{Key: secrets[0].SignatureVerifier, Sig: sig1.Subsigs[0].Sig}, // from msigAddr1
@@ -2676,20 +2678,21 @@ func testLogicSigMultisigValidation(t *testing.T, consensusVer protocol.Consensu
 		}
 
 		pks := []crypto.PublicKey{secrets[0].SignatureVerifier, secrets[1].SignatureVerifier}
-		msigAddr, err := transactions.MultisigAddrGen(1, 2, pks)
+		msigAddr, err := transactions.UnsignedMultisig(1, 2, pks).Address()
 		require.NoError(t, err)
+		digest := crypto.Digest(msigAddr)
 
 		// Sign with address binding
-		sig1, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[0])
+		sig1, err := transactions.MultisigSign(logic.MultisigProgram{Addr: digest, Program: program}, digest, 1, 2, pks, *secrets[0])
 		require.NoError(t, err)
-		sig2, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 2, pks, *secrets[1])
+		sig2, err := transactions.MultisigSign(logic.MultisigProgram{Addr: digest, Program: program}, digest, 1, 2, pks, *secrets[1])
 		require.NoError(t, err)
 
 		msig, err := transactions.MultisigAssemble([]transactions.MultisigSig{sig1, sig2})
 		require.NoError(t, err)
 
 		// Create a transaction
-		stxn := makeTestTxn(basics.Address(msigAddr))
+		stxn := makeTestTxn(msigAddr)
 
 		// Test with Msig field - should be rejected
 		stxn.Lsig = transactions.LogicSig{Logic: program, Msig: msig}
@@ -2730,14 +2733,15 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 	secret := crypto.GenerateSignatureSecrets(seed)
 	pks := []crypto.PublicKey{secret.SignatureVerifier}
 
-	msigAddr, err := transactions.MultisigAddrGen(1, 1, pks)
+	msigAddr, err := transactions.UnsignedMultisig(1, 1, pks).Address()
 	require.NoError(t, err)
+	digest := crypto.Digest(msigAddr)
 
 	// Sign with both methods
-	msig, err := transactions.MultisigSign(logic.Program(program), msigAddr, 1, 1, pks, *secret)
+	msig, err := transactions.MultisigSign(logic.Program(program), digest, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
-	lmsig, err := transactions.MultisigSign(logic.MultisigProgram{Addr: msigAddr, Program: program}, msigAddr, 1, 1, pks, *secret)
+	lmsig, err := transactions.MultisigSign(logic.MultisigProgram{Addr: digest, Program: program}, digest, 1, 1, pks, *secret)
 	require.NoError(t, err)
 
 	// Create test transaction
@@ -2745,7 +2749,7 @@ func TestLogicSigMsigBothFlags(t *testing.T) {
 		Txn: transactions.Transaction{
 			Type: protocol.PaymentTx,
 			Header: transactions.Header{
-				Sender:      basics.Address(msigAddr),
+				Sender:      msigAddr,
 				Fee:         basics.MicroAlgos{Raw: 1000},
 				FirstValid:  1,
 				LastValid:   100,

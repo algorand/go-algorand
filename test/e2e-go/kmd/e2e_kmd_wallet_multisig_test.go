@@ -229,13 +229,9 @@ func TestMultisigSign(t *testing.T) {
 	err = f.Client.DoV1Request(req3, &resp3)
 	a.NoError(err)
 
-	// Assemble them into a signed transaction and see if it verifies
-	_, err = transactions.AssembleSignedTxn(tx, crypto.Signature{}, msig)
-	a.NoError(err)
-
-	// TODO See if the signature verifies
-	// err = stxn.Verify()
-	// a.NoError(err)
+	var signed transactions.MultisigSig
+	a.NoError(protocol.Decode(resp3.Multisig, &signed))
+	a.NoError(transactions.MultisigVerify(tx, crypto.Digest(msigAddr), signed))
 }
 
 func TestMultisigSignWithSigner(t *testing.T) {
@@ -315,10 +311,9 @@ func TestMultisigSignWithSigner(t *testing.T) {
 	err = f.Client.DoV1Request(req3, &resp3)
 	a.NoError(err)
 
-	// Assemble them into a signed transaction and see if it verifies
-	_, err = transactions.AssembleSignedTxn(tx, crypto.Signature{}, msig)
-	a.NoError(err)
-
+	var signed transactions.MultisigSig
+	a.NoError(protocol.Decode(resp3.Multisig, &signed))
+	a.NoError(transactions.MultisigVerify(tx, crypto.Digest(msigAddr), signed))
 }
 
 func TestMultisigSignWithWrongSigner(t *testing.T) {

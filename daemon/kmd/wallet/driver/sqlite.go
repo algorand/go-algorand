@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/mattn/go-sqlite3"
@@ -1001,10 +1002,11 @@ func (sw *SQLiteWallet) DeleteKey(addr crypto.Digest, pw []byte) (err error) {
 // ImportMultisigAddr imports a multisig address, taking in version, threshold,
 // and public keys
 func (sw *SQLiteWallet) ImportMultisigAddr(version, threshold uint8, pks []crypto.PublicKey) (addr crypto.Digest, err error) {
-	addr, err = transactions.MultisigAddrGen(version, threshold, pks)
+	msigAddr, err := transactions.UnsignedMultisig(version, threshold, pks).Address()
 	if err != nil {
-		return
+		return crypto.Digest{}, err
 	}
+	addr = crypto.Digest(msigAddr)
 
 	// Connect to the database
 	db, err := sqlx.Connect("sqlite3", dbConnectionURL(sw.dbPath))
@@ -1051,8 +1053,9 @@ func (sw *SQLiteWallet) LookupMultisigPreimage(addr crypto.Digest) (version, thr
 	}
 
 	// Sanity check: make sure the preimage is correct
-	addr2, err := transactions.MultisigAddrGen(uint8(versionCandidate), uint8(thresholdCandidate), pksCandidate)
-	if addr2 != addr {
+	msig := transactions.UnsignedMultisig(uint8(versionCandidate), uint8(thresholdCandidate), pksCandidate)
+	addr2, err := msig.Address()
+	if crypto.Digest(addr2) != addr {
 		err = errTampering
 		return
 	}
@@ -1215,11 +1218,11 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 	// We were given a partial multisig, so add to it
 
 	// Check preimage matches tx src address
-	var addr crypto.Digest
-	addr, err = transactions.MultisigAddrGenWithSubsigs(partial.Version, partial.Threshold, partial.Subsigs)
+	msigAddr, err := partial.Address()
 	if err != nil {
 		return
 	}
+	addr := crypto.Digest(msigAddr)
 
 	// Check that the multisig address equals to either sender or signer
 	if addr != crypto.Digest(tx.Src()) && addr != signer {
@@ -1227,15 +1230,9 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 		return
 	}
 
-	// Check that key is one of the ones in the preimage
-	err = errMsigWrongKey
-	for _, subsig := range partial.Subsigs {
-		if pk == subsig.Key {
-			err = nil
-			break
-		}
-	}
-	if err != nil {
+	members := partial.Members()
+	if !slices.Contains(members, pk) {
+		err = errMsigWrongKey
 		return
 	}
 
@@ -1252,8 +1249,7 @@ func (sw *SQLiteWallet) MultisigSignTransaction(tx transactions.Transaction, pk 
 	}
 
 	// Sign the transaction, and merge the multisig into the partial
-	version, threshold, pks := partial.Preimage()
-	msig2, err := transactions.MultisigSign(tx, addr, version, threshold, pks, *secrets)
+	msig2, err := transactions.MultisigSign(tx, addr, partial.Version, partial.Threshold, members, *secrets)
 	if err != nil {
 		return
 	}
@@ -1269,6 +1265,13 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 	err = sw.CheckPassword(pw)
 	if err != nil {
 		return
+	}
+
+	var program crypto.Hashable
+	if useLegacyMsig {
+		program = logic.Program(data)
+	} else {
+		program = logic.MultisigProgram{Addr: src, Program: data}
 	}
 
 	if partial.Version == 0 && partial.Threshold == 0 && len(partial.Subsigs) == 0 {
@@ -1298,37 +1301,25 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 		}
 
 		// Sign the program
-		from := src
-		if useLegacyMsig {
-			sig, err = transactions.MultisigSign(logic.Program(data), from, version, threshold, pks, *secrets)
-		} else {
-			sig, err = transactions.MultisigSign(logic.MultisigProgram{Addr: from, Program: data}, from, version, threshold, pks, *secrets)
-		}
+		sig, err = transactions.MultisigSign(program, src, version, threshold, pks, *secrets)
 		return
 	}
 
 	// We were given a partial multisig, so add to it
 
 	// Check preimage matches tx src address
-	var addr crypto.Digest
-	addr, err = transactions.MultisigAddrGenWithSubsigs(partial.Version, partial.Threshold, partial.Subsigs)
+	msigAddr, err := partial.Address()
 	if err != nil {
 		return
 	}
-	if addr != src {
+	if crypto.Digest(msigAddr) != src {
 		err = errMsigWrongAddr
 		return
 	}
 
-	// Check that key is one of the ones in the preimage
-	err = errMsigWrongKey
-	for _, subsig := range partial.Subsigs {
-		if pk == subsig.Key {
-			err = nil
-			break
-		}
-	}
-	if err != nil {
+	members := partial.Members()
+	if !slices.Contains(members, pk) {
+		err = errMsigWrongKey
 		return
 	}
 
@@ -1345,13 +1336,7 @@ func (sw *SQLiteWallet) MultisigSignProgram(data []byte, src crypto.Digest, pk c
 	}
 
 	// Sign the program and merge the multisig into the partial
-	version, threshold, pks := partial.Preimage()
-	var msig2 transactions.MultisigSig
-	if useLegacyMsig {
-		msig2, err = transactions.MultisigSign(logic.Program(data), addr, version, threshold, pks, *secrets)
-	} else {
-		msig2, err = transactions.MultisigSign(logic.MultisigProgram{Addr: addr, Program: data}, addr, version, threshold, pks, *secrets)
-	}
+	msig2, err := transactions.MultisigSign(program, src, partial.Version, partial.Threshold, members, *secrets)
 	if err != nil {
 		return
 	}
