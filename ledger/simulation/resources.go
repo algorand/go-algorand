@@ -478,7 +478,7 @@ type groupResourceTracker struct {
 	// sharing was added).
 	localTxnResources []ResourceTracker
 
-	// startingBoxes is the total number of box references in the group, as submitted
+	// startingBoxes is the total number of box references in the group, as submitted in Boxes or Access
 	startingBoxes int
 }
 
@@ -489,6 +489,12 @@ func makeGroupResourceTracker(txns []transactions.SignedTxnWithAD, proto *config
 	for i := range txns {
 		localTxnResources[i] = makeTxnResourceTracker(&txns[i].Txn, proto)
 		startingBoxes += len(txns[i].Txn.Boxes)
+		for _, rr := range txns[i].Txn.Access {
+			// A box or an empty ref is an io quota bump, as in EvalContract
+			if !rr.Box.Empty() || rr.Empty() {
+				startingBoxes++
+			}
+		}
 		if txns[i].Txn.Type != protocol.ApplicationCallTx {
 			nonAppCalls++
 		}

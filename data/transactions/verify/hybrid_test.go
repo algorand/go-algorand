@@ -75,10 +75,14 @@ func TestHybridTransactions(t *testing.T) {
 	var blank transactions.SaltedKeySig
 
 	t.Run("direct", func(t *testing.T) {
-		cache := MakeVerifiedTransactionCache(10)
-		group := []transactions.SignedTxn{{Txn: txn, SKsig: proof(t, ed, blank, blank)}}
+		cache := MakeVerifiedTransactionCache(10).(*verifiedTransactionCache)
+		stx := transactions.SignedTxn{Txn: txn, SKsig: proof(t, ed, blank, blank)}
+		group := []transactions.SignedTxn{stx}
+		group[0].Parse()
 		_, err := TxnGroup(group, &hdr, cache, ledger)
 		require.NoError(t, err)
+		require.Equal(t, stx.SKsig, *cache.buckets[cache.base][stx.ID()].sigs.sksig)
+		require.NotEqual(t, stx.SKsig, group[0].SKsig)
 		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
 		old := createDummyBlockHeader(protocol.ConsensusV43)
 		_, err = TxnGroup(group, &old, cache, ledger)
@@ -93,7 +97,7 @@ func TestHybridTransactions(t *testing.T) {
 		}{{group, 1}, {other, 0}} {
 			estimate, err := UnverifiedTxnSigJob{TxnGroup: tc.group}.GetNumberOfBatchableItems()
 			require.NoError(t, err)
-			require.EqualValues(t, 255, estimate)
+			require.EqualValues(t, tc.enqueued, estimate)
 			batch := crypto.MakeBatchVerifier()
 			_, err = txnGroupBatchPrep(tc.group, &hdr, ledger, batch, nil)
 			require.NoError(t, err)
@@ -129,6 +133,8 @@ func TestHybridTransactions(t *testing.T) {
 			stx := transactions.SignedTxn{Txn: tx, SKsig: p}
 			var decoded transactions.SignedTxn
 			require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
+			decoded.Parse()
+			require.Zero(t, decoded.SKsig.BatchSizeEstimate())
 			require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), tc.want)
 		}
 	})
@@ -140,6 +146,7 @@ func TestHybridTransactions(t *testing.T) {
 		stx := transactions.SignedTxn{Txn: txn, SKsig: p}
 		var decoded transactions.SignedTxn
 		require.NoError(t, protocol.Decode(protocol.Encode(&stx), &decoded))
+		decoded.Parse()
 		require.ErrorContains(t, verifyTxnGroup([]transactions.SignedTxn{decoded}, &hdr), "noncanonical hs proof")
 	})
 
@@ -154,12 +161,15 @@ func TestHybridTransactions(t *testing.T) {
 		require.NoError(t, err)
 		stx := transactions.SignedTxn{Txn: txn, Lsig: transactions.LogicSig{Logic: ops.Program, SKsig: proof(t, a, blank, b)}}
 		group := []transactions.SignedTxn{stx}
+		group[0].Parse()
 		estimate, err := UnverifiedTxnSigJob{TxnGroup: group}.GetNumberOfBatchableItems()
 		require.NoError(t, err)
 		require.Zero(t, estimate)
-		cache := MakeVerifiedTransactionCache(10)
+		cache := MakeVerifiedTransactionCache(10).(*verifiedTransactionCache)
 		_, err = TxnGroup(group, &hdr, cache, ledger)
 		require.NoError(t, err)
+		require.Equal(t, stx.Lsig.SKsig, cache.buckets[cache.base][stx.ID()].sigs.lsig.SKsig)
+		require.NotEqual(t, stx.Lsig.SKsig, group[0].Lsig.SKsig)
 		require.Empty(t, cache.GetUnverifiedTransactionGroups([][]transactions.SignedTxn{group}, spec, version))
 		old := createDummyBlockHeader(protocol.ConsensusV43)
 		_, err = TxnGroup(group, &old, cache, ledger)
@@ -257,6 +267,7 @@ func TestHybridLegacyBounds(t *testing.T) {
 	signed := group[0]
 	hs := transactions.SaltedKeySig{Scheme: protocol.SigSchemeHybrid, Signature: make([]byte, 17_280)}
 	signed.Lsig.SKsig = hs
+	signed.Parse()
 	require.NoError(t, verifyTxnGroup([]transactions.SignedTxn{signed}, &hdr))
 
 	// One more byte is refused, even though nothing reads the field.

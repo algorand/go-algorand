@@ -21,8 +21,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/algorand/msgp/msgp"
-
 	"github.com/algorand/go-algorand/config"
 	"github.com/algorand/go-algorand/crypto"
 	"github.com/algorand/go-algorand/data/basics"
@@ -52,6 +50,39 @@ type SaltedKeySig struct {
 	Salt      basics.AddressSalt `codec:"slt"`
 	PublicKey []byte             `codec:"pk,allocbound=maxSigSchemePublicKeySize()"`
 	Signature []byte             `codec:"sig,allocbound=maxSigSchemeSignatureSize()"`
+
+	// A scheme whose PublicKey or Signature holds encoded structure keeps the
+	// decoded form in a field named for the scheme. Only Parse sets these, and
+	// nothing may modify what they point to, since copies of p share it. They
+	// are nil if Parse was not called or failed, so read them through a method
+	// that decodes in that case.
+
+	// ls is what Lsig returns for an ls-scheme SaltedKeySig.
+	ls *LogicSig `codec:"-"`
+	// hs holds the policy and proof of an hs-scheme SaltedKeySig.
+	hs *hybridSig `codec:"-"`
+}
+
+// Parse decodes the contents of a structured scheme once, for later use by
+// verification and fee accounting. Call it before sharing p with another
+// goroutine, and do not change PublicKey or Signature afterwards.
+//
+// It does not report malformed contents, because some protocols ignore them.
+// The methods that read the contents return the error.
+func (p *SaltedKeySig) Parse() {
+	switch {
+	case p.IsLogicSig() && p.ls == nil:
+		p.ls, _ = p.Lsig()
+	case p.Scheme == protocol.SigSchemeHybrid && p.hs == nil:
+		p.hs, _ = p.hybrid()
+	}
+}
+
+// Unparsed returns a copy of p that does not retain what Parse decoded.
+func (p SaltedKeySig) Unparsed() SaltedKeySig {
+	p.ls = nil
+	p.hs = nil
+	return p
 }
 
 // Blank returns true if the salted-key signature envelope is absent.
@@ -88,13 +119,17 @@ func (p SaltedKeySig) IsLogicSig() bool {
 // Lsig returns the logic signature an ls-scheme SaltedKeySig carries: the program
 // stands in for the public key, and its encoded arguments for the signature.
 // Returning a LogicSig lets a program authorizing from a SaltedKeySig be measured and
-// evaluated exactly like one in SignedTxn.Lsig.
-func (p SaltedKeySig) Lsig() (LogicSig, error) {
+// evaluated exactly like one in SignedTxn.Lsig. Callers must not modify the
+// result, which copies of p may share.
+func (p SaltedKeySig) Lsig() (*LogicSig, error) {
+	if p.ls != nil {
+		return p.ls, nil
+	}
 	args, err := DecodeLogicSigArgs(p.Signature)
 	if err != nil {
-		return LogicSig{}, err
+		return nil, err
 	}
-	return LogicSig{Logic: p.PublicKey, Args: args}, nil
+	return &LogicSig{Logic: p.PublicKey, Args: args}, nil
 }
 
 func (p SaltedKeySig) validateScheme(proto config.ConsensusParams) (sigScheme, error) {
@@ -140,18 +175,11 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
-	if err := p.checkAuthorizer(authorizer); err != nil {
-		return nil, err
+	if derived := p.Address(); derived != authorizer {
+		return nil, fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derived, authorizer)
 	}
 
 	return scheme.verifier, nil
-}
-
-func (p SaltedKeySig) checkAuthorizer(authorizer basics.Address) error {
-	if derived := p.Address(); derived != authorizer {
-		return fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derived, authorizer)
-	}
-	return nil
 }
 
 // ValidateEnvelope validates the stateless consensus-relevant salted-key signature
@@ -173,12 +201,12 @@ func (p SaltedKeySig) Verify(proto config.ConsensusParams, message crypto.Hashab
 // With a nil batch it verifies every signature inline. On error the caller
 // must discard any signatures enqueued for the failed group.
 func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	if p.Scheme == protocol.SigSchemeHybrid {
-		return p.verifyHybrid(proto, message, authorizer, batch)
-	}
 	verifier, err := p.validateEnvelope(proto, authorizer)
 	if err != nil {
 		return err
+	}
+	if p.Scheme == protocol.SigSchemeHybrid {
+		return p.verifyHybrid(proto, message, batch)
 	}
 	if verifier == nil {
 		return errLogicSigNotEvaluated
@@ -186,10 +214,6 @@ func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Has
 	if len(p.Signature) == 0 {
 		return errSaltedKeySigEmpty
 	}
-	return p.verifySignature(verifier, message, batch)
-}
-
-func (p SaltedKeySig) verifySignature(verifier crypto.SigSchemeVerifier, message crypto.Hashable, batch crypto.BatchEnqueuer) error {
 	if preparer, ok := verifier.(crypto.SigSchemeBatchPreparer); ok && batch != nil {
 		return preparer.BatchPrep(message, p.PublicKey, p.Signature, batch)
 	}
@@ -203,19 +227,20 @@ func (p SaltedKeySig) Batched() bool {
 }
 
 // BatchSizeEstimate bounds the number of signatures BatchPrep can enqueue.
-// Count all hs members so scheduling never needs to decode the proof.
+// For hs, only signed slots with a batch verifier contribute.
 func (p SaltedKeySig) BatchSizeEstimate() uint64 {
 	if p.Scheme == protocol.SigSchemeHybrid {
-		// In a canonical policy the two-entry map starts with "m".
-		rest, ok := bytes.CutPrefix(p.PublicKey, []byte{0x82, 0xa1, 'm'})
-		if !ok {
+		hs, err := p.hybrid()
+		if err != nil {
 			return 0
 		}
-		n, _, _, err := msgp.ReadArrayHeaderBytes(rest)
-		if err != nil || n < 1 || n > maxHybridMembers {
-			return 0
+		var count uint64
+		for _, slot := range hs.slots {
+			if len(slot.Signature) != 0 && slot.Batched() {
+				count++
+			}
 		}
-		return uint64(n)
+		return count
 	}
 	if p.Batched() {
 		return 1
