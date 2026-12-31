@@ -260,6 +260,9 @@ type ConsensusParams struct {
 	// EnforceAuthAddrSenderDiff requires that AuthAddr must be empty or different from Sender
 	EnforceAuthAddrSenderDiff bool
 
+	// DisallowFeeSinkSender prohibits FeeSink as Sender for all transaction types.
+	DisallowFeeSinkSender bool
+
 	// application support
 	Application bool
 
@@ -655,6 +658,16 @@ type ConsensusParams struct {
 	// can choose an address that is not an Edwards25519 point.
 	EnableSigSchemeLogicSig bool
 
+	// SigCostVersion selects the signature verification budget table.
+	// Zero keeps Falcon-1024's fixed surcharge of two minimum fees.
+	// Later versions charge for signature bytes and verification separately.
+	SigCostVersion uint64
+
+	// PerSigOpBudgetSurcharge is the fraction of a basic min fee charged per
+	// unit of verification budget above one plain Ed25519 signature.
+	// A zero rate leaves the signature byte charge intact.
+	PerSigOpBudgetSurcharge basics.Micros
+
 	// RequireLogicSigArgAccess requires that a LogicSig carry no argument it did
 	// not read: nothing above the highest index it read, and nothing unread
 	// below that index unless it is empty. Args are covered by no signature, and
@@ -779,6 +792,15 @@ func (proto ConsensusParams) MinFee() basics.MicroAlgos {
 // paying a per-byte surcharge.
 func (proto ConsensusParams) TxnSizePricingEnabled() bool {
 	return proto.PerByteTxnSurcharge != 0
+}
+
+// MaxSigCostVersion is the highest signature cost table this node supports.
+const MaxSigCostVersion = 1
+
+// SigCostPricingEnabled reports whether the protocol uses resource-based
+// signature pricing.
+func (proto ConsensusParams) SigCostPricingEnabled() bool {
+	return proto.SigCostVersion != 0
 }
 
 // EffectiveKeyDilution returns the key dilution for this account,
@@ -1622,6 +1644,7 @@ func initConsensusProtocols() {
 	vFuture.EnableSigSchemeEd25519 = true
 	vFuture.RequireLogicSigArgAccess = true
 	vFuture.AllowGroupedHeartbeats = true
+	vFuture.DisallowFeeSinkSender = true
 	vFuture.Payouts.SuspendIneligible = true
 
 	vFuture.EnableSigSchemeLogicSig = true
@@ -1633,6 +1656,11 @@ func initConsensusProtocols() {
 
 	vFuture.EnableSigSchemeSecp256k1 = true
 	vFuture.EnableSigSchemeSecp256r1 = true
+
+	vFuture.SigCostVersion = 1
+	// The rate at which a LogicSig's min fee buys opcode budget: 1e6 /
+	// LogicSigMaxCost, so 20000 units cost one min fee.
+	vFuture.PerSigOpBudgetSurcharge = 50
 
 	Consensus[protocol.ConsensusFuture] = vFuture
 
@@ -1670,7 +1698,8 @@ func initConsensusProtocols() {
 	// vFnetX are like vAlphaX but for AF's FNet. These are the genesis and
 	// historical protocols for the FNet network; a mainline node needs them to
 	// open the FNet genesis ledger (proto fnet1) and to replay the pre-V40 chain.
-	// The on-chain upgrade path was fnet1->fnet2->fnet3->fnet4->V40.
+	// The on-chain upgrade path was fnet1->fnet2->fnet3->fnet4->V40->V41->fnet5,
+	// continuing to fnet6.
 	vFnet1 := v39
 	vFnet1.ApprovedUpgrades = map[protocol.ConsensusVersion]uint64{}
 	vFnet1.LogicSigVersion = 11 // When moving this to a release, put a new higher LogicSigVersion here
@@ -1725,6 +1754,38 @@ func initConsensusProtocols() {
 	vFnet5.EnableSelectF128 = true
 
 	Consensus[protocol.ConsensusVFnet5] = vFnet5
+
+	// vFnet6 is the vFuture preview on FNet
+	vFnet6 := v43
+	vFnet6.ApprovedUpgrades = map[protocol.ConsensusVersion]uint64{}
+
+	vFnet6.LogicSigVersion = 14
+	vFnet6.EnableSigSchemeFalcon512 = true
+	vFnet6.EnableSigSchemeEd25519 = true
+	vFnet6.RequireLogicSigArgAccess = true
+	vFnet6.AllowGroupedHeartbeats = true
+	vFnet6.DisallowFeeSinkSender = true
+	vFnet6.Payouts.SuspendIneligible = true
+
+	vFnet6.EnableSigSchemeLogicSig = true
+	vFnet6.DiscardFailedInnerClearStateDelta = true
+
+	vFnet6.EnableSigSchemeMLDSA44 = true
+	vFnet6.EnableSigSchemeMLDSA65 = true
+	vFnet6.EnableSigSchemeMLDSA87 = true
+
+	vFnet6.EnableSigSchemeSecp256k1 = true
+	vFnet6.EnableSigSchemeSecp256r1 = true
+
+	vFnet6.SigCostVersion = 1
+	vFnet6.PerSigOpBudgetSurcharge = 50
+
+	Consensus[protocol.ConsensusVFnet6] = vFnet6
+
+	// fnet5 can be upgraded to fnet6. As with the other FNet protocols the delay
+	// is MinUpgradeWaitRounds, which ApplyShorterUpgradeRoundsForDevNetworks
+	// applies on the fnet network.
+	vFnet5.ApprovedUpgrades[protocol.ConsensusVFnet6] = 10000
 }
 
 // Global defines global Algorand protocol parameters which should not be overridden.

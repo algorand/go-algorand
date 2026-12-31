@@ -1,0 +1,290 @@
+name: Windows Release Build
+
+# Windows is built as a separate, lower-assurance pipeline: it produces release
+# binaries but deliberately does NOT run the full test suite (see build-windows.yml
+# for the per-PR compile check). The artifact still receives the same SBOM and
+# build-provenance attestation as the other platforms.
+
+# Called by release-trigger.yml. Building and attesting inside a reusable
+# workflow makes it the signer of the attestations, so verifiers can require it
+# with `gh attestation verify --signer-workflow` (SLSA v1.0 Build Level 3).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version (e.g., 4.5.0); manual runs only'
+        required: false
+        type: string
+      channel:
+        description: 'Release channel; manual runs only'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # Disable deadlock detection for release builds
+  ALGORAND_DEADLOCK: disable
+  KMD_NOUSB: True
+
+jobs:
+  build:
+    name: Build Windows amd64
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      # -trimpath does not rewrite assembly files a package #includes from
+      # another directory (gnark-crypto's field/asm), so the module cache path
+      # ends up in the binaries' debug info. A fixed path, recorded in the
+      # build environment attestation, keeps rebuilds byte-identical.
+      GOMODCACHE: C:/go-algorand-release/pkg/mod
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      channel: ${{ steps.parse.outputs.channel }}
+      sha256sums: ${{ steps.digests.outputs.sha256sums }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Windows build environment
+        uses: ./.github/actions/setup-windows-build
+        with:
+          cache: 'false'
+
+      - name: Parse version and channel
+        id: parse
+        # Inputs are passed through env so their values are never parsed as
+        # shell; both are validated below before use.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # Manual trigger - use inputs directly
+            VERSION="$INPUT_VERSION"
+            CHANNEL="$INPUT_CHANNEL"
+          else
+            # Tag trigger - parse from tag
+            # Expected format: v{major}.{minor}.{patch}-{channel}
+            # Examples: v4.5.0-beta, v4.5.0-stable
+            TAG="${GITHUB_REF_NAME}"
+            echo "Parsing tag: ${TAG}"
+
+            # Extract channel (last component after final hyphen): v4.5.0-beta -> beta
+            CHANNEL="${TAG##*-}"
+
+            # Extract version: v4.5.0-beta -> 4.5.0
+            VERSION="${TAG#v}"
+            VERSION="${VERSION%-${CHANNEL}}"
+          fi
+
+          case "$CHANNEL" in
+            beta|stable|nightly|dev) ;;
+            *)
+              echo "Error: Channel must be beta, stable, nightly, or dev (tags must end with -beta, -stable, -nightly, or -dev)"
+              echo "Got: ${CHANNEL}"
+              exit 1
+              ;;
+          esac
+
+          # Validate version format (major.minor.patch)
+          if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Error: Invalid version format: ${VERSION}"
+            echo "Expected format: major.minor.patch (e.g., 4.5.0)"
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+
+          # Commit time as the fixed timestamp for reproducible output.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          # Selects the Makefile's reproducible link flags.
+          echo "REPRODUCIBLE_BUILD=1" >> "$GITHUB_ENV"
+
+          echo "Windows Release Configuration:"
+          echo "  Version: ${VERSION}"
+          echo "  Channel: ${CHANNEL}"
+
+      - name: Install zip and jq
+        run: pacman -S --noconfirm zip jq
+
+      - name: Build binaries
+        env:
+          CHANNEL: ${{ steps.parse.outputs.channel }}
+          VERSION: ${{ steps.parse.outputs.version }}
+          # compute_branch* scripts read these; keep them empty for a clean build
+          TRAVIS_BRANCH: ''
+          BRANCH: ''
+        run: |
+          echo "Building Windows amd64"
+          echo "  Version: ${VERSION}"
+          echo "  Channel: ${CHANNEL}"
+          make build
+
+      - name: Package Windows zip
+        env:
+          VERSION: ${{ steps.parse.outputs.version }}
+        run: |
+          mkdir -p dist
+          scripts/build_windows_package.sh dist
+          echo "Windows package:"
+          ls -la dist/
+
+      - name: Record build environment
+        run: |
+          scripts/build_environment.sh build | jq '{build: .}' \
+            > "dist/build-environment_${{ steps.parse.outputs.channel }}_windows-amd64_${{ steps.parse.outputs.version }}.json"
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum *.zip > "hashes_${{ steps.parse.outputs.channel }}_windows_amd64_${{ steps.parse.outputs.version }}"
+          cat "hashes_${{ steps.parse.outputs.channel }}_windows_amd64_${{ steps.parse.outputs.version }}"
+
+      # finalize checks the downloaded files against this list before signing
+      # them.
+      - name: Record package digests
+        id: digests
+        run: |
+          cd dist
+          {
+            echo "sha256sums<<END_OF_SHA256SUMS"
+            find . ! -type d | LC_ALL=C sort | while read -r f; do
+              echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"
+            done
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-windows-amd64
+          path: dist/
+          # The recorded digest list includes hidden files, so the artifact
+          # must too.
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+  # syft is downloaded and run when the workflow runs, so the SBOM is generated
+  # in a job that cannot mint OIDC tokens. finalize signs the file this job
+  # uploads.
+  # The artifact is named windows-sbom-amd64 because release.yml runs in the
+  # same workflow run and its finalize job downloads every sbom-* artifact.
+  sbom:
+    name: SBOM
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: build-windows-amd64
+          path: dist/
+
+      # The SBOM describes the shipped binaries rather than the source tree.
+      # sbom/ is created here because anchore/sbom-action writes output-file
+      # without creating its directory.
+      - name: Extract shipped binaries
+        run: |
+          mkdir -p extracted sbom
+          unzip -q dist/*.zip -d extracted
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          # Pinned so the SBOM generator does not change between releases.
+          syft-version: v1.57.2
+          path: extracted
+          format: spdx-json
+          output-file: sbom/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-sbom-amd64
+          path: sbom/
+          retention-days: 7
+          if-no-files-found: error
+
+  finalize:
+    name: Finalize (Attestation)
+    needs: [build, sbom]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: build-windows-amd64
+          path: dist/
+
+      # Kept out of dist/ until the attest steps are done, so no file from the
+      # sbom job can match their subject-path.
+      - name: Download SBOM
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-sbom-amd64
+          path: sbom/
+
+      # Artifacts are downloaded by name, and the sbom job ran after this one
+      # was uploaded. The build job recorded these digests as a job output
+      # first, so a build artifact that was replaced or added to since then
+      # fails here instead of being signed. Every file is listed, hidden ones
+      # included, because subject-path globs match those too. This is the last
+      # step before signing so that nothing is written to dist/ after it.
+      - name: Verify package digests
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256sums }}
+        run: |
+          cd dist
+          diff <(echo "${EXPECTED}" | grep . | LC_ALL=C sort) \
+               <(find . ! -type d | while read -r f; do echo "$(sha256sum "$f" | cut -d' ' -f1)  $f"; done | LC_ALL=C sort)
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.zip
+
+      - name: Attest SBOM
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.zip
+          sbom-path: sbom/sbom_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.spdx.json
+
+      - name: Attest build environment
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.zip
+          predicate-type: https://github.com/algorand/go-algorand/build-environment/v1
+          predicate-path: dist/build-environment_${{ env.CHANNEL }}_windows-amd64_${{ env.VERSION }}.json
+
+      - name: Add SBOM to the release artifacts
+        run: |
+          cp "sbom/sbom_${CHANNEL}_windows-amd64_${VERSION}.spdx.json" dist/
+          find dist -type f | sort
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-release-artifacts
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error

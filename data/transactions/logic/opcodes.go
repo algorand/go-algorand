@@ -102,7 +102,8 @@ const lengthCostVersion = 14
 
 // cryptoCostVersion is the first version with the current costs of sha256,
 // keccak256, sha512_256, sha3_256, sha512, ed25519verify, ed25519verify_bare,
-// ecdsa_verify and vrf_verify. Those that hash their input charge by its length.
+// ecdsa_verify, ecdsa_pk_decompress and vrf_verify. Those that hash their
+// input charge by its length.
 const cryptoCostVersion = 14
 
 // LogicSigOffCurveVersion is the first AVM version where LogicSig programs
@@ -710,8 +711,10 @@ var OpSpecs = []OpSpec{
 
 	{0x05, "ecdsa_verify", opEcdsaVerify, proto("b{32}b{32}b{32}b{32}b{32}:T"), 5, costByField("v", &EcdsaCurves, ecdsaVerifyCosts)},
 	{0x05, "ecdsa_verify", opEcdsaVerify, proto("b{32}b{32}b{32}b{32}b{32}:T"), cryptoCostVersion, costByField("v", &EcdsaCurves, []int{
-		Secp256k1: 1700, Secp256r1: 2210})},
+		Secp256k1: 1700, Secp256r1: 2450})},
 	{0x06, "ecdsa_pk_decompress", opEcdsaPkDecompress, proto("b{33}:b{32}b{32}"), 5, costByField("v", &EcdsaCurves, ecdsaDecompressCosts)},
+	{0x06, "ecdsa_pk_decompress", opEcdsaPkDecompress, proto("b{33}:b{32}b{32}"), cryptoCostVersion, costByField("v", &EcdsaCurves, []int{
+		Secp256k1: 210, Secp256r1: 270})},
 	{0x07, "ecdsa_pk_recover", opEcdsaPkRecover, proto("b{32}ib{32}b{32}:b{32}b{32}"), 5, field("v", &EcdsaCurves).costs(2000)},
 
 	{0x08, "+", opPlus, proto("ii:i"), 1, detDefault()},
