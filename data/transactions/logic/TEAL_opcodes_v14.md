@@ -154,12 +154,14 @@ Overflow is an error condition which halts execution and fails the transaction. 
 - Bytecode: 0x12
 - Stack: ..., A, B &rarr; ..., bool
 - A is equal to B => {0 or 1}
+- **Cost**: 1 per 512 bytes of B, minimum 1
 
 ## !=
 
 - Bytecode: 0x13
 - Stack: ..., A, B &rarr; ..., bool
 - A is not equal to B => {0 or 1}
+- **Cost**: 1 per 512 bytes of B, minimum 1
 
 ## !
 
@@ -677,6 +679,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x47 {uint8}
 - Stack: ..., A &rarr; ..., A, [N copies of A]
 - duplicate A, N times
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v8
 
 ## pop
@@ -726,6 +729,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x4e {uint8}
 - Stack: ..., [N items], A &rarr; ..., A, [N items]
 - remove top of stack, and place it deeper in the stack such that N elements are above it. Fails if stack depth <= N.
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v5
 
 ## uncover
@@ -734,6 +738,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x4f {uint8}
 - Stack: ..., A, [N items] &rarr; ..., [N items], A
 - remove the value at depth N in the stack and shift above items down so the Nth deep value is on top of the stack. Fails if stack depth <= N.
+- **Cost**: 1 per 32 of N, minimum 1
 - Availability: v5
 
 ## concat
@@ -741,6 +746,7 @@ See `bnz` for details on how branches work. `b` always jumps to the offset.
 - Bytecode: 0x50
 - Stack: ..., A: []byte, B: []byte &rarr; ..., []byte
 - join A and B
+- **Cost**: 1 per 32 bytes of A and B combined, minimum 1
 - Availability: v2
 
 `concat` fails if the result would be greater than 4096 bytes.
@@ -774,7 +780,7 @@ see explanation of bit ordering in setbit
 - Bytecode: 0x54
 - Stack: ..., A, B: uint64, C: uint64 &rarr; ..., any
 - Copy of (byte-array or integer) A, with the Bth bit set to (0 or 1) C. If B is greater than or equal to the bit length of the value (8*byte length), the program fails
-- **Cost**: 1 + 1 per 32 bytes of A, or 1 if A is a uint64
+- **Cost**: 1 per 32 bytes of A, minimum 1
 - Availability: v3
 
 When A is a uint64, index 0 is the least significant bit. Setting bit 3 to 1 on the integer 0 yields 8, or 2^3. When A is a byte array, index 0 is the leftmost bit of the leftmost byte. Setting bits 0 through 11 to 1 in a 4-byte-array of 0s yields the byte array 0xfff00000. Setting bit 3 to 1 on the 1-byte-array 0x00 yields the byte array 0x10.
@@ -791,7 +797,7 @@ When A is a uint64, index 0 is the least significant bit. Setting bit 3 to 1 on 
 - Bytecode: 0x56
 - Stack: ..., A: []byte, B: uint64, C: uint64 &rarr; ..., []byte
 - Copy of A with the Bth byte set to small integer (between 0..255) C. If B is greater than or equal to the array length, the program fails
-- **Cost**: 1 + 1 per 32 bytes of A
+- **Cost**: 1 per 32 bytes of A, minimum 1
 - Availability: v3
 
 ## extract
@@ -838,7 +844,7 @@ When A is a uint64, index 0 is the least significant bit. Setting bit 3 to 1 on 
 - Stack: ..., A: []byte, B: []byte &rarr; ..., []byte
 - Copy of A with the bytes starting at S replaced by the bytes of B. Fails if S+len(B) exceeds len(A)
 - `replace2` can be called by using `replace` with 1 immediate.
-- **Cost**: 1 + 1 per 32 bytes of A
+- **Cost**: 1 per 32 bytes of A, minimum 1
 - Availability: v7
 
 ## replace3
@@ -847,7 +853,7 @@ When A is a uint64, index 0 is the least significant bit. Setting bit 3 to 1 on 
 - Stack: ..., A: []byte, B: uint64, C: []byte &rarr; ..., []byte
 - Copy of A with the bytes starting at B replaced by the bytes of C. Fails if B+len(C) exceeds len(A)
 - `replace3` can be called by using `replace` with no immediates.
-- **Cost**: 1 + 1 per 32 bytes of A
+- **Cost**: 1 per 32 bytes of A, minimum 1
 - Availability: v7
 
 ## base64_decode
@@ -1292,7 +1298,7 @@ Fails unless the last instruction executed was a `callsub`.
 - Bytecode: 0x8e {varuint count, [int16 (big-endian) ...]}
 - Stack: ..., [A1, A2, ..., AN], B &rarr; ...
 - given N match cases, deepest first, branch to the Ith label (numbering from 0) where case I equals B. Continue to the following instruction if no matches are found.
-- **Cost**: 1 + 2 per label
+- **Cost**: 1 + N * (1 per 512 bytes of B, minimum 1)
 - Availability: v8
 
 `match` consumes N+1 values from the stack. Let the top stack value be B. The following N values represent an ordered list of match cases/constants (A), where the first value (A[0]) is the deepest in the stack. The immediate arguments are an ordered list of N labels (T). `match` will branch to target T[I], where A[I] = B. If there are no matches then execution continues on to the next instruction.
@@ -1324,7 +1330,7 @@ Fails unless the last instruction executed was a `callsub`.
 - Bytecode: 0x93
 - Stack: ..., A &rarr; ..., uint64
 - The highest set bit in A. If A is a byte-array, it is interpreted as a big-endian unsigned integer. bitlen of 0 is 0, bitlen of 8 is 4
-- **Cost**: 1 + 1 per 32 bytes of A, or 1 if A is a uint64
+- **Cost**: 1 per 256 bytes of A, minimum 1
 - Availability: v4
 
 bitlen interprets arrays as big-endian integers, unlike setbit/getbit
@@ -1413,7 +1419,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa4
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 1 if A is less than B, else 0. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b>
@@ -1421,7 +1427,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa5
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 1 if A is greater than B, else 0. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b<=
@@ -1429,7 +1435,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa6
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 1 if A is less than or equal to B, else 0. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b>=
@@ -1437,7 +1443,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa7
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 1 if A is greater than or equal to B, else 0. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b==
@@ -1445,7 +1451,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa8
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 1 if A is equal to B, else 0. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b!=
@@ -1453,7 +1459,7 @@ The notation A,B indicates that A and B are interpreted as a uint128 value, with
 - Bytecode: 0xa9
 - Stack: ..., A: []byte, B: []byte &rarr; ..., bool
 - 0 if A is equal to B, else 1. A and B are interpreted as big-endian unsigned integers
-- **Cost**: 1 + 1 per 32 bytes of the longer of A and B
+- **Cost**: 1 per 128 bytes of the longer of A and B, minimum 1
 - Availability: v4
 
 ## b%

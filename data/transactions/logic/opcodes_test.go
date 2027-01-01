@@ -45,7 +45,7 @@ func TestCostDynamic(t *testing.T) {
 	t.Parallel()
 
 	checkDynamic := func(cd costDescriptor, name string) {
-		require.Equal(t, cd.chunkCost != 0 || cd.countCost != 0 || cd.fn != nil, cd.dynamic, name)
+		require.Equal(t, cd.chunkCost != 0 || cd.perCount || cd.fn != nil, cd.dynamic, name)
 	}
 	for _, spec := range OpSpecs {
 		checkDynamic(spec.OpDetails.FullCost, spec.Name)
