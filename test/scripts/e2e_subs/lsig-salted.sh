@@ -75,6 +75,30 @@ if [ "$BALANCE" -ne "$EXPECT" ]; then
     false
 fi
 
+# Omit --fee on programs with oversized arguments. The 500 bytes beyond the
+# allowance cost 50 microAlgos, whether the program is source or bytecode.
+cat > args.teal <<EOF
+#pragma version 8
+arg 0
+len
+EOF
+ARGS=$(${gcmd} clerk compile -o args.tok args.teal | awk '{ print $2 }')
+BIGARG=$(head -c 1500 /dev/zero | base64 | tr -d '\n')
+${gcmd} clerk send -a "${FUNDING}" -f "${ACCOUNT}" -t "${ARGS}"
+${gcmd} clerk send -F args.teal --argb64 "${BIGARG}" -a 1000 -t "${ACCOUNT}"
+${gcmd} clerk send -P args.tok --argb64 "${BIGARG}" -a 1000 -t "${ACCOUNT}"
+
+BALANCE=$(${gcmd} account balance -a "${ARGS}" | awk '{ print $1 }')
+EXPECT=$((FUNDING - 2 * (1000 + 1050)))
+if [ "$BALANCE" -ne "$EXPECT" ]; then
+    date "+${scriptname} FAIL wanted balance=${EXPECT} but got ${BALANCE} %Y%m%d_%H%M%S"
+    false
+fi
+
+# An explicit zero fee must survive for fee pooling.
+${gcmd} clerk send --fee 0 -F args.teal --argb64 "${BIGARG}" -a 1000 -t "${ACCOUNT}" -o pooled.tx
+msgpacktool -d < pooled.tx | jq -e '.txn and (.txn.fee // 0) == 0'
+
 # clerk group keeps a salted program authorization, as it keeps a LogicSig,
 # since grouping does not invalidate it. Only the other member needs signing.
 ${gcmd} clerk send --salted -F salted.teal --argb64 "$(printf 'open sesame' | base64)" \
