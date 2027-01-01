@@ -40,7 +40,7 @@ func (stats *blockstats) onBlock(block rpcs.EncodedBlockCert) {
 	blockHeader := block.Block.BlockHeader
 
 	// Ensure we only create stats from consecutive blocks.
-	if stats.lastBlock+1 != uint64(blockHeader.Round) {
+	if stats.lastBlockTime.IsZero() || stats.lastBlock+1 != uint64(blockHeader.Round) {
 		stats.lastBlock = uint64(blockHeader.Round)
 		stats.lastBlockTime = now
 		return
