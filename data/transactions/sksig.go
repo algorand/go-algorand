@@ -59,6 +59,8 @@ type SaltedKeySig struct {
 
 	// ls is what Lsig returns for an ls-scheme SaltedKeySig.
 	ls *LogicSig `codec:"-"`
+	// hs holds the policy and proof of an hs-scheme SaltedKeySig.
+	hs *hybridSig `codec:"-"`
 }
 
 // Parse decodes the contents of a structured scheme once, for later use by
@@ -68,14 +70,18 @@ type SaltedKeySig struct {
 // It does not report malformed contents, because some protocols ignore them.
 // The methods that read the contents return the error.
 func (p *SaltedKeySig) Parse() {
-	if p.IsLogicSig() && p.ls == nil {
+	switch {
+	case p.IsLogicSig() && p.ls == nil:
 		p.ls, _ = p.Lsig()
+	case p.Scheme == protocol.SigSchemeHybrid && p.hs == nil:
+		p.hs, _ = p.hybrid()
 	}
 }
 
 // Unparsed returns a copy of p that does not retain what Parse decoded.
 func (p SaltedKeySig) Unparsed() SaltedKeySig {
 	p.ls = nil
+	p.hs = nil
 	return p
 }
 
@@ -169,9 +175,8 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 		return nil, fmt.Errorf("%w: signature size %d, max %d", errSaltedKeySigTooLarge, len(p.Signature), sigMax)
 	}
 
-	derivedAuthorizer := p.Address()
-	if derivedAuthorizer != authorizer {
-		return nil, fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derivedAuthorizer, authorizer)
+	if derived := p.Address(); derived != authorizer {
+		return nil, fmt.Errorf("%w: derived %s, expected %s", errSaltedKeySigAuthorizerMismatch, derived, authorizer)
 	}
 
 	return scheme.verifier, nil
@@ -180,63 +185,65 @@ func (p SaltedKeySig) validateEnvelope(proto config.ConsensusParams, authorizer 
 // ValidateEnvelope validates the stateless consensus-relevant salted-key signature
 // envelope: the proof is not blank, the carried scheme is known and enabled
 // under proto, its public key and signature fit the scheme's size limits, and
-// the derived salted address matches authorizer. It does NOT
-// verify the public key or signature bytes (and applies no API admission
-// policy); callers that require a real authorization proof must also require
-// a non-empty Signature or call Verify.
+// the derived salted address matches authorizer. It does not check that the
+// public key is well-formed. Call Verify to check the key and signatures.
 func (p SaltedKeySig) ValidateEnvelope(proto config.ConsensusParams, authorizer basics.Address) error {
 	_, err := p.validateEnvelope(proto, authorizer)
 	return err
 }
 
-// validateForVerification validates the envelope and requires a non-empty
-// signature from a scheme that is verified by checking signature bytes.
-func (p SaltedKeySig) validateForVerification(proto config.ConsensusParams, authorizer basics.Address) (crypto.SigSchemeVerifier, error) {
+// Verify checks that p authorizes message for authorizer under proto.
+func (p SaltedKeySig) Verify(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address) error {
+	return p.BatchPrep(proto, message, authorizer, nil)
+}
+
+// BatchPrep checks p like Verify, deferring batchable signatures to batch.
+// With a nil batch it verifies every signature inline. On error the caller
+// must discard any signatures enqueued for the failed group.
+func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
 	verifier, err := p.validateEnvelope(proto, authorizer)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if p.Scheme == protocol.SigSchemeHybrid {
+		return p.verifyHybrid(proto, message, batch)
 	}
 	if verifier == nil {
-		return nil, errLogicSigNotEvaluated
+		return errLogicSigNotEvaluated
 	}
 	if len(p.Signature) == 0 {
-		return nil, errSaltedKeySigEmpty
+		return errSaltedKeySigEmpty
 	}
-	return verifier, nil
-}
-
-// Verify validates that p is an authorization proof for
-// message and authorizer under proto. It verifies that the carried scheme is
-// supported by the consensus parameters; then it validates the authorization
-// envelope and verifies the scheme-specific signature over message.
-func (p SaltedKeySig) Verify(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address) error {
-	verifier, err := p.validateForVerification(proto, authorizer)
-	if err != nil {
-		return err
-	}
-	return verifier.Verify(message, p.PublicKey, p.Signature)
-}
-
-// BatchPrep validates p like Verify, then enqueues the signature into batch when
-// the scheme is a crypto.SigSchemeBatchPreparer, or verifies it in place otherwise.
-// Enqueued signatures are only checked when the batch is verified.
-func (p SaltedKeySig) BatchPrep(proto config.ConsensusParams, message crypto.Hashable, authorizer basics.Address, batch crypto.BatchEnqueuer) error {
-	verifier, err := p.validateForVerification(proto, authorizer)
-	if err != nil {
-		return err
-	}
-	if preparer, ok := verifier.(crypto.SigSchemeBatchPreparer); ok {
+	if preparer, ok := verifier.(crypto.SigSchemeBatchPreparer); ok && batch != nil {
 		return preparer.BatchPrep(message, p.PublicKey, p.Signature, batch)
 	}
 	return verifier.Verify(message, p.PublicKey, p.Signature)
 }
 
-// Batched reports whether p's scheme supports batch verification.
+// Batched reports whether p's scheme has a batch verifier of its own.
 func (p SaltedKeySig) Batched() bool {
-	scheme, ok := sigSchemes[p.Scheme]
-	if !ok {
-		return false
-	}
-	_, ok = scheme.verifier.(crypto.SigSchemeBatchPreparer)
+	_, ok := sigSchemes[p.Scheme].verifier.(crypto.SigSchemeBatchPreparer)
 	return ok
+}
+
+// BatchSizeEstimate bounds the number of signatures BatchPrep can enqueue.
+// For hs, only signed slots with a batch verifier contribute.
+func (p SaltedKeySig) BatchSizeEstimate() uint64 {
+	if p.Scheme == protocol.SigSchemeHybrid {
+		hs, err := p.hybrid()
+		if err != nil {
+			return 0
+		}
+		var count uint64
+		for _, slot := range hs.slots {
+			if len(slot.Signature) != 0 && slot.Batched() {
+				count++
+			}
+		}
+		return count
+	}
+	if p.Batched() {
+		return 1
+	}
+	return 0
 }

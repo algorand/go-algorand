@@ -690,10 +690,11 @@ func TestSaltedKeySigParse(t *testing.T) {
 	require.NotNil(t, none.ls)
 	require.Empty(t, none.ls.Args)
 
-	// Other schemes have nothing to parse.
+	// Falcon has nothing to parse.
 	falcon := makeSaltedKeySigTestFixture(t, 1, protocol.SigSchemeFalcon1024).sksig
 	falcon.Parse()
 	require.Nil(t, falcon.ls)
+	require.Nil(t, falcon.hs)
 }
 
 // TestSignedTxnParse checks that Parse reaches both places a SignedTxn can

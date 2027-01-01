@@ -107,9 +107,9 @@ type verifiedTransactionCache struct {
 type txnAuth struct {
 	sig      crypto.Signature
 	authAddr basics.Address
-	lsig     *transactions.LogicSig     // 240B struct that is almost always nil
+	lsig     *transactions.LogicSig     // 248B struct that is almost always nil
 	msig     *transactions.MultisigSig  // 32B struct
-	sksig    *transactions.SaltedKeySig // 64B struct
+	sksig    *transactions.SaltedKeySig // 72B struct
 }
 
 // emptyLogicSig is the emptiness test for the out-of-line LogicSig. It is deliberately

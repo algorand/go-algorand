@@ -192,13 +192,22 @@ func (s SignedTxn) HasSignature() bool {
 
 // signatureFeeContribution dispatches the fee contribution of the signature type.
 func (s SignedTxn) signatureFeeContribution(proto config.ConsensusParams) basics.Micros {
-	if !s.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.SKsig.Scheme)
+	sig := s.SKsig
+	if sig.Blank() {
+		sig = s.Lsig.SKsig
+		if sig.Blank() {
+			return 0
+		}
 	}
-	if !s.Lsig.SKsig.Blank() {
-		return SigSchemeFeeContribution(proto, s.Lsig.SKsig.Scheme)
+	if sig.Scheme != protocol.SigSchemeHybrid {
+		return SigSchemeFeeContribution(proto, sig.Scheme)
 	}
-	return 0
+	// Verification rejects a proof that does not decode, so its price is moot.
+	slots, err := sig.hybridSlotsForPricing()
+	if err != nil {
+		return 0
+	}
+	return SigCostFeeContribution(proto, hybridCost(proto, len(sig.PublicKey), slots))
 }
 
 // FeeFactor is the factor by which the base transaction fee is multiplied. Some

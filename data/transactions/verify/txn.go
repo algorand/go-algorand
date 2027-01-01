@@ -290,6 +290,16 @@ func logicSigGroupSizeCheck(groupCtx *GroupContext) *TxGroupError {
 					Reason:     TxGroupErrorReasonNotWellFormed,
 				}
 			}
+			// Older protocols ignore this field, but their decoder bounded it
+			// at 17280 bytes before hs raised the wire limit.
+			const legacyMaxSignatureSize = 5 + 255*5 + 16_000 // array header, argument prefixes, payload
+			if len(lsig.SKsig.Signature) > legacyMaxSignatureSize {
+				return &TxGroupError{
+					err:        fmt.Errorf("salted-key signature exceeds %d bytes", legacyMaxSignatureSize),
+					GroupIndex: i,
+					Reason:     TxGroupErrorReasonNotWellFormed,
+				}
+			}
 		}
 
 		programSize, argsSize := 0, 0
