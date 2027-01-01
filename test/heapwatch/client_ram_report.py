@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (C) 2019-2026 Algorand Foundation Ltd.
+# Copyright (C) 2019-2027 AFH, Ltd.
 # This file is part of go-algorand
 #
 # go-algorand is free software: you can redistribute it and/or modify
