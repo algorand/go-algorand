@@ -19,6 +19,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,7 @@ import (
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/data/txntest"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
 	storetesting "github.com/algorand/go-algorand/ledger/store/testing"
 	"github.com/algorand/go-algorand/ledger/store/trackerdb"
@@ -317,7 +319,7 @@ func TestTxTailDeltaTracking(t *testing.T) {
 				require.NoError(t, err)
 
 				proto := config.Consensus[protoVersion]
-				retainSize := proto.MaxTxnLife + proto.DeeperBlockHeaderHistory
+				retainSize := txTailRetainSize(proto)
 				if uint64(i) > proto.MaxTxnLife*2 {
 					// validate internal storage length.
 					require.Equal(t, 1, len(txtail.roundTailSerializedDeltas))
@@ -358,54 +360,218 @@ func TestTxTailCheckConfirmed(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, b1, b2)
 
-	// check all txids in blocks are in txTail as well
-	// note, txtail does not store txids for transactions with lastValid < ledger.Latest()
-	for i := ledger.Latest() - testTxTailValidityRange + 1; i < ledger.Latest(); i++ {
+	// addRound adds a round with one transaction that is valid up to lastValid, and returns its txid.
+	addRound := func(rnd basics.Round, lastValid basics.Round) transactions.Txid {
+		blk := bookkeeping.Block{
+			BlockHeader: bookkeeping.BlockHeader{
+				Round:     rnd,
+				TimeStamp: int64(rnd << 10),
+				UpgradeState: bookkeeping.UpgradeState{
+					CurrentProtocol: protoVersion,
+				},
+			},
+			Payset: make(transactions.Payset, 1),
+		}
+		sender := &basics.Address{}
+		sender[0] = byte(rnd)
+		sender[1] = byte(rnd >> 8)
+		sender[2] = byte(rnd >> 16)
+		blk.Payset[0].Txn.Sender = *sender
+		blk.Payset[0].Txn.FirstValid = rnd
+		blk.Payset[0].Txn.LastValid = lastValid
+		txid := blk.Payset[0].Txn.ID()
+		deltas := ledgercore.MakeStateDelta(&blk.BlockHeader, 0, 0, 0)
+		deltas.Txids[txid] = ledgercore.IncludedTransactions{
+			LastValid: lastValid,
+			Intra:     0,
+		}
+		deltas.AddTxLease(ledgercore.Txlease{Sender: blk.Payset[0].Txn.Sender, Lease: blk.Payset[0].Txn.Lease}, lastValid)
+
+		txtail.newBlock(blk, deltas)
+		txtail.committedUpTo(rnd)
+		return txid
+	}
+
+	// blockTxids are the txids of the blocks startRound to ledger.Latest(), which loadFromDisk loaded.
+	blockTxids := make(map[basics.Round]map[transactions.Txid]struct{})
+	for i := startRound; i <= ledger.Latest(); i++ {
 		blk, err := ledger.Block(i)
 		require.NoError(t, err)
+		blockTxids[i] = make(map[transactions.Txid]struct{})
 		for _, txn := range blk.Payset {
-			confirmedAt, found := txtail.checkConfirmed(txn.Txn.ID())
-			require.True(t, found, "failed to find txn at round %d (startRound=%d, latest=%d)", i, startRound, ledger.Latest())
-			require.Equal(t, basics.Round(i), confirmedAt)
+			blockTxids[i][txn.Txn.ID()] = struct{}{}
 		}
 	}
 
-	rnd := ledger.Latest() + 1
-	lv := basics.Round(rnd + 50)
-	blk := bookkeeping.Block{
-		BlockHeader: bookkeeping.BlockHeader{
-			Round:     rnd,
-			TimeStamp: int64(rnd << 10),
-			UpgradeState: bookkeeping.UpgradeState{
-				CurrentProtocol: protoVersion,
-			},
-		},
-		Payset: make(transactions.Payset, 1),
+	// checkRounds checks that the transactions of the blocks first to ledger.Latest() are found at their rounds.
+	checkRounds := func(first basics.Round) {
+		for i := first; i <= ledger.Latest(); i++ {
+			for txid := range blockTxids[i] {
+				confirmedAt, found := txtail.checkConfirmed(txid)
+				require.True(t, found, "failed to find txn at round %d (startRound=%d, latest=%d)", i, startRound, ledger.Latest())
+				require.Equal(t, i, confirmedAt)
+			}
+		}
 	}
-	sender := &basics.Address{}
-	sender[0] = byte(rnd)
-	sender[1] = byte(rnd >> 8)
-	sender[2] = byte(rnd >> 16)
-	blk.Payset[0].Txn.Sender = *sender
-	blk.Payset[0].Txn.FirstValid = rnd
-	blk.Payset[0].Txn.LastValid = lv
-	deltas := ledgercore.MakeStateDelta(&blk.BlockHeader, 0, 0, 0)
-	deltas.Txids[blk.Payset[0].Txn.ID()] = ledgercore.IncludedTransactions{
-		LastValid: lv,
-		Intra:     0,
+
+	// All txids in blocks are in txTail as well. Most of them have lastValid < ledger.Latest(),
+	// and loadFromDisk put them in pastLastValid and not in lastValid.
+	require.Equal(t, testTxTailValidityRange, len(txtail.lastValid))
+	require.Equal(t, int(proto.MaxTxnLife)-testTxTailValidityRange, len(txtail.pastLastValid))
+	checkRounds(startRound)
+
+	// Add MaxTxnLife rounds. Each one makes committedUpTo move a round of lastValid to
+	// pastLastValid, and forget the oldest round once MaxTxnLife rounds have passed since.
+	added := make(map[basics.Round]transactions.Txid)
+	lastRound := ledger.Latest() + basics.Round(proto.MaxTxnLife)
+	for rnd := ledger.Latest() + 1; rnd <= lastRound; rnd++ {
+		// lastValid is the round itself for some of the transactions, and 50 rounds later for the others.
+		added[rnd] = addRound(rnd, rnd+50*(rnd%2))
+
+		oldest := rnd - basics.Round(proto.MaxTxnLife)
+		if oldest > startRound {
+			for txid := range blockTxids[oldest-1] {
+				_, found := txtail.checkConfirmed(txid)
+				require.False(t, found, "found txn of round %d at round %d", oldest-1, rnd)
+			}
+		}
+		if rnd%100 == 0 || rnd == lastRound {
+			checkRounds(max(oldest, startRound))
+			for r, txid := range added {
+				confirmedAt, found := txtail.checkConfirmed(txid)
+				require.True(t, found, "failed to find txn of round %d at round %d", r, rnd)
+				require.Equal(t, r, confirmedAt)
+			}
+		}
 	}
-	deltas.AddTxLease(ledgercore.Txlease{Sender: blk.Payset[0].Txn.Sender, Lease: blk.Payset[0].Txn.Lease}, basics.Round(rnd+50))
 
-	txtail.newBlock(blk, deltas)
-	txtail.committedUpTo(basics.Round(rnd))
+	// Each transaction is in one of the two maps, and none is held past MaxTxnLife rounds.
+	// The rounds that are left are ledger.Latest(), and the ones added.
+	require.Equal(t, int(proto.MaxTxnLife)+1, len(txtail.recent))
+	held := 0
+	for r, txids := range txtail.lastValid {
+		require.GreaterOrEqual(t, r, lastRound)
+		held += len(txids)
+	}
+	for r, txids := range txtail.pastLastValid {
+		_, ok := txtail.recent[r]
+		require.True(t, ok, "pastLastValid holds round %d that recent does not", r)
+		held += len(txids)
+	}
+	require.Equal(t, len(blockTxids[ledger.Latest()])+int(proto.MaxTxnLife), held)
 
-	confirmedAt, found := txtail.checkConfirmed(blk.Payset[0].Txn.ID())
-	require.True(t, found)
-	require.Equal(t, basics.Round(rnd), confirmedAt)
-
-	confirmedAt, found = txtail.checkConfirmed(transactions.Txid{})
+	confirmedAt, found := txtail.checkConfirmed(transactions.Txid{})
 	require.False(t, found)
 	require.Equal(t, basics.Round(0), confirmedAt)
+}
+
+// txTailReplayTestLedger is a txTailTestLedger with blocks past the tracker database round.
+type txTailReplayTestLedger struct {
+	txTailTestLedger
+	latest basics.Round
+}
+
+func (t *txTailReplayTestLedger) Latest() basics.Round {
+	return t.latest
+}
+
+// TestTxTailCheckConfirmedReplay checks the transactions that loadFromDisk loads and the ones of the
+// blocks that are replayed after it. Their lastValid can be before lowWaterMark, which loadFromDisk
+// sets to the latest round, and their round can be more than MaxTxnLife rounds before it.
+func TestTxTailCheckConfirmedReplay(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	protoVersion := protocol.ConsensusCurrentVersion
+	maxLife := basics.Round(config.Consensus[protoVersion].MaxTxnLife)
+
+	// replayed is the number of blocks after the tracker database round.
+	for _, replayed := range []basics.Round{0, 5, maxLife + 5} {
+		t.Run(fmt.Sprintf("replayed=%d", replayed), func(t *testing.T) {
+			var ledger txTailReplayTestLedger
+			txtail := txTail{}
+			require.NoError(t, ledger.initialize(t, protoVersion))
+			dbRound := ledger.txTailTestLedger.Latest()
+			startRound := dbRound - maxLife + 1
+			ledger.latest = dbRound + replayed
+			require.NoError(t, txtail.loadFromDisk(&ledger, dbRound))
+			require.Equal(t, ledger.latest, txtail.lowWaterMark)
+
+			// txids has a transaction of each round from startRound on.
+			txids := make(map[basics.Round]transactions.Txid)
+			for rnd := startRound; rnd <= dbRound; rnd++ {
+				blk, err := ledger.Block(rnd)
+				require.NoError(t, err)
+				txids[rnd] = blk.Payset[0].Txn.ID()
+			}
+			// Replay the blocks after dbRound. The transaction of a block is valid for that round and the next one.
+			for rnd := dbRound + 1; rnd <= ledger.latest; rnd++ {
+				blk := bookkeeping.Block{
+					BlockHeader: bookkeeping.BlockHeader{
+						Round: rnd,
+						UpgradeState: bookkeeping.UpgradeState{
+							CurrentProtocol: protoVersion,
+						},
+					},
+					Payset: make(transactions.Payset, 1),
+				}
+				blk.Payset[0].Txn.Sender[0] = byte(rnd)
+				blk.Payset[0].Txn.Sender[1] = byte(rnd >> 8)
+				blk.Payset[0].Txn.FirstValid = rnd
+				blk.Payset[0].Txn.LastValid = rnd + 1
+				txids[rnd] = blk.Payset[0].Txn.ID()
+				deltas := ledgercore.MakeStateDelta(&blk.BlockHeader, 0, 0, 0)
+				deltas.Txids[txids[rnd]] = ledgercore.IncludedTransactions{LastValid: rnd + 1}
+				txtail.newBlock(blk, deltas)
+			}
+
+			// check checks that a transaction is found when its round is at most MaxTxnLife rounds before
+			// latest, whichever round committedUpTo was last called for.
+			check := func(latest basics.Round, committed basics.Round) {
+				for rnd, txid := range txids {
+					confirmedAt, found := txtail.checkConfirmed(txid)
+					require.Equal(t, rnd+maxLife >= latest, found, "txn of round %d at round %d", rnd, latest)
+					if found {
+						require.Equal(t, rnd, confirmedAt)
+					}
+				}
+				// committedUpTo removes the rounds of lastValid from lowWaterMark on, so an
+				// earlier one would stay forever.
+				for r := range txtail.lastValid {
+					require.GreaterOrEqual(t, r, txtail.lowWaterMark)
+				}
+				for r := range txtail.pastLastValid {
+					require.GreaterOrEqual(t, r+maxLife, committed)
+				}
+			}
+			// The answers before the first committedUpTo are the ones after it.
+			check(ledger.latest, ledger.latest)
+			txtail.committedUpTo(ledger.latest)
+			check(ledger.latest, ledger.latest)
+
+			// The transactions are forgotten with their rounds.
+			last := ledger.latest + maxLife + 1
+			for rnd := ledger.latest + 1; rnd <= last; rnd++ {
+				blk := bookkeeping.Block{
+					BlockHeader: bookkeeping.BlockHeader{
+						Round: rnd,
+						UpgradeState: bookkeeping.UpgradeState{
+							CurrentProtocol: protoVersion,
+						},
+					},
+				}
+				txtail.newBlock(blk, ledgercore.MakeStateDelta(&blk.BlockHeader, 0, 0, 0))
+				if rnd%50 == 0 || rnd == last {
+					check(rnd, rnd-1)
+				}
+				txtail.committedUpTo(rnd)
+				if rnd%50 == 0 || rnd == last {
+					check(rnd, rnd)
+				}
+			}
+			require.Empty(t, txtail.lastValid)
+			require.Empty(t, txtail.pastLastValid)
+		})
+	}
 }
 
 // BenchmarkTxTailBlockHeaderCache adds 2M random blocks by calling
@@ -448,5 +614,95 @@ func BenchmarkTxTailBlockHeaderCache(b *testing.B) {
 			dbRound = dcc.newBase()
 			require.Less(b, len(tail.blockHeaderData), 1001+10)
 		}
+	}
+}
+
+// TestCheckConfirmedTailReload checks that CheckConfirmedTail tells about the latest round and the
+// MaxTxnLife rounds before it, and gives the same answers after the ledger reloads its trackers as
+// before: for a tracker database that holds a single round, for the oldest round that it tells about,
+// and for a round that it has forgotten.
+func TestCheckConfirmedTailReload(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	for _, tc := range []struct {
+		name            string
+		cv              protocol.ConsensusVersion
+		maxAcctLookback uint64
+	}{
+		{"current", protocol.ConsensusCurrentVersion, config.GetDefaultLocal().MaxAcctLookback},
+		// With no MaxAcctLookback the tracker database round is the latest round, and the database
+		// holds no round before the oldest one to tell about.
+		{"current-no-lookback", protocol.ConsensusCurrentVersion, 0},
+		// DeeperBlockHeaderHistory is zero before v33.
+		{"v32", protocol.ConsensusV32, config.GetDefaultLocal().MaxAcctLookback},
+		{"v32-no-lookback", protocol.ConsensusV32, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			genBalances, addrs, _ := ledgertesting.NewTestGenesis()
+			cfg := config.GetDefaultLocal()
+			cfg.MaxAcctLookback = tc.maxAcctLookback
+			l := newSimpleLedgerWithConsensusVersion(t, genBalances, tc.cv, cfg)
+			defer l.Close()
+			proto := config.Consensus[tc.cv]
+
+			// Round 1 has a payment that is valid for that round only, and one that is valid for MaxTxnLife rounds.
+			eval := nextBlock(t, l)
+			short := txntest.Txn{Type: "pay", Sender: addrs[0], Receiver: addrs[1], Amount: 1, LastValid: 1}
+			long := txntest.Txn{Type: "pay", Sender: addrs[0], Receiver: addrs[1], Amount: 2}
+			txns(t, l, eval, &short, &long)
+			endBlock(t, l, eval)
+			txids := []transactions.Txid{short.Txn().ID(), long.Txn().ID()}
+
+			// advanceTo adds empty blocks up to round rnd, and flushes the trackers.
+			advanceTo := func(rnd basics.Round) {
+				for l.Latest() < rnd {
+					endBlock(t, l, nextBlock(t, l))
+				}
+				// The blockQueue syncer schedules a commit of the trackers for rnd, which must not run
+				// together with the one of triggerTrackerFlush. notifyCommit holds trackerMu from before
+				// it closes the channel of Wait until after it has scheduled the commit.
+				<-l.Wait(rnd)
+				l.trackerMu.RLock()
+				l.trackerMu.RUnlock()
+				l.trackers.waitAccountsWriting()
+				triggerTrackerFlush(t, l)
+			}
+			checkConfirmed := func(expected bool) {
+				for _, txid := range txids {
+					rnd, found := l.CheckConfirmedTail(txid)
+					require.Equal(t, expected, found, "txid %s at round %d", txid, l.Latest())
+					if expected {
+						require.Equal(t, basics.Round(1), rnd)
+					}
+				}
+			}
+
+			// The tracker database holds round 1 only.
+			advanceTo(1 + basics.Round(cfg.MaxAcctLookback))
+			require.Equal(t, basics.Round(1), l.trackers.getDbRound())
+			checkConfirmed(true)
+			require.NoError(t, l.reloadLedger())
+			checkConfirmed(true)
+			// The transaction with LastValid after the latest round is a duplicate as before the reload.
+			var inLedger *ledgercore.TransactionInLedgerError
+			require.ErrorAs(t, l.CheckDup(proto, l.Latest()+1, long.FirstValid, long.LastValid, txids[1], ledgercore.Txlease{}), &inLedger)
+
+			// Round 1 is the oldest one that CheckConfirmedTail tells about.
+			last := 1 + basics.Round(proto.MaxTxnLife)
+			advanceTo(last)
+			require.Equal(t, last-basics.Round(cfg.MaxAcctLookback), l.trackers.getDbRound())
+			checkConfirmed(true)
+			require.NoError(t, l.reloadLedger())
+			checkConfirmed(true)
+
+			// Round 1 is forgotten with the next block, before the blockQueue syncer calls committedUpTo for it.
+			endBlock(t, l, nextBlock(t, l))
+			checkConfirmed(false)
+			// It stays forgotten, while the tracker database can still hold it.
+			advanceTo(last + 1)
+			checkConfirmed(false)
+			require.NoError(t, l.reloadLedger())
+			checkConfirmed(false)
+		})
 	}
 }

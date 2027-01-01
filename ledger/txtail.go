@@ -51,9 +51,9 @@ type txTail struct {
 	// maintained in this data structure up until being cleared out by postCommit
 	roundTailSerializedDeltas [][]byte
 
-	// roundTailHashes contains the recent (MaxTxnLife + DeeperBlockHeaderHistory + len(deltas)) hashes.
-	// The first entry matches that current tracker database round - (MaxTxnLife + DeeperBlockHeaderHistory) + 1
-	// the second to tracker database round - (MaxTxnLife + DeeperBlockHeaderHistory - 1) + 1, and so forth.
+	// roundTailHashes contains the recent (txTailRetainSize + len(deltas)) hashes.
+	// The first entry matches that current tracker database round - txTailRetainSize + 1
+	// the second to tracker database round - (txTailRetainSize - 1) + 1, and so forth.
 	// See blockHeaderData description below for the indexing details.
 	//
 	// The layout for MaxTxnLife = 3 and 3 elements in in-memory deltas:
@@ -70,19 +70,30 @@ type txTail struct {
 	// and currently disabled by enableTxTailHashes switch.
 	roundTailHashes []crypto.Digest
 
-	// blockHeaderData contains the recent (MaxTxnLife + DeeperBlockHeaderHistory + len(deltas)) block header data.
-	// The oldest entry is lowestBlockHeaderRound = database round - (MaxTxnLife + DeeperBlockHeaderHistory) + 1
+	// blockHeaderData contains the recent (txTailRetainSize + len(deltas)) block header data.
+	// The oldest entry is lowestBlockHeaderRound = database round - txTailRetainSize + 1
 	blockHeaderData map[basics.Round]bookkeeping.BlockHeader
 	// lowestBlockHeaderRound is the lowest round in blockHeaderData, used as a starting point for old entries removal
 	lowestBlockHeaderRound basics.Round
 
 	// tailMu is the synchronization mutex for accessing internal data including
-	// lastValid, recent, lowWaterMark, roundTailHashes, roundTailSerializedDeltas and blockHeaderData.
+	// lastValid, pastLastValid, oldestConfirmedRound, recent, lowWaterMark, roundTailHashes,
+	// roundTailSerializedDeltas and blockHeaderData.
 	tailMu deadlock.RWMutex
 
 	// lastValid allows looking up all of the transactions that expire in a given round.
 	// The map for an expiration round gives the round the transaction was originally confirmed, so it can be found for the /pending endpoint.
 	lastValid map[basics.Round]map[transactions.Txid]uint16 // map tx.LastValid -> tx confirmed map: txid -> (last valid - confirmed) delta
+
+	// pastLastValid gives the transactions confirmed in a round whose LastValid is before lowWaterMark,
+	// so that checkConfirmed finds a transaction that lastValid does not hold anymore.
+	// It holds the rounds that are at most MaxTxnLife rounds before lowWaterMark. checkDup does not use it.
+	pastLastValid map[basics.Round]map[transactions.Txid]struct{}
+
+	// oldestConfirmedRound is the oldest round whose transactions checkConfirmed reports. It is
+	// MaxTxnLife rounds before the latest round given to newBlock, and not before the round given
+	// to committedUpTo, which lags behind it and up to which lastValid and pastLastValid are pruned.
+	oldestConfirmedRound basics.Round
 
 	// duplicate detection queries with LastValid before
 	// lowWaterMark are not guaranteed to succeed
@@ -90,6 +101,14 @@ type txTail struct {
 
 	// log copied from ledger
 	log logging.Logger
+}
+
+// txTailRetainSize returns the number of latest rounds that the tracker database holds, and whose blocks
+// committedUpTo asks to keep. checkConfirmed needs MaxTxnLife + 1 of them: the latest round and the
+// MaxTxnLife rounds before it, which loadFromDisk must find when the tracker database round is the latest
+// round. DeeperBlockHeaderHistory is zero before v33.
+func txTailRetainSize(proto config.ConsensusParams) uint64 {
+	return proto.MaxTxnLife + max(1, proto.DeeperBlockHeaderHistory)
 }
 
 func (t *txTail) loadFromDisk(l ledgerForTracker, dbRound basics.Round) error {
@@ -118,6 +137,8 @@ func (t *txTail) loadFromDisk(l ledgerForTracker, dbRound basics.Round) error {
 
 	t.lowWaterMark = l.Latest()
 	t.lastValid = make(map[basics.Round]map[transactions.Txid]uint16)
+	t.pastLastValid = make(map[basics.Round]map[transactions.Txid]struct{})
+	t.oldestConfirmedRound = 0
 	t.recent = make(map[basics.Round]roundLeases)
 
 	// the lastValid is a temporary map used during the execution of
@@ -136,9 +157,13 @@ func (t *txTail) loadFromDisk(l ledgerForTracker, dbRound basics.Round) error {
 	blockHeaderData := make(map[basics.Round]bookkeeping.BlockHeader, len(roundData)+1)
 
 	t.lowestBlockHeaderRound = baseRound
-	for old := baseRound; old <= dbRound && dbRound > baseRound; old++ {
-		txTailRound := roundData[0]
+	for offset, txTailRound := range roundData {
+		old := baseRound + basics.Round(offset)
 		consensusParams := config.Consensus[txTailRound.Hdr.CurrentProtocol]
+		// committedUpTo has removed from pastLastValid the rounds that are more than MaxTxnLife rounds
+		// before the round it was called for, and the tracker database holds some of them.
+		keepPastLastValid := old+basics.Round(consensusParams.MaxTxnLife) >= t.lowWaterMark
+		t.oldestConfirmedRound = old.SubSaturate(basics.Round(consensusParams.MaxTxnLife))
 
 		t.recent[old] = roundLeases{
 			txleases: make(map[ledgercore.Txlease]basics.Round, len(txTailRound.Leases)),
@@ -170,11 +195,15 @@ func (t *txTail) loadFromDisk(l ledgerForTracker, dbRound basics.Round) error {
 				}
 				list = append(list, lastValidEntry{txTailRound.Hdr.Round, txTailRound.TxnIDs[i]})
 				lastValid[txTailRound.LastValid[i]] = list
+			} else if keepPastLastValid {
+				if t.pastLastValid[old] == nil {
+					t.pastLastValid[old] = make(map[transactions.Txid]struct{}, len(txTailRound.TxnIDs))
+				}
+				t.pastLastValid[old][txTailRound.TxnIDs[i]] = struct{}{}
 			}
 		}
 
 		blockHeaderData[old] = txTailRound.Hdr
-		roundData = roundData[1:]
 	}
 
 	// add all the entries in roundsLastValids to their corresponding map entry in t.lastValid
@@ -218,12 +247,27 @@ func (t *txTail) newBlock(blk bookkeeping.Block, delta ledgercore.StateDelta) {
 	tail.LastValid = make([]basics.Round, len(delta.Txids))
 	tail.Hdr = blk.BlockHeader
 
+	proto := config.Consensus[blk.CurrentProtocol]
+	maxlife := basics.Round(proto.MaxTxnLife)
+	t.oldestConfirmedRound = rnd.SubSaturate(maxlife)
 	for txid, txnInc := range delta.Txids {
-		if _, ok := t.lastValid[txnInc.LastValid]; !ok {
-			t.lastValid[txnInc.LastValid] = make(map[transactions.Txid]uint16)
+		if txnInc.LastValid < t.lowWaterMark {
+			// committedUpTo is past this round of lastValid and would not remove the entry.
+			// This is the case for a block that is replayed after loadFromDisk, and such
+			// a block can be one that committedUpTo has removed from pastLastValid.
+			if rnd+maxlife >= t.lowWaterMark {
+				if t.pastLastValid[rnd] == nil {
+					t.pastLastValid[rnd] = make(map[transactions.Txid]struct{})
+				}
+				t.pastLastValid[rnd][txid] = struct{}{}
+			}
+		} else {
+			if _, ok := t.lastValid[txnInc.LastValid]; !ok {
+				t.lastValid[txnInc.LastValid] = make(map[transactions.Txid]uint16)
+			}
+			deltaR := uint16(txnInc.LastValid - blk.BlockHeader.Round)
+			t.lastValid[txnInc.LastValid][txid] = deltaR
 		}
-		deltaR := uint16(txnInc.LastValid - blk.BlockHeader.Round)
-		t.lastValid[txnInc.LastValid][txid] = deltaR
 
 		tail.TxnIDs[txnInc.Intra] = txid
 		tail.LastValid[txnInc.Intra] = txnInc.LastValid
@@ -239,7 +283,7 @@ func (t *txTail) newBlock(blk bookkeeping.Block, delta ledgercore.StateDelta) {
 
 	t.recent[rnd] = roundLeases{
 		txleases: delta.Txleases,
-		proto:    config.Consensus[blk.CurrentProtocol],
+		proto:    proto,
 	}
 	t.roundTailSerializedDeltas = append(t.roundTailSerializedDeltas, encodedTail)
 	if enableTxTailHashes {
@@ -260,12 +304,28 @@ func (t *txTail) committedUpTo(rnd basics.Round) (retRound, lookback basics.Roun
 			delete(t.recent, r)
 		}
 	}
+	for r := range t.pastLastValid {
+		if r+maxlife < rnd {
+			delete(t.pastLastValid, r)
+		}
+	}
 	for ; t.lowWaterMark < rnd; t.lowWaterMark++ {
+		// checkDup does not need these transactions anymore, and checkConfirmed
+		// needs them for as long as recent holds the round they were confirmed in.
+		for txid, deltaR := range t.lastValid[t.lowWaterMark] {
+			confirmed := t.lowWaterMark - basics.Round(deltaR)
+			if confirmed+maxlife < rnd {
+				continue
+			}
+			if t.pastLastValid[confirmed] == nil {
+				t.pastLastValid[confirmed] = make(map[transactions.Txid]struct{})
+			}
+			t.pastLastValid[confirmed][txid] = struct{}{}
+		}
 		delete(t.lastValid, t.lowWaterMark)
 	}
 
-	deeperHistory := basics.Round(proto.DeeperBlockHeaderHistory)
-	return (rnd + 1).SubSaturate(maxlife + deeperHistory), basics.Round(0)
+	return (rnd + 1).SubSaturate(basics.Round(txTailRetainSize(proto))), basics.Round(0)
 }
 
 func (t *txTail) prepareCommit(dcc *deferredCommitContext) (err error) {
@@ -281,8 +341,8 @@ func (t *txTail) prepareCommit(dcc *deferredCommitContext) (err error) {
 		return fmt.Errorf("round %d not found in blockHeaderData: lowest=%d, base=%d", dcc.newBase(), lowest, dcc.oldBase)
 	}
 	// get the MaxTxnLife from the consensus params of the latest round in this commit range
-	// preserve data for MaxTxnLife + DeeperBlockHeaderHistory
-	dcc.txTailRetainSize = proto.MaxTxnLife + proto.DeeperBlockHeaderHistory
+	// preserve data for txTailRetainSize rounds
+	dcc.txTailRetainSize = txTailRetainSize(proto)
 
 	if !dcc.catchpointFirstStage {
 		return nil
@@ -318,7 +378,7 @@ func (t *txTail) postCommit(ctx context.Context, dcc *deferredCommitContext) {
 	t.roundTailSerializedDeltas = t.roundTailSerializedDeltas[dcc.offset:]
 
 	// get the MaxTxnLife from the consensus params of the latest round in this commit range
-	// preserve data for MaxTxnLife + DeeperBlockHeaderHistory rounds
+	// preserve data for txTailRetainSize rounds
 	newLowestRound := (dcc.newBase() + 1).SubSaturate(basics.Round(dcc.txTailRetainSize))
 	for t.lowestBlockHeaderRound < newLowestRound {
 		delete(t.blockHeaderData, t.lowestBlockHeaderRound)
@@ -382,14 +442,32 @@ func (t *txTail) checkDup(proto config.ConsensusParams, current basics.Round, fi
 	return nil
 }
 
-// checkConfirmed test to see if the given transaction id already exists.
+// checkConfirmed test to see if the given transaction id already exists in one of the rounds
+// from oldestConfirmedRound on, and returns the round it was confirmed in.
 func (t *txTail) checkConfirmed(txid transactions.Txid) (basics.Round, bool) {
 	t.tailMu.RLock()
 	defer t.tailMu.RUnlock()
 
+	rnd, confirmed := t.lookupConfirmed(txid)
+	// lastValid and pastLastValid hold older rounds until committedUpTo is called for the latest
+	// round, and loadFromDisk does not find these rounds in the tracker database.
+	if !confirmed || rnd < t.oldestConfirmedRound {
+		return 0, false
+	}
+	return rnd, true
+}
+
+// lookupConfirmed looks for the given transaction id in lastValid and pastLastValid, and returns
+// the round it was confirmed in. The caller holds tailMu.
+func (t *txTail) lookupConfirmed(txid transactions.Txid) (basics.Round, bool) {
 	for lastValidRound, lastValid := range t.lastValid {
 		if deltaR, confirmed := lastValid[txid]; confirmed {
 			return lastValidRound - basics.Round(deltaR), true
+		}
+	}
+	for rnd, txids := range t.pastLastValid {
+		if _, confirmed := txids[txid]; confirmed {
+			return rnd, true
 		}
 	}
 	return 0, false
