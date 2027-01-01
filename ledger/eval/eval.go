@@ -1524,6 +1524,20 @@ func (eval *BlockEvaluator) transaction(txn transactions.SignedTxn, evalParams *
 		if txn.Authorizer() != correctAuthorizer {
 			return fmt.Errorf("transaction %v: should have been authorized by %v but was actually authorized by %v", txn.ID(), correctAuthorizer, txn.Authorizer())
 		}
+
+		if eval.proto.RecordAuthMarks {
+			if err = cow.checkMark(txn.Txn.Sender, acctdata, txn.Mark()); err != nil {
+				return fmt.Errorf("transaction %v: %w", txid, err)
+			}
+		}
+	}
+
+	// Recording changes state, so unlike checkMark above it runs whether or
+	// not this evaluation validates.
+	if eval.proto.RecordAuthMarks {
+		if err = cow.recordMark(txn.Txn.Sender, txn.Mark()); err != nil {
+			return fmt.Errorf("transaction %v: %w", txid, err)
+		}
 	}
 
 	closing, err := cow.closingRecord(&txn.Txn)
@@ -1554,6 +1568,10 @@ func (eval *BlockEvaluator) transaction(txn transactions.SignedTxn, evalParams *
 
 	if err = checkCloseMinBalance(closing, txn.Txn.Sender, &eval.proto); err != nil {
 		return fmt.Errorf("transaction %v: %w", txid, err)
+	}
+
+	if eval.proto.RecordAuthMarks {
+		cow.clearMarksOfEmptyAccounts()
 	}
 
 	if crossType != nil {

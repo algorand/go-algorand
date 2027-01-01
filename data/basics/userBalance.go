@@ -199,6 +199,14 @@ type AccountData struct {
 	// This allows key rotation, changing the members in a multisig, etc.
 	AuthAddr Address `codec:"spend"`
 
+	// Mark records how the account authorized a transaction while it was its
+	// own authorizer (AuthAddr zero). Rekeying leaves it unchanged.
+	Mark Mark `codec:"mark"`
+
+	// AuthMark records how the account's current AuthAddr authorizes. Rekeying
+	// replaces it with the new AuthAddr's own Mark.
+	AuthMark Mark `codec:"amark"`
+
 	// IncentiveEligible indicates whether the account came online with the
 	// extra fee required to be eligible for block incentives. At proposal time,
 	// balance limits must also be met to receive incentives.

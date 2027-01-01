@@ -118,6 +118,43 @@ func TestSignedTxnHasSignature(t *testing.T) {
 	}
 }
 
+func TestSignedTxnMark(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	nonblankSig := crypto.Signature{}
+	nonblankSig[0] = 1
+	msig := MultisigSig{Version: 1}
+	sksig := SaltedKeySig{Scheme: protocol.SigSchemeFalcon512, Signature: []byte{1}}
+	program := []byte{1}
+
+	salted := basics.SaltedMark(protocol.SigSchemeFalcon512)
+
+	tests := []struct {
+		name string
+		stxn SignedTxn
+		mark basics.Mark
+	}{
+		{name: "unsigned"},
+		{name: "sig", stxn: SignedTxn{Sig: nonblankSig}, mark: basics.MarkEd25519},
+		{name: "msig", stxn: SignedTxn{Msig: msig}, mark: basics.MarkMsig},
+		{name: "sksig", stxn: SignedTxn{SKsig: sksig}, mark: salted},
+		{name: "contract lsig", stxn: SignedTxn{Lsig: LogicSig{Logic: program}}, mark: basics.MarkLsig},
+		{name: "lsig delegated by sig", stxn: SignedTxn{Lsig: LogicSig{Logic: program, Sig: nonblankSig}}, mark: basics.MarkEd25519},
+		{name: "lsig delegated by msig", stxn: SignedTxn{Lsig: LogicSig{Logic: program, Msig: msig}}, mark: basics.MarkMsig},
+		// An LMsig delegates to a multisig address just as Msig does, so it
+		// must not be mistaken for a contract account.
+		{name: "lsig delegated by lmsig", stxn: SignedTxn{Lsig: LogicSig{Logic: program, LMsig: msig}}, mark: basics.MarkMsig},
+		{name: "lsig delegated by sksig", stxn: SignedTxn{Lsig: LogicSig{Logic: program, SKsig: sksig}}, mark: salted},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.mark, test.stxn.Mark())
+		})
+	}
+}
+
 func TestSignedTxnFeeFactorSaltedKeySignatureContribution(t *testing.T) {
 	partitiontest.PartitionTest(t)
 

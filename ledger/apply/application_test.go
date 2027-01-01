@@ -93,7 +93,8 @@ func (b *testBalances) getAccount(addr basics.Address, withPendingRewards bool) 
 	}
 	ad, ok := b.balances[addr]
 	if !ok {
-		return basics.AccountData{}, fmt.Errorf("mock balance not found")
+		// Like a real ledger, an address with no record reads as empty.
+		return basics.AccountData{}, nil
 	}
 	return ad, nil
 }
@@ -206,7 +207,8 @@ func (b *testBalancesPass) Get(addr basics.Address, withPendingRewards bool) (le
 func (b *testBalancesPass) getAccount(addr basics.Address, withPendingRewards bool) (basics.AccountData, error) {
 	ad, ok := b.balances[addr]
 	if !ok {
-		return basics.AccountData{}, fmt.Errorf("mock balance not found")
+		// Like a real ledger, an address with no record reads as empty.
+		return basics.AccountData{}, nil
 	}
 	return ad, nil
 }
@@ -422,10 +424,6 @@ func TestAppCallCreate(t *testing.T) {
 	var txnCounter uint64 = 1
 	ac := transactions.ApplicationCallTxnFields{}
 	creator := getRandomAddress(a)
-	// no balance record
-	appIdx, err := createApplication(&ac, b, creator, txnCounter)
-	a.Error(err)
-	a.Zero(appIdx)
 
 	b.balances = make(map[basics.Address]basics.AccountData)
 	b.balances[creator] = basics.AccountData{}
@@ -434,7 +432,7 @@ func TestAppCallCreate(t *testing.T) {
 	ac.ClearStateProgram = []byte{2}
 	ac.LocalStateSchema = basics.StateSchema{NumUint: 1}
 	ac.GlobalStateSchema = basics.StateSchema{NumByteSlice: 1}
-	appIdx, err = createApplication(&ac, b, creator, txnCounter)
+	appIdx, err := createApplication(&ac, b, creator, txnCounter)
 	a.NoError(err)
 	a.Equal(txnCounter+1, uint64(appIdx))
 	a.Equal(1, b.put)

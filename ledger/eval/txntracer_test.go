@@ -361,6 +361,14 @@ int 1`
 					},
 				},
 			}
+			if eval.proto.RecordAuthMarks {
+				// addrs[0] signed with Ed25519, and both funded app accounts
+				// are marked because their apps ran. addrs[1] closed, so it
+				// keeps no mark, and innerBoxAppAddress has no record.
+				expectedAccts.Accts[0].Mark = basics.MarkEd25519
+				expectedAccts.Accts[2].Mark = basics.MarkApp
+				expectedAccts.Accts[6].Mark = basics.MarkApp
+			}
 			expectedKvMods := map[string]ledgercore.KvValueDelta{
 				"bx:\x00\x00\x00\x00\x00\x00\x03\xe9hellobox": {
 					OldData: []uint8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0},

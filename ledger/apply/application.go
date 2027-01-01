@@ -89,6 +89,23 @@ func createApplication(ac *transactions.ApplicationCallTxnFields, balances Balan
 		return
 	}
 
+	// An app address is a hash that may lie on the Edwards25519 curve. If it
+	// already has a Mark, someone has authorized a transaction as it, so they
+	// hold a key for it, and the app must not take it over. Receiving Algos
+	// records no Mark, so pre-funding the address does not fail the create.
+	if balances.ConsensusParams().RecordAuthMarks {
+		var appAcct ledgercore.AccountData
+		appAcct, err = balances.Get(appIdx.Address(), false)
+		if err != nil {
+			return
+		}
+		if !appAcct.Mark.IsZero() {
+			err = fmt.Errorf("cannot create app %d: its address %v has already been used, marked %q",
+				appIdx, appIdx.Address(), appAcct.Mark.String())
+			return
+		}
+	}
+
 	params := basics.AppParams{
 		ApprovalProgram:   ac.ApprovalProgram,
 		ClearStateProgram: ac.ClearStateProgram,
@@ -374,6 +391,28 @@ func closeOutApplication(balances Balances, sender basics.Address, appIdx basics
 	return nil
 }
 
+// markAppAccount marks the account of app appIdx as an app account, if the
+// account exists, as basics.Mark.Updated allows. Marking on every call, rather
+// than only when the app issues an inner transaction, protects the common
+// pattern of funding an app's account and calling the app in one group, and
+// replaces an Ed25519 Mark that a forged signature left on a dormant account.
+func markAppAccount(balances Balances, appIdx basics.AppIndex) error {
+	addr := appIdx.Address()
+	acct, err := balances.Get(addr, false)
+	if err != nil {
+		return err
+	}
+	if acct.IsZero() {
+		return nil
+	}
+	updated := acct.Mark.Updated(basics.MarkApp)
+	if updated == acct.Mark {
+		return nil
+	}
+	acct.Mark = updated
+	return balances.Put(addr, acct)
+}
+
 func checkPrograms(ac *transactions.ApplicationCallTxnFields, gi int, evalParams *logic.EvalParams) error {
 	err := logic.CheckContract(ac.ApprovalProgram, gi, evalParams)
 	if err != nil {
@@ -436,6 +475,13 @@ func ApplicationCall(ac transactions.ApplicationCallTxnFields, header transactio
 	// does not exist
 	if !exists && ac.OnCompletion != transactions.ClearStateOC {
 		return fmt.Errorf("only ClearState is supported for an application (%d) that does not exist", appIdx)
+	}
+
+	if exists && evalParams.Proto.RecordAuthMarks {
+		err = markAppAccount(balances, appIdx)
+		if err != nil {
+			return err
+		}
 	}
 
 	// If this txn is going to set new programs (either for creation or

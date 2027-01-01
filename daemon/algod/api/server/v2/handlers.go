@@ -590,6 +590,8 @@ func (v2 *Handlers) basicAccountInformation(ctx echo.Context, addr basics.Addres
 		TotalCreatedApps:            record.TotalAppParams,
 		TotalAssetsOptedIn:          record.TotalAssets,
 		AuthAddr:                    addrOrNil(record.AuthAddr),
+		Mark:                        markOrNil(record.Mark),
+		AuthMark:                    markOrNil(record.AuthMark),
 		TotalAppsOptedIn:            record.TotalAppLocalStates,
 		AppsTotalSchema: &model.ApplicationStateSchema{
 			NumByteSlice: record.TotalAppSchema.NumByteSlice,

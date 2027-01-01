@@ -90,6 +90,20 @@ type TestScenarioInfo struct {
 	CreatedAppID   basics.AppIndex
 	BlockHeader    bookkeeping.BlockHeader
 	PrevTimestamp  int64
+	// RecordAuthMarks is the consensus parameter of the same name. When set,
+	// the sender is marked Ed25519 before the call is applied, and the created
+	// app's funded account is marked as an app account when the app is
+	// created.
+	RecordAuthMarks bool
+}
+
+// markIfRecording returns data with its Mark set to mark, if info.RecordAuthMarks
+// is set and data exists and has no Mark yet.
+func markIfRecording(info TestScenarioInfo, data ledgercore.AccountData, mark basics.Mark) ledgercore.AccountData {
+	if info.RecordAuthMarks && !data.IsZero() && data.Mark.IsZero() {
+		data.Mark = mark
+	}
+	return data
 }
 
 func expectedApplyDataAndStateDelta(info TestScenarioInfo, appCallProgram string, innerProgramBytes []byte) (transactions.ApplyData, ledgercore.StateDelta, ledgercore.StateDelta, ledgercore.StateDelta, ledgercore.StateDelta) {
@@ -166,24 +180,35 @@ pushint 1`,
 		panic(err)
 	}
 
-	expectedSenderData := info.SenderData
+	expectedSenderData := markIfRecording(info, info.SenderData, basics.MarkEd25519)
 	expectedSenderData.MicroAlgos.Raw -= info.CallingTxn.Fee.Raw
 	expectedSenderData.TotalAppParams++
 	expectedFeeSinkData := info.FeeSinkData
 	expectedFeeSinkData.MicroAlgos.Raw += info.CallingTxn.Fee.Raw
+	// The app create marks the app's pre-funded account before the program
+	// runs, so every delta below includes the mark.
+	expectedAppAccountData := markIfRecording(info, info.AppAccountData, basics.MarkApp)
+
+	callingTxnAccts := []ledgercore.BalanceRecord{
+		{
+			Addr:        info.CallingTxn.Sender,
+			AccountData: expectedSenderData,
+		},
+		{
+			Addr:        info.FeeSinkAddr,
+			AccountData: expectedFeeSinkData,
+		},
+	}
+	if expectedAppAccountData != info.AppAccountData {
+		callingTxnAccts = append(callingTxnAccts, ledgercore.BalanceRecord{
+			Addr:        info.CreatedAppID.Address(),
+			AccountData: expectedAppAccountData,
+		})
+	}
 
 	expectedDeltaCallingTxn := ledgercore.StateDelta{
 		Accts: ledgercore.AccountDeltas{
-			Accts: []ledgercore.BalanceRecord{
-				{
-					Addr:        info.CallingTxn.Sender,
-					AccountData: expectedSenderData,
-				},
-				{
-					Addr:        info.FeeSinkAddr,
-					AccountData: expectedFeeSinkData,
-				},
-			},
+			Accts: callingTxnAccts,
 			AppResources: []ledgercore.AppResourceRecord{
 				{
 					Aidx: info.CreatedAppID,
@@ -222,7 +247,6 @@ pushint 1`,
 	}
 	expectedDeltaCallingTxn.Hydrate()
 
-	expectedAppAccountData := info.AppAccountData
 	expectedAppAccountData.TotalAppParams++
 	expectedAppAccountData.MicroAlgos.Raw -= info.MinFee.Raw
 	expectedFeeSinkData.MicroAlgos.Raw += info.MinFee.Raw

@@ -308,6 +308,17 @@ func (cs *roundCowState) DelBox(appIdx basics.AppIndex, key string, appAddr basi
 func (cs *roundCowState) Perform(gi int, ep *logic.EvalParams) error {
 	txn := &ep.TxnGroup[gi]
 
+	// The app authorized this transaction (logic checks that it is the sender
+	// or the sender's AuthAddr), so the authorizer is marked as an app. Marks
+	// left on accounts that end up empty are cleared when the top-level
+	// transaction finishes.
+	if cs.proto.RecordAuthMarks {
+		err := cs.recordMark(txn.Txn.Sender, basics.MarkApp)
+		if err != nil {
+			return err
+		}
+	}
+
 	err := cs.takeFee(&txn.Txn, &txn.ApplyData.SenderRewards, ep)
 	if err != nil {
 		return err

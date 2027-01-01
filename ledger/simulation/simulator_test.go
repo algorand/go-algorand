@@ -167,6 +167,11 @@ int 1`,
 	expectedLsigData.TotalAppParams = 1
 	expectedFeeSinkData := ledgercore.ToAccountData(env.FeeSinkAccount.AcctData)
 	expectedFeeSinkData.MicroAlgos.Raw += signedPayTxn.Txn.Fee.Raw + signedAppCallTxn.Txn.Fee.Raw
+	if env.TxnInfo.CurrentProtocolParams().RecordAuthMarks {
+		// Each sender is marked with the kind of authorization it used.
+		expectedSenderData.Mark = basics.MarkEd25519
+		expectedLsigData.Mark = basics.MarkLsig
+	}
 
 	expectedAppID := evalBlock.Payset[1].ApplyData.ApplicationID
 	expectedAppParams := ledgercore.AppParamsDelta{

@@ -37,6 +37,8 @@ type AccountBaseData struct {
 	RewardsBase        uint64
 	RewardedMicroAlgos basics.MicroAlgos
 	AuthAddr           basics.Address
+	Mark               basics.Mark
+	AuthMark           basics.Mark
 	IncentiveEligible  bool
 
 	TotalAppSchema      basics.StateSchema // Totals across created globals, and opted in locals.
@@ -61,6 +63,8 @@ func ToAccountData(acct basics.AccountData) AccountData {
 			RewardsBase:        acct.RewardsBase,
 			RewardedMicroAlgos: acct.RewardedMicroAlgos,
 			AuthAddr:           acct.AuthAddr,
+			Mark:               acct.Mark,
+			AuthMark:           acct.AuthMark,
 			IncentiveEligible:  acct.IncentiveEligible,
 
 			TotalAppSchema:      acct.TotalAppSchema,
@@ -94,6 +98,8 @@ func AssignAccountData(a *basics.AccountData, acct AccountData) {
 	a.RewardsBase = acct.RewardsBase
 	a.RewardedMicroAlgos = acct.RewardedMicroAlgos
 	a.AuthAddr = acct.AuthAddr
+	a.Mark = acct.Mark
+	a.AuthMark = acct.AuthMark
 	a.IncentiveEligible = acct.IncentiveEligible
 
 	a.VoteID = acct.VoteID

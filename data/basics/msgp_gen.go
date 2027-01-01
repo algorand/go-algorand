@@ -143,6 +143,16 @@ import (
 //      |-----> MsgIsZero
 //      |-----> DeltaActionMaxSize()
 //
+// Mark
+//   |-----> (*) MarshalMsg
+//   |-----> (*) CanMarshalMsg
+//   |-----> (*) UnmarshalMsg
+//   |-----> (*) UnmarshalMsgWithState
+//   |-----> (*) CanUnmarshalMsg
+//   |-----> (*) Msgsize
+//   |-----> (*) MsgIsZero
+//   |-----> MarkMaxSize()
+//
 // Micros
 //    |-----> MarshalMsg
 //    |-----> CanMarshalMsg
@@ -261,105 +271,118 @@ import (
 func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 	o = msgp.Require(b, z.Msgsize())
 	// omitempty: check for empty values
-	zb0009Len := uint32(22)
-	var zb0009Mask uint32 /* 23 bits */
+	zb0011Len := uint32(24)
+	var zb0011Mask uint32 /* 25 bits */
 	if (*z).MicroAlgos.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x2
+		zb0011Len--
+		zb0011Mask |= 0x2
+	}
+	if (*z).AuthMark == (Mark{}) {
+		zb0011Len--
+		zb0011Mask |= 0x4
 	}
 	if len((*z).AssetParams) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x4
+		zb0011Len--
+		zb0011Mask |= 0x8
 	}
 	if len((*z).AppLocalStates) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x8
+		zb0011Len--
+		zb0011Mask |= 0x10
 	}
 	if len((*z).AppParams) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x10
+		zb0011Len--
+		zb0011Mask |= 0x20
 	}
 	if len((*z).Assets) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x20
+		zb0011Len--
+		zb0011Mask |= 0x40
 	}
 	if (*z).RewardsBase == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x40
+		zb0011Len--
+		zb0011Mask |= 0x80
 	}
 	if (*z).RewardedMicroAlgos.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x80
+		zb0011Len--
+		zb0011Mask |= 0x100
 	}
 	if (*z).IncentiveEligible == false {
-		zb0009Len--
-		zb0009Mask |= 0x100
+		zb0011Len--
+		zb0011Mask |= 0x200
 	}
 	if (*z).LastHeartbeat == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x200
+		zb0011Len--
+		zb0011Mask |= 0x400
 	}
 	if (*z).LastProposed == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x400
+		zb0011Len--
+		zb0011Mask |= 0x800
+	}
+	if (*z).Mark == (Mark{}) {
+		zb0011Len--
+		zb0011Mask |= 0x1000
 	}
 	if (*z).Status == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x800
+		zb0011Len--
+		zb0011Mask |= 0x2000
 	}
 	if (*z).SelectionID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x1000
+		zb0011Len--
+		zb0011Mask |= 0x4000
 	}
 	if (*z).AuthAddr.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x2000
+		zb0011Len--
+		zb0011Mask |= 0x8000
 	}
 	if (*z).StateProofID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x4000
+		zb0011Len--
+		zb0011Mask |= 0x10000
 	}
 	if (*z).TotalBoxes == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x8000
+		zb0011Len--
+		zb0011Mask |= 0x20000
 	}
 	if (*z).TotalBoxBytes == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x10000
+		zb0011Len--
+		zb0011Mask |= 0x40000
 	}
 	if (*z).TotalExtraAppPages == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x20000
+		zb0011Len--
+		zb0011Mask |= 0x80000
 	}
 	if ((*z).TotalAppSchema.NumUint == 0) && ((*z).TotalAppSchema.NumByteSlice == 0) {
-		zb0009Len--
-		zb0009Mask |= 0x40000
+		zb0011Len--
+		zb0011Mask |= 0x100000
 	}
 	if (*z).VoteID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x80000
+		zb0011Len--
+		zb0011Mask |= 0x200000
 	}
 	if (*z).VoteFirstValid == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x100000
+		zb0011Len--
+		zb0011Mask |= 0x400000
 	}
 	if (*z).VoteKeyDilution == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x200000
+		zb0011Len--
+		zb0011Mask |= 0x800000
 	}
 	if (*z).VoteLastValid == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x400000
+		zb0011Len--
+		zb0011Mask |= 0x1000000
 	}
-	// variable map header, size zb0009Len
-	o = msgp.AppendMapHeader(o, zb0009Len)
-	if zb0009Len != 0 {
-		if (zb0009Mask & 0x2) == 0 { // if not empty
+	// variable map header, size zb0011Len
+	o = msgp.AppendMapHeader(o, zb0011Len)
+	if zb0011Len != 0 {
+		if (zb0011Mask & 0x2) == 0 { // if not empty
 			// string "algo"
 			o = append(o, 0xa4, 0x61, 0x6c, 0x67, 0x6f)
 			o = (*z).MicroAlgos.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x4) == 0 { // if not empty
+		if (zb0011Mask & 0x4) == 0 { // if not empty
+			// string "amark"
+			o = append(o, 0xa5, 0x61, 0x6d, 0x61, 0x72, 0x6b)
+			o = msgp.AppendBytes(o, ((*z).AuthMark)[:])
+		}
+		if (zb0011Mask & 0x8) == 0 { // if not empty
 			// string "apar"
 			o = append(o, 0xa4, 0x61, 0x70, 0x61, 0x72)
 			if (*z).AssetParams == nil {
@@ -379,7 +402,7 @@ func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 				o = zb0002.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x8) == 0 { // if not empty
+		if (zb0011Mask & 0x10) == 0 { // if not empty
 			// string "appl"
 			o = append(o, 0xa4, 0x61, 0x70, 0x70, 0x6c)
 			if (*z).AppLocalStates == nil {
@@ -387,19 +410,19 @@ func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 			} else {
 				o = msgp.AppendMapHeader(o, uint32(len((*z).AppLocalStates)))
 			}
-			zb0005_keys := make([]AppIndex, 0, len((*z).AppLocalStates))
-			for zb0005 := range (*z).AppLocalStates {
-				zb0005_keys = append(zb0005_keys, zb0005)
+			zb0007_keys := make([]AppIndex, 0, len((*z).AppLocalStates))
+			for zb0007 := range (*z).AppLocalStates {
+				zb0007_keys = append(zb0007_keys, zb0007)
 			}
-			sort.Sort(SortAppIndex(zb0005_keys))
-			for _, zb0005 := range zb0005_keys {
-				zb0006 := (*z).AppLocalStates[zb0005]
-				_ = zb0006
-				o = zb0005.MarshalMsg(o)
-				o = zb0006.MarshalMsg(o)
+			sort.Sort(SortAppIndex(zb0007_keys))
+			for _, zb0007 := range zb0007_keys {
+				zb0008 := (*z).AppLocalStates[zb0007]
+				_ = zb0008
+				o = zb0007.MarshalMsg(o)
+				o = zb0008.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x10) == 0 { // if not empty
+		if (zb0011Mask & 0x20) == 0 { // if not empty
 			// string "appp"
 			o = append(o, 0xa4, 0x61, 0x70, 0x70, 0x70)
 			if (*z).AppParams == nil {
@@ -407,19 +430,19 @@ func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 			} else {
 				o = msgp.AppendMapHeader(o, uint32(len((*z).AppParams)))
 			}
-			zb0007_keys := make([]AppIndex, 0, len((*z).AppParams))
-			for zb0007 := range (*z).AppParams {
-				zb0007_keys = append(zb0007_keys, zb0007)
+			zb0009_keys := make([]AppIndex, 0, len((*z).AppParams))
+			for zb0009 := range (*z).AppParams {
+				zb0009_keys = append(zb0009_keys, zb0009)
 			}
-			sort.Sort(SortAppIndex(zb0007_keys))
-			for _, zb0007 := range zb0007_keys {
-				zb0008 := (*z).AppParams[zb0007]
-				_ = zb0008
-				o = zb0007.MarshalMsg(o)
-				o = zb0008.MarshalMsg(o)
+			sort.Sort(SortAppIndex(zb0009_keys))
+			for _, zb0009 := range zb0009_keys {
+				zb0010 := (*z).AppParams[zb0009]
+				_ = zb0010
+				o = zb0009.MarshalMsg(o)
+				o = zb0010.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x20) == 0 { // if not empty
+		if (zb0011Mask & 0x40) == 0 { // if not empty
 			// string "asset"
 			o = append(o, 0xa5, 0x61, 0x73, 0x73, 0x65, 0x74)
 			if (*z).Assets == nil {
@@ -437,25 +460,25 @@ func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 				_ = zb0004
 				o = zb0003.MarshalMsg(o)
 				// omitempty: check for empty values
-				zb0010Len := uint32(2)
-				var zb0010Mask uint8 /* 3 bits */
+				zb0012Len := uint32(2)
+				var zb0012Mask uint8 /* 3 bits */
 				if zb0004.Amount == 0 {
-					zb0010Len--
-					zb0010Mask |= 0x2
+					zb0012Len--
+					zb0012Mask |= 0x2
 				}
 				if zb0004.Frozen == false {
-					zb0010Len--
-					zb0010Mask |= 0x4
+					zb0012Len--
+					zb0012Mask |= 0x4
 				}
-				// variable map header, size zb0010Len
-				o = append(o, 0x80|uint8(zb0010Len))
-				if zb0010Len != 0 {
-					if (zb0010Mask & 0x2) == 0 { // if not empty
+				// variable map header, size zb0012Len
+				o = append(o, 0x80|uint8(zb0012Len))
+				if zb0012Len != 0 {
+					if (zb0012Mask & 0x2) == 0 { // if not empty
 						// string "a"
 						o = append(o, 0xa1, 0x61)
 						o = msgp.AppendUint64(o, zb0004.Amount)
 					}
-					if (zb0010Mask & 0x4) == 0 { // if not empty
+					if (zb0012Mask & 0x4) == 0 { // if not empty
 						// string "f"
 						o = append(o, 0xa1, 0x66)
 						o = msgp.AppendBool(o, zb0004.Frozen)
@@ -463,109 +486,114 @@ func (z *AccountData) MarshalMsg(b []byte) (o []byte) {
 				}
 			}
 		}
-		if (zb0009Mask & 0x40) == 0 { // if not empty
+		if (zb0011Mask & 0x80) == 0 { // if not empty
 			// string "ebase"
 			o = append(o, 0xa5, 0x65, 0x62, 0x61, 0x73, 0x65)
 			o = msgp.AppendUint64(o, (*z).RewardsBase)
 		}
-		if (zb0009Mask & 0x80) == 0 { // if not empty
+		if (zb0011Mask & 0x100) == 0 { // if not empty
 			// string "ern"
 			o = append(o, 0xa3, 0x65, 0x72, 0x6e)
 			o = (*z).RewardedMicroAlgos.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x100) == 0 { // if not empty
+		if (zb0011Mask & 0x200) == 0 { // if not empty
 			// string "ie"
 			o = append(o, 0xa2, 0x69, 0x65)
 			o = msgp.AppendBool(o, (*z).IncentiveEligible)
 		}
-		if (zb0009Mask & 0x200) == 0 { // if not empty
+		if (zb0011Mask & 0x400) == 0 { // if not empty
 			// string "lhb"
 			o = append(o, 0xa3, 0x6c, 0x68, 0x62)
 			o = msgp.AppendUint64(o, uint64((*z).LastHeartbeat))
 		}
-		if (zb0009Mask & 0x400) == 0 { // if not empty
+		if (zb0011Mask & 0x800) == 0 { // if not empty
 			// string "lpr"
 			o = append(o, 0xa3, 0x6c, 0x70, 0x72)
 			o = msgp.AppendUint64(o, uint64((*z).LastProposed))
 		}
-		if (zb0009Mask & 0x800) == 0 { // if not empty
+		if (zb0011Mask & 0x1000) == 0 { // if not empty
+			// string "mark"
+			o = append(o, 0xa4, 0x6d, 0x61, 0x72, 0x6b)
+			o = msgp.AppendBytes(o, ((*z).Mark)[:])
+		}
+		if (zb0011Mask & 0x2000) == 0 { // if not empty
 			// string "onl"
 			o = append(o, 0xa3, 0x6f, 0x6e, 0x6c)
 			o = msgp.AppendByte(o, byte((*z).Status))
 		}
-		if (zb0009Mask & 0x1000) == 0 { // if not empty
+		if (zb0011Mask & 0x4000) == 0 { // if not empty
 			// string "sel"
 			o = append(o, 0xa3, 0x73, 0x65, 0x6c)
 			o = (*z).SelectionID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x2000) == 0 { // if not empty
+		if (zb0011Mask & 0x8000) == 0 { // if not empty
 			// string "spend"
 			o = append(o, 0xa5, 0x73, 0x70, 0x65, 0x6e, 0x64)
 			o = (*z).AuthAddr.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x4000) == 0 { // if not empty
+		if (zb0011Mask & 0x10000) == 0 { // if not empty
 			// string "stprf"
 			o = append(o, 0xa5, 0x73, 0x74, 0x70, 0x72, 0x66)
 			o = (*z).StateProofID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x8000) == 0 { // if not empty
+		if (zb0011Mask & 0x20000) == 0 { // if not empty
 			// string "tbx"
 			o = append(o, 0xa3, 0x74, 0x62, 0x78)
 			o = msgp.AppendUint64(o, (*z).TotalBoxes)
 		}
-		if (zb0009Mask & 0x10000) == 0 { // if not empty
+		if (zb0011Mask & 0x40000) == 0 { // if not empty
 			// string "tbxb"
 			o = append(o, 0xa4, 0x74, 0x62, 0x78, 0x62)
 			o = msgp.AppendUint64(o, (*z).TotalBoxBytes)
 		}
-		if (zb0009Mask & 0x20000) == 0 { // if not empty
+		if (zb0011Mask & 0x80000) == 0 { // if not empty
 			// string "teap"
 			o = append(o, 0xa4, 0x74, 0x65, 0x61, 0x70)
 			o = msgp.AppendUint32(o, (*z).TotalExtraAppPages)
 		}
-		if (zb0009Mask & 0x40000) == 0 { // if not empty
+		if (zb0011Mask & 0x100000) == 0 { // if not empty
 			// string "tsch"
 			o = append(o, 0xa4, 0x74, 0x73, 0x63, 0x68)
 			// omitempty: check for empty values
-			zb0011Len := uint32(2)
-			var zb0011Mask uint8 /* 3 bits */
+			zb0013Len := uint32(2)
+			var zb0013Mask uint8 /* 3 bits */
 			if (*z).TotalAppSchema.NumByteSlice == 0 {
-				zb0011Len--
-				zb0011Mask |= 0x2
+				zb0013Len--
+				zb0013Mask |= 0x2
 			}
 			if (*z).TotalAppSchema.NumUint == 0 {
-				zb0011Len--
-				zb0011Mask |= 0x4
+				zb0013Len--
+				zb0013Mask |= 0x4
 			}
-			// variable map header, size zb0011Len
-			o = append(o, 0x80|uint8(zb0011Len))
-			if (zb0011Mask & 0x2) == 0 { // if not empty
+			// variable map header, size zb0013Len
+			o = append(o, 0x80|uint8(zb0013Len))
+			if (zb0013Mask & 0x2) == 0 { // if not empty
 				// string "nbs"
 				o = append(o, 0xa3, 0x6e, 0x62, 0x73)
 				o = msgp.AppendUint64(o, (*z).TotalAppSchema.NumByteSlice)
 			}
-			if (zb0011Mask & 0x4) == 0 { // if not empty
+			if (zb0013Mask & 0x4) == 0 { // if not empty
 				// string "nui"
 				o = append(o, 0xa3, 0x6e, 0x75, 0x69)
 				o = msgp.AppendUint64(o, (*z).TotalAppSchema.NumUint)
 			}
 		}
-		if (zb0009Mask & 0x80000) == 0 { // if not empty
+		if (zb0011Mask & 0x200000) == 0 { // if not empty
 			// string "vote"
 			o = append(o, 0xa4, 0x76, 0x6f, 0x74, 0x65)
 			o = (*z).VoteID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x100000) == 0 { // if not empty
+		if (zb0011Mask & 0x400000) == 0 { // if not empty
 			// string "voteFst"
 			o = append(o, 0xa7, 0x76, 0x6f, 0x74, 0x65, 0x46, 0x73, 0x74)
 			o = msgp.AppendUint64(o, uint64((*z).VoteFirstValid))
 		}
-		if (zb0009Mask & 0x200000) == 0 { // if not empty
+		if (zb0011Mask & 0x800000) == 0 { // if not empty
 			// string "voteKD"
 			o = append(o, 0xa6, 0x76, 0x6f, 0x74, 0x65, 0x4b, 0x44)
 			o = msgp.AppendUint64(o, (*z).VoteKeyDilution)
 		}
-		if (zb0009Mask & 0x400000) == 0 { // if not empty
+		if (zb0011Mask & 0x1000000) == 0 { // if not empty
 			// string "voteLst"
 			o = append(o, 0xa7, 0x76, 0x6f, 0x74, 0x65, 0x4c, 0x73, 0x74)
 			o = msgp.AppendUint64(o, uint64((*z).VoteLastValid))
@@ -588,18 +616,18 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 	st.AllowableDepth--
 	var field []byte
 	_ = field
-	var zb0009 int
-	var zb0010 bool
-	zb0009, zb0010, bts, err = msgp.ReadMapHeaderBytes(bts)
+	var zb0011 int
+	var zb0012 bool
+	zb0011, zb0012, bts, err = msgp.ReadMapHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0010 {
+	if zb0012 {
 		(*z) = AccountData{}
 	}
-	for zb0009 > 0 {
-		zb0009--
+	for zb0011 > 0 {
+		zb0011--
 		field, bts, err = msgp.ReadMapKeyZC(bts)
 		if err != nil {
 			err = msgp.WrapError(err)
@@ -608,13 +636,13 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 		switch string(field) {
 		case "onl":
 			{
-				var zb0011 byte
-				zb0011, bts, err = msgp.ReadByteBytes(bts)
+				var zb0013 byte
+				zb0013, bts, err = msgp.ReadByteBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Status")
 					return
 				}
-				(*z).Status = Status(zb0011)
+				(*z).Status = Status(zb0013)
 			}
 		case "algo":
 			bts, err = (*z).MicroAlgos.UnmarshalMsgWithState(bts, st)
@@ -654,23 +682,23 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 			}
 		case "voteFst":
 			{
-				var zb0012 uint64
-				zb0012, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0014 uint64
+				zb0014, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "VoteFirstValid")
 					return
 				}
-				(*z).VoteFirstValid = Round(zb0012)
+				(*z).VoteFirstValid = Round(zb0014)
 			}
 		case "voteLst":
 			{
-				var zb0013 uint64
-				zb0013, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0015 uint64
+				zb0015, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "VoteLastValid")
 					return
 				}
-				(*z).VoteLastValid = Round(zb0013)
+				(*z).VoteLastValid = Round(zb0015)
 			}
 		case "voteKD":
 			(*z).VoteKeyDilution, bts, err = msgp.ReadUint64Bytes(bts)
@@ -680,46 +708,46 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 			}
 		case "lpr":
 			{
-				var zb0014 uint64
-				zb0014, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0016 uint64
+				zb0016, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "LastProposed")
 					return
 				}
-				(*z).LastProposed = Round(zb0014)
+				(*z).LastProposed = Round(zb0016)
 			}
 		case "lhb":
 			{
-				var zb0015 uint64
-				zb0015, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0017 uint64
+				zb0017, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "LastHeartbeat")
 					return
 				}
-				(*z).LastHeartbeat = Round(zb0015)
+				(*z).LastHeartbeat = Round(zb0017)
 			}
 		case "apar":
-			var zb0016 int
-			var zb0017 bool
-			zb0016, zb0017, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0018 int
+			var zb0019 bool
+			zb0018, zb0019, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "AssetParams")
 				return
 			}
-			if zb0016 > bounds.EncodedMaxAssetsPerAccount {
-				err = msgp.ErrOverflow(uint64(zb0016), uint64(bounds.EncodedMaxAssetsPerAccount))
+			if zb0018 > bounds.EncodedMaxAssetsPerAccount {
+				err = msgp.ErrOverflow(uint64(zb0018), uint64(bounds.EncodedMaxAssetsPerAccount))
 				err = msgp.WrapError(err, "AssetParams")
 				return
 			}
-			if zb0017 {
+			if zb0019 {
 				(*z).AssetParams = nil
 			} else if (*z).AssetParams == nil {
-				(*z).AssetParams = make(map[AssetIndex]AssetParams, zb0016)
+				(*z).AssetParams = make(map[AssetIndex]AssetParams, zb0018)
 			}
-			for zb0016 > 0 {
+			for zb0018 > 0 {
 				var zb0001 AssetIndex
 				var zb0002 AssetParams
-				zb0016--
+				zb0018--
 				bts, err = zb0001.UnmarshalMsgWithState(bts, st)
 				if err != nil {
 					err = msgp.WrapError(err, "AssetParams")
@@ -733,44 +761,44 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 				(*z).AssetParams[zb0001] = zb0002
 			}
 		case "asset":
-			var zb0018 int
-			var zb0019 bool
-			zb0018, zb0019, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0020 int
+			var zb0021 bool
+			zb0020, zb0021, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Assets")
 				return
 			}
-			if zb0018 > bounds.EncodedMaxAssetsPerAccount {
-				err = msgp.ErrOverflow(uint64(zb0018), uint64(bounds.EncodedMaxAssetsPerAccount))
+			if zb0020 > bounds.EncodedMaxAssetsPerAccount {
+				err = msgp.ErrOverflow(uint64(zb0020), uint64(bounds.EncodedMaxAssetsPerAccount))
 				err = msgp.WrapError(err, "Assets")
 				return
 			}
-			if zb0019 {
+			if zb0021 {
 				(*z).Assets = nil
 			} else if (*z).Assets == nil {
-				(*z).Assets = make(map[AssetIndex]AssetHolding, zb0018)
+				(*z).Assets = make(map[AssetIndex]AssetHolding, zb0020)
 			}
-			for zb0018 > 0 {
+			for zb0020 > 0 {
 				var zb0003 AssetIndex
 				var zb0004 AssetHolding
-				zb0018--
+				zb0020--
 				bts, err = zb0003.UnmarshalMsgWithState(bts, st)
 				if err != nil {
 					err = msgp.WrapError(err, "Assets")
 					return
 				}
-				var zb0020 int
-				var zb0021 bool
-				zb0020, zb0021, bts, err = msgp.ReadMapHeaderBytes(bts)
+				var zb0022 int
+				var zb0023 bool
+				zb0022, zb0023, bts, err = msgp.ReadMapHeaderBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Assets", zb0003)
 					return
 				}
-				if zb0021 {
+				if zb0023 {
 					zb0004 = AssetHolding{}
 				}
-				for zb0020 > 0 {
-					zb0020--
+				for zb0022 > 0 {
+					zb0022--
 					field, bts, err = msgp.ReadMapKeyZC(bts)
 					if err != nil {
 						err = msgp.WrapError(err, "Assets", zb0003)
@@ -805,6 +833,18 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 				err = msgp.WrapError(err, "AuthAddr")
 				return
 			}
+		case "mark":
+			bts, err = msgp.ReadExactBytes(bts, ((*z).Mark)[:])
+			if err != nil {
+				err = msgp.WrapError(err, "Mark")
+				return
+			}
+		case "amark":
+			bts, err = msgp.ReadExactBytes(bts, ((*z).AuthMark)[:])
+			if err != nil {
+				err = msgp.WrapError(err, "AuthMark")
+				return
+			}
 		case "ie":
 			(*z).IncentiveEligible, bts, err = msgp.ReadBoolBytes(bts)
 			if err != nil {
@@ -812,86 +852,86 @@ func (z *AccountData) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) 
 				return
 			}
 		case "appl":
-			var zb0022 int
-			var zb0023 bool
-			zb0022, zb0023, bts, err = msgp.ReadMapHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "AppLocalStates")
-				return
-			}
-			if zb0022 > bounds.EncodedMaxAppLocalStates {
-				err = msgp.ErrOverflow(uint64(zb0022), uint64(bounds.EncodedMaxAppLocalStates))
-				err = msgp.WrapError(err, "AppLocalStates")
-				return
-			}
-			if zb0023 {
-				(*z).AppLocalStates = nil
-			} else if (*z).AppLocalStates == nil {
-				(*z).AppLocalStates = make(map[AppIndex]AppLocalState, zb0022)
-			}
-			for zb0022 > 0 {
-				var zb0005 AppIndex
-				var zb0006 AppLocalState
-				zb0022--
-				bts, err = zb0005.UnmarshalMsgWithState(bts, st)
-				if err != nil {
-					err = msgp.WrapError(err, "AppLocalStates")
-					return
-				}
-				bts, err = zb0006.UnmarshalMsgWithState(bts, st)
-				if err != nil {
-					err = msgp.WrapError(err, "AppLocalStates", zb0005)
-					return
-				}
-				(*z).AppLocalStates[zb0005] = zb0006
-			}
-		case "appp":
 			var zb0024 int
 			var zb0025 bool
 			zb0024, zb0025, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "AppParams")
+				err = msgp.WrapError(err, "AppLocalStates")
 				return
 			}
-			if zb0024 > bounds.EncodedMaxAppParams {
-				err = msgp.ErrOverflow(uint64(zb0024), uint64(bounds.EncodedMaxAppParams))
-				err = msgp.WrapError(err, "AppParams")
+			if zb0024 > bounds.EncodedMaxAppLocalStates {
+				err = msgp.ErrOverflow(uint64(zb0024), uint64(bounds.EncodedMaxAppLocalStates))
+				err = msgp.WrapError(err, "AppLocalStates")
 				return
 			}
 			if zb0025 {
-				(*z).AppParams = nil
-			} else if (*z).AppParams == nil {
-				(*z).AppParams = make(map[AppIndex]AppParams, zb0024)
+				(*z).AppLocalStates = nil
+			} else if (*z).AppLocalStates == nil {
+				(*z).AppLocalStates = make(map[AppIndex]AppLocalState, zb0024)
 			}
 			for zb0024 > 0 {
 				var zb0007 AppIndex
-				var zb0008 AppParams
+				var zb0008 AppLocalState
 				zb0024--
 				bts, err = zb0007.UnmarshalMsgWithState(bts, st)
 				if err != nil {
-					err = msgp.WrapError(err, "AppParams")
+					err = msgp.WrapError(err, "AppLocalStates")
 					return
 				}
 				bts, err = zb0008.UnmarshalMsgWithState(bts, st)
 				if err != nil {
-					err = msgp.WrapError(err, "AppParams", zb0007)
+					err = msgp.WrapError(err, "AppLocalStates", zb0007)
 					return
 				}
-				(*z).AppParams[zb0007] = zb0008
+				(*z).AppLocalStates[zb0007] = zb0008
 			}
-		case "tsch":
+		case "appp":
 			var zb0026 int
 			var zb0027 bool
 			zb0026, zb0027, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "TotalAppSchema")
+				err = msgp.WrapError(err, "AppParams")
+				return
+			}
+			if zb0026 > bounds.EncodedMaxAppParams {
+				err = msgp.ErrOverflow(uint64(zb0026), uint64(bounds.EncodedMaxAppParams))
+				err = msgp.WrapError(err, "AppParams")
 				return
 			}
 			if zb0027 {
-				(*z).TotalAppSchema = StateSchema{}
+				(*z).AppParams = nil
+			} else if (*z).AppParams == nil {
+				(*z).AppParams = make(map[AppIndex]AppParams, zb0026)
 			}
 			for zb0026 > 0 {
+				var zb0009 AppIndex
+				var zb0010 AppParams
 				zb0026--
+				bts, err = zb0009.UnmarshalMsgWithState(bts, st)
+				if err != nil {
+					err = msgp.WrapError(err, "AppParams")
+					return
+				}
+				bts, err = zb0010.UnmarshalMsgWithState(bts, st)
+				if err != nil {
+					err = msgp.WrapError(err, "AppParams", zb0009)
+					return
+				}
+				(*z).AppParams[zb0009] = zb0010
+			}
+		case "tsch":
+			var zb0028 int
+			var zb0029 bool
+			zb0028, zb0029, bts, err = msgp.ReadMapHeaderBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "TotalAppSchema")
+				return
+			}
+			if zb0029 {
+				(*z).TotalAppSchema = StateSchema{}
+			}
+			for zb0028 > 0 {
+				zb0028--
 				field, bts, err = msgp.ReadMapKeyZC(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "TotalAppSchema")
@@ -974,20 +1014,20 @@ func (z *AccountData) Msgsize() (s int) {
 			s += 0 + zb0003.Msgsize() + 1 + 2 + msgp.Uint64Size + 2 + msgp.BoolSize
 		}
 	}
-	s += 6 + (*z).AuthAddr.Msgsize() + 3 + msgp.BoolSize + 5 + msgp.MapHeaderSize
+	s += 6 + (*z).AuthAddr.Msgsize() + 5 + msgp.ArrayHeaderSize + (3 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (3 * (msgp.ByteSize)) + 3 + msgp.BoolSize + 5 + msgp.MapHeaderSize
 	if (*z).AppLocalStates != nil {
-		for zb0005, zb0006 := range (*z).AppLocalStates {
-			_ = zb0005
-			_ = zb0006
-			s += 0 + zb0005.Msgsize() + zb0006.Msgsize()
+		for zb0007, zb0008 := range (*z).AppLocalStates {
+			_ = zb0007
+			_ = zb0008
+			s += 0 + zb0007.Msgsize() + zb0008.Msgsize()
 		}
 	}
 	s += 5 + msgp.MapHeaderSize
 	if (*z).AppParams != nil {
-		for zb0007, zb0008 := range (*z).AppParams {
-			_ = zb0007
-			_ = zb0008
-			s += 0 + zb0007.Msgsize() + zb0008.Msgsize()
+		for zb0009, zb0010 := range (*z).AppParams {
+			_ = zb0009
+			_ = zb0010
+			s += 0 + zb0009.Msgsize() + zb0010.Msgsize()
 		}
 	}
 	s += 5 + 1 + 4 + msgp.Uint64Size + 4 + msgp.Uint64Size + 5 + msgp.Uint32Size + 4 + msgp.Uint64Size + 5 + msgp.Uint64Size
@@ -996,7 +1036,7 @@ func (z *AccountData) Msgsize() (s int) {
 
 // MsgIsZero returns whether this is a zero value
 func (z *AccountData) MsgIsZero() bool {
-	return ((*z).Status == 0) && ((*z).MicroAlgos.MsgIsZero()) && ((*z).RewardsBase == 0) && ((*z).RewardedMicroAlgos.MsgIsZero()) && ((*z).VoteID.MsgIsZero()) && ((*z).SelectionID.MsgIsZero()) && ((*z).StateProofID.MsgIsZero()) && ((*z).VoteFirstValid == 0) && ((*z).VoteLastValid == 0) && ((*z).VoteKeyDilution == 0) && ((*z).LastProposed == 0) && ((*z).LastHeartbeat == 0) && (len((*z).AssetParams) == 0) && (len((*z).Assets) == 0) && ((*z).AuthAddr.MsgIsZero()) && ((*z).IncentiveEligible == false) && (len((*z).AppLocalStates) == 0) && (len((*z).AppParams) == 0) && (((*z).TotalAppSchema.NumUint == 0) && ((*z).TotalAppSchema.NumByteSlice == 0)) && ((*z).TotalExtraAppPages == 0) && ((*z).TotalBoxes == 0) && ((*z).TotalBoxBytes == 0)
+	return ((*z).Status == 0) && ((*z).MicroAlgos.MsgIsZero()) && ((*z).RewardsBase == 0) && ((*z).RewardedMicroAlgos.MsgIsZero()) && ((*z).VoteID.MsgIsZero()) && ((*z).SelectionID.MsgIsZero()) && ((*z).StateProofID.MsgIsZero()) && ((*z).VoteFirstValid == 0) && ((*z).VoteLastValid == 0) && ((*z).VoteKeyDilution == 0) && ((*z).LastProposed == 0) && ((*z).LastHeartbeat == 0) && (len((*z).AssetParams) == 0) && (len((*z).Assets) == 0) && ((*z).AuthAddr.MsgIsZero()) && ((*z).Mark == (Mark{})) && ((*z).AuthMark == (Mark{})) && ((*z).IncentiveEligible == false) && (len((*z).AppLocalStates) == 0) && (len((*z).AppParams) == 0) && (((*z).TotalAppSchema.NumUint == 0) && ((*z).TotalAppSchema.NumByteSlice == 0)) && ((*z).TotalExtraAppPages == 0) && ((*z).TotalBoxes == 0) && ((*z).TotalBoxBytes == 0)
 }
 
 // AccountDataMaxSize returns a maximum valid message size for this message type
@@ -1014,7 +1054,13 @@ func AccountDataMaxSize() (s int) {
 	// Adding size of map values for z.Assets
 	s += bounds.EncodedMaxAssetsPerAccount * (1)
 	s += 2 + msgp.Uint64Size + 2 + msgp.BoolSize
-	s += 6 + AddressMaxSize() + 3 + msgp.BoolSize + 5
+	s += 6 + AddressMaxSize() + 5
+	// Calculating size of array: z.Mark
+	s += msgp.ArrayHeaderSize + ((3) * (msgp.ByteSize))
+	s += 6
+	// Calculating size of array: z.AuthMark
+	s += msgp.ArrayHeaderSize + ((3) * (msgp.ByteSize))
+	s += 3 + msgp.BoolSize + 5
 	s += msgp.MapHeaderSize
 	// Adding size of map keys for z.AppLocalStates
 	s += bounds.EncodedMaxAppLocalStates * (AppIndexMaxSize())
@@ -2283,114 +2329,127 @@ func AssetParamsMaxSize() (s int) {
 func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 	o = msgp.Require(b, z.Msgsize())
 	// omitempty: check for empty values
-	zb0009Len := uint32(23)
-	var zb0009Mask uint32 /* 25 bits */
+	zb0011Len := uint32(25)
+	var zb0011Mask uint32 /* 27 bits */
 	if (*z).Addr.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x4
+		zb0011Len--
+		zb0011Mask |= 0x4
 	}
 	if (*z).AccountData.MicroAlgos.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x8
+		zb0011Len--
+		zb0011Mask |= 0x8
+	}
+	if (*z).AccountData.AuthMark == (Mark{}) {
+		zb0011Len--
+		zb0011Mask |= 0x10
 	}
 	if len((*z).AccountData.AssetParams) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x10
+		zb0011Len--
+		zb0011Mask |= 0x20
 	}
 	if len((*z).AccountData.AppLocalStates) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x20
+		zb0011Len--
+		zb0011Mask |= 0x40
 	}
 	if len((*z).AccountData.AppParams) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x40
+		zb0011Len--
+		zb0011Mask |= 0x80
 	}
 	if len((*z).AccountData.Assets) == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x80
+		zb0011Len--
+		zb0011Mask |= 0x100
 	}
 	if (*z).AccountData.RewardsBase == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x100
+		zb0011Len--
+		zb0011Mask |= 0x200
 	}
 	if (*z).AccountData.RewardedMicroAlgos.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x200
+		zb0011Len--
+		zb0011Mask |= 0x400
 	}
 	if (*z).AccountData.IncentiveEligible == false {
-		zb0009Len--
-		zb0009Mask |= 0x400
+		zb0011Len--
+		zb0011Mask |= 0x800
 	}
 	if (*z).AccountData.LastHeartbeat == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x800
+		zb0011Len--
+		zb0011Mask |= 0x1000
 	}
 	if (*z).AccountData.LastProposed == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x1000
+		zb0011Len--
+		zb0011Mask |= 0x2000
+	}
+	if (*z).AccountData.Mark == (Mark{}) {
+		zb0011Len--
+		zb0011Mask |= 0x4000
 	}
 	if (*z).AccountData.Status == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x2000
+		zb0011Len--
+		zb0011Mask |= 0x8000
 	}
 	if (*z).AccountData.SelectionID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x4000
+		zb0011Len--
+		zb0011Mask |= 0x10000
 	}
 	if (*z).AccountData.AuthAddr.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x8000
+		zb0011Len--
+		zb0011Mask |= 0x20000
 	}
 	if (*z).AccountData.StateProofID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x10000
+		zb0011Len--
+		zb0011Mask |= 0x40000
 	}
 	if (*z).AccountData.TotalBoxes == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x20000
+		zb0011Len--
+		zb0011Mask |= 0x80000
 	}
 	if (*z).AccountData.TotalBoxBytes == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x40000
+		zb0011Len--
+		zb0011Mask |= 0x100000
 	}
 	if (*z).AccountData.TotalExtraAppPages == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x80000
+		zb0011Len--
+		zb0011Mask |= 0x200000
 	}
 	if ((*z).AccountData.TotalAppSchema.NumUint == 0) && ((*z).AccountData.TotalAppSchema.NumByteSlice == 0) {
-		zb0009Len--
-		zb0009Mask |= 0x100000
+		zb0011Len--
+		zb0011Mask |= 0x400000
 	}
 	if (*z).AccountData.VoteID.MsgIsZero() {
-		zb0009Len--
-		zb0009Mask |= 0x200000
+		zb0011Len--
+		zb0011Mask |= 0x800000
 	}
 	if (*z).AccountData.VoteFirstValid == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x400000
+		zb0011Len--
+		zb0011Mask |= 0x1000000
 	}
 	if (*z).AccountData.VoteKeyDilution == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x800000
+		zb0011Len--
+		zb0011Mask |= 0x2000000
 	}
 	if (*z).AccountData.VoteLastValid == 0 {
-		zb0009Len--
-		zb0009Mask |= 0x1000000
+		zb0011Len--
+		zb0011Mask |= 0x4000000
 	}
-	// variable map header, size zb0009Len
-	o = msgp.AppendMapHeader(o, zb0009Len)
-	if zb0009Len != 0 {
-		if (zb0009Mask & 0x4) == 0 { // if not empty
+	// variable map header, size zb0011Len
+	o = msgp.AppendMapHeader(o, zb0011Len)
+	if zb0011Len != 0 {
+		if (zb0011Mask & 0x4) == 0 { // if not empty
 			// string "addr"
 			o = append(o, 0xa4, 0x61, 0x64, 0x64, 0x72)
 			o = (*z).Addr.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x8) == 0 { // if not empty
+		if (zb0011Mask & 0x8) == 0 { // if not empty
 			// string "algo"
 			o = append(o, 0xa4, 0x61, 0x6c, 0x67, 0x6f)
 			o = (*z).AccountData.MicroAlgos.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x10) == 0 { // if not empty
+		if (zb0011Mask & 0x10) == 0 { // if not empty
+			// string "amark"
+			o = append(o, 0xa5, 0x61, 0x6d, 0x61, 0x72, 0x6b)
+			o = msgp.AppendBytes(o, ((*z).AccountData.AuthMark)[:])
+		}
+		if (zb0011Mask & 0x20) == 0 { // if not empty
 			// string "apar"
 			o = append(o, 0xa4, 0x61, 0x70, 0x61, 0x72)
 			if (*z).AccountData.AssetParams == nil {
@@ -2410,7 +2469,7 @@ func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 				o = zb0002.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x20) == 0 { // if not empty
+		if (zb0011Mask & 0x40) == 0 { // if not empty
 			// string "appl"
 			o = append(o, 0xa4, 0x61, 0x70, 0x70, 0x6c)
 			if (*z).AccountData.AppLocalStates == nil {
@@ -2418,19 +2477,19 @@ func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 			} else {
 				o = msgp.AppendMapHeader(o, uint32(len((*z).AccountData.AppLocalStates)))
 			}
-			zb0005_keys := make([]AppIndex, 0, len((*z).AccountData.AppLocalStates))
-			for zb0005 := range (*z).AccountData.AppLocalStates {
-				zb0005_keys = append(zb0005_keys, zb0005)
+			zb0007_keys := make([]AppIndex, 0, len((*z).AccountData.AppLocalStates))
+			for zb0007 := range (*z).AccountData.AppLocalStates {
+				zb0007_keys = append(zb0007_keys, zb0007)
 			}
-			sort.Sort(SortAppIndex(zb0005_keys))
-			for _, zb0005 := range zb0005_keys {
-				zb0006 := (*z).AccountData.AppLocalStates[zb0005]
-				_ = zb0006
-				o = zb0005.MarshalMsg(o)
-				o = zb0006.MarshalMsg(o)
+			sort.Sort(SortAppIndex(zb0007_keys))
+			for _, zb0007 := range zb0007_keys {
+				zb0008 := (*z).AccountData.AppLocalStates[zb0007]
+				_ = zb0008
+				o = zb0007.MarshalMsg(o)
+				o = zb0008.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x40) == 0 { // if not empty
+		if (zb0011Mask & 0x80) == 0 { // if not empty
 			// string "appp"
 			o = append(o, 0xa4, 0x61, 0x70, 0x70, 0x70)
 			if (*z).AccountData.AppParams == nil {
@@ -2438,19 +2497,19 @@ func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 			} else {
 				o = msgp.AppendMapHeader(o, uint32(len((*z).AccountData.AppParams)))
 			}
-			zb0007_keys := make([]AppIndex, 0, len((*z).AccountData.AppParams))
-			for zb0007 := range (*z).AccountData.AppParams {
-				zb0007_keys = append(zb0007_keys, zb0007)
+			zb0009_keys := make([]AppIndex, 0, len((*z).AccountData.AppParams))
+			for zb0009 := range (*z).AccountData.AppParams {
+				zb0009_keys = append(zb0009_keys, zb0009)
 			}
-			sort.Sort(SortAppIndex(zb0007_keys))
-			for _, zb0007 := range zb0007_keys {
-				zb0008 := (*z).AccountData.AppParams[zb0007]
-				_ = zb0008
-				o = zb0007.MarshalMsg(o)
-				o = zb0008.MarshalMsg(o)
+			sort.Sort(SortAppIndex(zb0009_keys))
+			for _, zb0009 := range zb0009_keys {
+				zb0010 := (*z).AccountData.AppParams[zb0009]
+				_ = zb0010
+				o = zb0009.MarshalMsg(o)
+				o = zb0010.MarshalMsg(o)
 			}
 		}
-		if (zb0009Mask & 0x80) == 0 { // if not empty
+		if (zb0011Mask & 0x100) == 0 { // if not empty
 			// string "asset"
 			o = append(o, 0xa5, 0x61, 0x73, 0x73, 0x65, 0x74)
 			if (*z).AccountData.Assets == nil {
@@ -2468,25 +2527,25 @@ func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 				_ = zb0004
 				o = zb0003.MarshalMsg(o)
 				// omitempty: check for empty values
-				zb0010Len := uint32(2)
-				var zb0010Mask uint8 /* 3 bits */
+				zb0012Len := uint32(2)
+				var zb0012Mask uint8 /* 3 bits */
 				if zb0004.Amount == 0 {
-					zb0010Len--
-					zb0010Mask |= 0x2
+					zb0012Len--
+					zb0012Mask |= 0x2
 				}
 				if zb0004.Frozen == false {
-					zb0010Len--
-					zb0010Mask |= 0x4
+					zb0012Len--
+					zb0012Mask |= 0x4
 				}
-				// variable map header, size zb0010Len
-				o = append(o, 0x80|uint8(zb0010Len))
-				if zb0010Len != 0 {
-					if (zb0010Mask & 0x2) == 0 { // if not empty
+				// variable map header, size zb0012Len
+				o = append(o, 0x80|uint8(zb0012Len))
+				if zb0012Len != 0 {
+					if (zb0012Mask & 0x2) == 0 { // if not empty
 						// string "a"
 						o = append(o, 0xa1, 0x61)
 						o = msgp.AppendUint64(o, zb0004.Amount)
 					}
-					if (zb0010Mask & 0x4) == 0 { // if not empty
+					if (zb0012Mask & 0x4) == 0 { // if not empty
 						// string "f"
 						o = append(o, 0xa1, 0x66)
 						o = msgp.AppendBool(o, zb0004.Frozen)
@@ -2494,109 +2553,114 @@ func (z *BalanceRecord) MarshalMsg(b []byte) (o []byte) {
 				}
 			}
 		}
-		if (zb0009Mask & 0x100) == 0 { // if not empty
+		if (zb0011Mask & 0x200) == 0 { // if not empty
 			// string "ebase"
 			o = append(o, 0xa5, 0x65, 0x62, 0x61, 0x73, 0x65)
 			o = msgp.AppendUint64(o, (*z).AccountData.RewardsBase)
 		}
-		if (zb0009Mask & 0x200) == 0 { // if not empty
+		if (zb0011Mask & 0x400) == 0 { // if not empty
 			// string "ern"
 			o = append(o, 0xa3, 0x65, 0x72, 0x6e)
 			o = (*z).AccountData.RewardedMicroAlgos.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x400) == 0 { // if not empty
+		if (zb0011Mask & 0x800) == 0 { // if not empty
 			// string "ie"
 			o = append(o, 0xa2, 0x69, 0x65)
 			o = msgp.AppendBool(o, (*z).AccountData.IncentiveEligible)
 		}
-		if (zb0009Mask & 0x800) == 0 { // if not empty
+		if (zb0011Mask & 0x1000) == 0 { // if not empty
 			// string "lhb"
 			o = append(o, 0xa3, 0x6c, 0x68, 0x62)
 			o = msgp.AppendUint64(o, uint64((*z).AccountData.LastHeartbeat))
 		}
-		if (zb0009Mask & 0x1000) == 0 { // if not empty
+		if (zb0011Mask & 0x2000) == 0 { // if not empty
 			// string "lpr"
 			o = append(o, 0xa3, 0x6c, 0x70, 0x72)
 			o = msgp.AppendUint64(o, uint64((*z).AccountData.LastProposed))
 		}
-		if (zb0009Mask & 0x2000) == 0 { // if not empty
+		if (zb0011Mask & 0x4000) == 0 { // if not empty
+			// string "mark"
+			o = append(o, 0xa4, 0x6d, 0x61, 0x72, 0x6b)
+			o = msgp.AppendBytes(o, ((*z).AccountData.Mark)[:])
+		}
+		if (zb0011Mask & 0x8000) == 0 { // if not empty
 			// string "onl"
 			o = append(o, 0xa3, 0x6f, 0x6e, 0x6c)
 			o = msgp.AppendByte(o, byte((*z).AccountData.Status))
 		}
-		if (zb0009Mask & 0x4000) == 0 { // if not empty
+		if (zb0011Mask & 0x10000) == 0 { // if not empty
 			// string "sel"
 			o = append(o, 0xa3, 0x73, 0x65, 0x6c)
 			o = (*z).AccountData.SelectionID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x8000) == 0 { // if not empty
+		if (zb0011Mask & 0x20000) == 0 { // if not empty
 			// string "spend"
 			o = append(o, 0xa5, 0x73, 0x70, 0x65, 0x6e, 0x64)
 			o = (*z).AccountData.AuthAddr.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x10000) == 0 { // if not empty
+		if (zb0011Mask & 0x40000) == 0 { // if not empty
 			// string "stprf"
 			o = append(o, 0xa5, 0x73, 0x74, 0x70, 0x72, 0x66)
 			o = (*z).AccountData.StateProofID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x20000) == 0 { // if not empty
+		if (zb0011Mask & 0x80000) == 0 { // if not empty
 			// string "tbx"
 			o = append(o, 0xa3, 0x74, 0x62, 0x78)
 			o = msgp.AppendUint64(o, (*z).AccountData.TotalBoxes)
 		}
-		if (zb0009Mask & 0x40000) == 0 { // if not empty
+		if (zb0011Mask & 0x100000) == 0 { // if not empty
 			// string "tbxb"
 			o = append(o, 0xa4, 0x74, 0x62, 0x78, 0x62)
 			o = msgp.AppendUint64(o, (*z).AccountData.TotalBoxBytes)
 		}
-		if (zb0009Mask & 0x80000) == 0 { // if not empty
+		if (zb0011Mask & 0x200000) == 0 { // if not empty
 			// string "teap"
 			o = append(o, 0xa4, 0x74, 0x65, 0x61, 0x70)
 			o = msgp.AppendUint32(o, (*z).AccountData.TotalExtraAppPages)
 		}
-		if (zb0009Mask & 0x100000) == 0 { // if not empty
+		if (zb0011Mask & 0x400000) == 0 { // if not empty
 			// string "tsch"
 			o = append(o, 0xa4, 0x74, 0x73, 0x63, 0x68)
 			// omitempty: check for empty values
-			zb0011Len := uint32(2)
-			var zb0011Mask uint8 /* 3 bits */
+			zb0013Len := uint32(2)
+			var zb0013Mask uint8 /* 3 bits */
 			if (*z).AccountData.TotalAppSchema.NumByteSlice == 0 {
-				zb0011Len--
-				zb0011Mask |= 0x2
+				zb0013Len--
+				zb0013Mask |= 0x2
 			}
 			if (*z).AccountData.TotalAppSchema.NumUint == 0 {
-				zb0011Len--
-				zb0011Mask |= 0x4
+				zb0013Len--
+				zb0013Mask |= 0x4
 			}
-			// variable map header, size zb0011Len
-			o = append(o, 0x80|uint8(zb0011Len))
-			if (zb0011Mask & 0x2) == 0 { // if not empty
+			// variable map header, size zb0013Len
+			o = append(o, 0x80|uint8(zb0013Len))
+			if (zb0013Mask & 0x2) == 0 { // if not empty
 				// string "nbs"
 				o = append(o, 0xa3, 0x6e, 0x62, 0x73)
 				o = msgp.AppendUint64(o, (*z).AccountData.TotalAppSchema.NumByteSlice)
 			}
-			if (zb0011Mask & 0x4) == 0 { // if not empty
+			if (zb0013Mask & 0x4) == 0 { // if not empty
 				// string "nui"
 				o = append(o, 0xa3, 0x6e, 0x75, 0x69)
 				o = msgp.AppendUint64(o, (*z).AccountData.TotalAppSchema.NumUint)
 			}
 		}
-		if (zb0009Mask & 0x200000) == 0 { // if not empty
+		if (zb0011Mask & 0x800000) == 0 { // if not empty
 			// string "vote"
 			o = append(o, 0xa4, 0x76, 0x6f, 0x74, 0x65)
 			o = (*z).AccountData.VoteID.MarshalMsg(o)
 		}
-		if (zb0009Mask & 0x400000) == 0 { // if not empty
+		if (zb0011Mask & 0x1000000) == 0 { // if not empty
 			// string "voteFst"
 			o = append(o, 0xa7, 0x76, 0x6f, 0x74, 0x65, 0x46, 0x73, 0x74)
 			o = msgp.AppendUint64(o, uint64((*z).AccountData.VoteFirstValid))
 		}
-		if (zb0009Mask & 0x800000) == 0 { // if not empty
+		if (zb0011Mask & 0x2000000) == 0 { // if not empty
 			// string "voteKD"
 			o = append(o, 0xa6, 0x76, 0x6f, 0x74, 0x65, 0x4b, 0x44)
 			o = msgp.AppendUint64(o, (*z).AccountData.VoteKeyDilution)
 		}
-		if (zb0009Mask & 0x1000000) == 0 { // if not empty
+		if (zb0011Mask & 0x4000000) == 0 { // if not empty
 			// string "voteLst"
 			o = append(o, 0xa7, 0x76, 0x6f, 0x74, 0x65, 0x4c, 0x73, 0x74)
 			o = msgp.AppendUint64(o, uint64((*z).AccountData.VoteLastValid))
@@ -2619,18 +2683,18 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 	st.AllowableDepth--
 	var field []byte
 	_ = field
-	var zb0009 int
-	var zb0010 bool
-	zb0009, zb0010, bts, err = msgp.ReadMapHeaderBytes(bts)
+	var zb0011 int
+	var zb0012 bool
+	zb0011, zb0012, bts, err = msgp.ReadMapHeaderBytes(bts)
 	if err != nil {
 		err = msgp.WrapError(err)
 		return
 	}
-	if zb0010 {
+	if zb0012 {
 		(*z) = BalanceRecord{}
 	}
-	for zb0009 > 0 {
-		zb0009--
+	for zb0011 > 0 {
+		zb0011--
 		field, bts, err = msgp.ReadMapKeyZC(bts)
 		if err != nil {
 			err = msgp.WrapError(err)
@@ -2645,13 +2709,13 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 			}
 		case "onl":
 			{
-				var zb0011 byte
-				zb0011, bts, err = msgp.ReadByteBytes(bts)
+				var zb0013 byte
+				zb0013, bts, err = msgp.ReadByteBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Status")
 					return
 				}
-				(*z).AccountData.Status = Status(zb0011)
+				(*z).AccountData.Status = Status(zb0013)
 			}
 		case "algo":
 			bts, err = (*z).AccountData.MicroAlgos.UnmarshalMsgWithState(bts, st)
@@ -2691,23 +2755,23 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 			}
 		case "voteFst":
 			{
-				var zb0012 uint64
-				zb0012, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0014 uint64
+				zb0014, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "VoteFirstValid")
 					return
 				}
-				(*z).AccountData.VoteFirstValid = Round(zb0012)
+				(*z).AccountData.VoteFirstValid = Round(zb0014)
 			}
 		case "voteLst":
 			{
-				var zb0013 uint64
-				zb0013, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0015 uint64
+				zb0015, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "VoteLastValid")
 					return
 				}
-				(*z).AccountData.VoteLastValid = Round(zb0013)
+				(*z).AccountData.VoteLastValid = Round(zb0015)
 			}
 		case "voteKD":
 			(*z).AccountData.VoteKeyDilution, bts, err = msgp.ReadUint64Bytes(bts)
@@ -2717,46 +2781,46 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 			}
 		case "lpr":
 			{
-				var zb0014 uint64
-				zb0014, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0016 uint64
+				zb0016, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "LastProposed")
 					return
 				}
-				(*z).AccountData.LastProposed = Round(zb0014)
+				(*z).AccountData.LastProposed = Round(zb0016)
 			}
 		case "lhb":
 			{
-				var zb0015 uint64
-				zb0015, bts, err = msgp.ReadUint64Bytes(bts)
+				var zb0017 uint64
+				zb0017, bts, err = msgp.ReadUint64Bytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "LastHeartbeat")
 					return
 				}
-				(*z).AccountData.LastHeartbeat = Round(zb0015)
+				(*z).AccountData.LastHeartbeat = Round(zb0017)
 			}
 		case "apar":
-			var zb0016 int
-			var zb0017 bool
-			zb0016, zb0017, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0018 int
+			var zb0019 bool
+			zb0018, zb0019, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "AssetParams")
 				return
 			}
-			if zb0016 > bounds.EncodedMaxAssetsPerAccount {
-				err = msgp.ErrOverflow(uint64(zb0016), uint64(bounds.EncodedMaxAssetsPerAccount))
+			if zb0018 > bounds.EncodedMaxAssetsPerAccount {
+				err = msgp.ErrOverflow(uint64(zb0018), uint64(bounds.EncodedMaxAssetsPerAccount))
 				err = msgp.WrapError(err, "AssetParams")
 				return
 			}
-			if zb0017 {
+			if zb0019 {
 				(*z).AccountData.AssetParams = nil
 			} else if (*z).AccountData.AssetParams == nil {
-				(*z).AccountData.AssetParams = make(map[AssetIndex]AssetParams, zb0016)
+				(*z).AccountData.AssetParams = make(map[AssetIndex]AssetParams, zb0018)
 			}
-			for zb0016 > 0 {
+			for zb0018 > 0 {
 				var zb0001 AssetIndex
 				var zb0002 AssetParams
-				zb0016--
+				zb0018--
 				bts, err = zb0001.UnmarshalMsgWithState(bts, st)
 				if err != nil {
 					err = msgp.WrapError(err, "AssetParams")
@@ -2770,44 +2834,44 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 				(*z).AccountData.AssetParams[zb0001] = zb0002
 			}
 		case "asset":
-			var zb0018 int
-			var zb0019 bool
-			zb0018, zb0019, bts, err = msgp.ReadMapHeaderBytes(bts)
+			var zb0020 int
+			var zb0021 bool
+			zb0020, zb0021, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
 				err = msgp.WrapError(err, "Assets")
 				return
 			}
-			if zb0018 > bounds.EncodedMaxAssetsPerAccount {
-				err = msgp.ErrOverflow(uint64(zb0018), uint64(bounds.EncodedMaxAssetsPerAccount))
+			if zb0020 > bounds.EncodedMaxAssetsPerAccount {
+				err = msgp.ErrOverflow(uint64(zb0020), uint64(bounds.EncodedMaxAssetsPerAccount))
 				err = msgp.WrapError(err, "Assets")
 				return
 			}
-			if zb0019 {
+			if zb0021 {
 				(*z).AccountData.Assets = nil
 			} else if (*z).AccountData.Assets == nil {
-				(*z).AccountData.Assets = make(map[AssetIndex]AssetHolding, zb0018)
+				(*z).AccountData.Assets = make(map[AssetIndex]AssetHolding, zb0020)
 			}
-			for zb0018 > 0 {
+			for zb0020 > 0 {
 				var zb0003 AssetIndex
 				var zb0004 AssetHolding
-				zb0018--
+				zb0020--
 				bts, err = zb0003.UnmarshalMsgWithState(bts, st)
 				if err != nil {
 					err = msgp.WrapError(err, "Assets")
 					return
 				}
-				var zb0020 int
-				var zb0021 bool
-				zb0020, zb0021, bts, err = msgp.ReadMapHeaderBytes(bts)
+				var zb0022 int
+				var zb0023 bool
+				zb0022, zb0023, bts, err = msgp.ReadMapHeaderBytes(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "Assets", zb0003)
 					return
 				}
-				if zb0021 {
+				if zb0023 {
 					zb0004 = AssetHolding{}
 				}
-				for zb0020 > 0 {
-					zb0020--
+				for zb0022 > 0 {
+					zb0022--
 					field, bts, err = msgp.ReadMapKeyZC(bts)
 					if err != nil {
 						err = msgp.WrapError(err, "Assets", zb0003)
@@ -2842,6 +2906,18 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 				err = msgp.WrapError(err, "AuthAddr")
 				return
 			}
+		case "mark":
+			bts, err = msgp.ReadExactBytes(bts, ((*z).AccountData.Mark)[:])
+			if err != nil {
+				err = msgp.WrapError(err, "Mark")
+				return
+			}
+		case "amark":
+			bts, err = msgp.ReadExactBytes(bts, ((*z).AccountData.AuthMark)[:])
+			if err != nil {
+				err = msgp.WrapError(err, "AuthMark")
+				return
+			}
 		case "ie":
 			(*z).AccountData.IncentiveEligible, bts, err = msgp.ReadBoolBytes(bts)
 			if err != nil {
@@ -2849,86 +2925,86 @@ func (z *BalanceRecord) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState
 				return
 			}
 		case "appl":
-			var zb0022 int
-			var zb0023 bool
-			zb0022, zb0023, bts, err = msgp.ReadMapHeaderBytes(bts)
-			if err != nil {
-				err = msgp.WrapError(err, "AppLocalStates")
-				return
-			}
-			if zb0022 > bounds.EncodedMaxAppLocalStates {
-				err = msgp.ErrOverflow(uint64(zb0022), uint64(bounds.EncodedMaxAppLocalStates))
-				err = msgp.WrapError(err, "AppLocalStates")
-				return
-			}
-			if zb0023 {
-				(*z).AccountData.AppLocalStates = nil
-			} else if (*z).AccountData.AppLocalStates == nil {
-				(*z).AccountData.AppLocalStates = make(map[AppIndex]AppLocalState, zb0022)
-			}
-			for zb0022 > 0 {
-				var zb0005 AppIndex
-				var zb0006 AppLocalState
-				zb0022--
-				bts, err = zb0005.UnmarshalMsgWithState(bts, st)
-				if err != nil {
-					err = msgp.WrapError(err, "AppLocalStates")
-					return
-				}
-				bts, err = zb0006.UnmarshalMsgWithState(bts, st)
-				if err != nil {
-					err = msgp.WrapError(err, "AppLocalStates", zb0005)
-					return
-				}
-				(*z).AccountData.AppLocalStates[zb0005] = zb0006
-			}
-		case "appp":
 			var zb0024 int
 			var zb0025 bool
 			zb0024, zb0025, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "AppParams")
+				err = msgp.WrapError(err, "AppLocalStates")
 				return
 			}
-			if zb0024 > bounds.EncodedMaxAppParams {
-				err = msgp.ErrOverflow(uint64(zb0024), uint64(bounds.EncodedMaxAppParams))
-				err = msgp.WrapError(err, "AppParams")
+			if zb0024 > bounds.EncodedMaxAppLocalStates {
+				err = msgp.ErrOverflow(uint64(zb0024), uint64(bounds.EncodedMaxAppLocalStates))
+				err = msgp.WrapError(err, "AppLocalStates")
 				return
 			}
 			if zb0025 {
-				(*z).AccountData.AppParams = nil
-			} else if (*z).AccountData.AppParams == nil {
-				(*z).AccountData.AppParams = make(map[AppIndex]AppParams, zb0024)
+				(*z).AccountData.AppLocalStates = nil
+			} else if (*z).AccountData.AppLocalStates == nil {
+				(*z).AccountData.AppLocalStates = make(map[AppIndex]AppLocalState, zb0024)
 			}
 			for zb0024 > 0 {
 				var zb0007 AppIndex
-				var zb0008 AppParams
+				var zb0008 AppLocalState
 				zb0024--
 				bts, err = zb0007.UnmarshalMsgWithState(bts, st)
 				if err != nil {
-					err = msgp.WrapError(err, "AppParams")
+					err = msgp.WrapError(err, "AppLocalStates")
 					return
 				}
 				bts, err = zb0008.UnmarshalMsgWithState(bts, st)
 				if err != nil {
-					err = msgp.WrapError(err, "AppParams", zb0007)
+					err = msgp.WrapError(err, "AppLocalStates", zb0007)
 					return
 				}
-				(*z).AccountData.AppParams[zb0007] = zb0008
+				(*z).AccountData.AppLocalStates[zb0007] = zb0008
 			}
-		case "tsch":
+		case "appp":
 			var zb0026 int
 			var zb0027 bool
 			zb0026, zb0027, bts, err = msgp.ReadMapHeaderBytes(bts)
 			if err != nil {
-				err = msgp.WrapError(err, "TotalAppSchema")
+				err = msgp.WrapError(err, "AppParams")
+				return
+			}
+			if zb0026 > bounds.EncodedMaxAppParams {
+				err = msgp.ErrOverflow(uint64(zb0026), uint64(bounds.EncodedMaxAppParams))
+				err = msgp.WrapError(err, "AppParams")
 				return
 			}
 			if zb0027 {
-				(*z).AccountData.TotalAppSchema = StateSchema{}
+				(*z).AccountData.AppParams = nil
+			} else if (*z).AccountData.AppParams == nil {
+				(*z).AccountData.AppParams = make(map[AppIndex]AppParams, zb0026)
 			}
 			for zb0026 > 0 {
+				var zb0009 AppIndex
+				var zb0010 AppParams
 				zb0026--
+				bts, err = zb0009.UnmarshalMsgWithState(bts, st)
+				if err != nil {
+					err = msgp.WrapError(err, "AppParams")
+					return
+				}
+				bts, err = zb0010.UnmarshalMsgWithState(bts, st)
+				if err != nil {
+					err = msgp.WrapError(err, "AppParams", zb0009)
+					return
+				}
+				(*z).AccountData.AppParams[zb0009] = zb0010
+			}
+		case "tsch":
+			var zb0028 int
+			var zb0029 bool
+			zb0028, zb0029, bts, err = msgp.ReadMapHeaderBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "TotalAppSchema")
+				return
+			}
+			if zb0029 {
+				(*z).AccountData.TotalAppSchema = StateSchema{}
+			}
+			for zb0028 > 0 {
+				zb0028--
 				field, bts, err = msgp.ReadMapKeyZC(bts)
 				if err != nil {
 					err = msgp.WrapError(err, "TotalAppSchema")
@@ -3011,20 +3087,20 @@ func (z *BalanceRecord) Msgsize() (s int) {
 			s += 0 + zb0003.Msgsize() + 1 + 2 + msgp.Uint64Size + 2 + msgp.BoolSize
 		}
 	}
-	s += 6 + (*z).AccountData.AuthAddr.Msgsize() + 3 + msgp.BoolSize + 5 + msgp.MapHeaderSize
+	s += 6 + (*z).AccountData.AuthAddr.Msgsize() + 5 + msgp.ArrayHeaderSize + (3 * (msgp.ByteSize)) + 6 + msgp.ArrayHeaderSize + (3 * (msgp.ByteSize)) + 3 + msgp.BoolSize + 5 + msgp.MapHeaderSize
 	if (*z).AccountData.AppLocalStates != nil {
-		for zb0005, zb0006 := range (*z).AccountData.AppLocalStates {
-			_ = zb0005
-			_ = zb0006
-			s += 0 + zb0005.Msgsize() + zb0006.Msgsize()
+		for zb0007, zb0008 := range (*z).AccountData.AppLocalStates {
+			_ = zb0007
+			_ = zb0008
+			s += 0 + zb0007.Msgsize() + zb0008.Msgsize()
 		}
 	}
 	s += 5 + msgp.MapHeaderSize
 	if (*z).AccountData.AppParams != nil {
-		for zb0007, zb0008 := range (*z).AccountData.AppParams {
-			_ = zb0007
-			_ = zb0008
-			s += 0 + zb0007.Msgsize() + zb0008.Msgsize()
+		for zb0009, zb0010 := range (*z).AccountData.AppParams {
+			_ = zb0009
+			_ = zb0010
+			s += 0 + zb0009.Msgsize() + zb0010.Msgsize()
 		}
 	}
 	s += 5 + 1 + 4 + msgp.Uint64Size + 4 + msgp.Uint64Size + 5 + msgp.Uint32Size + 4 + msgp.Uint64Size + 5 + msgp.Uint64Size
@@ -3033,7 +3109,7 @@ func (z *BalanceRecord) Msgsize() (s int) {
 
 // MsgIsZero returns whether this is a zero value
 func (z *BalanceRecord) MsgIsZero() bool {
-	return ((*z).Addr.MsgIsZero()) && ((*z).AccountData.Status == 0) && ((*z).AccountData.MicroAlgos.MsgIsZero()) && ((*z).AccountData.RewardsBase == 0) && ((*z).AccountData.RewardedMicroAlgos.MsgIsZero()) && ((*z).AccountData.VoteID.MsgIsZero()) && ((*z).AccountData.SelectionID.MsgIsZero()) && ((*z).AccountData.StateProofID.MsgIsZero()) && ((*z).AccountData.VoteFirstValid == 0) && ((*z).AccountData.VoteLastValid == 0) && ((*z).AccountData.VoteKeyDilution == 0) && ((*z).AccountData.LastProposed == 0) && ((*z).AccountData.LastHeartbeat == 0) && (len((*z).AccountData.AssetParams) == 0) && (len((*z).AccountData.Assets) == 0) && ((*z).AccountData.AuthAddr.MsgIsZero()) && ((*z).AccountData.IncentiveEligible == false) && (len((*z).AccountData.AppLocalStates) == 0) && (len((*z).AccountData.AppParams) == 0) && (((*z).AccountData.TotalAppSchema.NumUint == 0) && ((*z).AccountData.TotalAppSchema.NumByteSlice == 0)) && ((*z).AccountData.TotalExtraAppPages == 0) && ((*z).AccountData.TotalBoxes == 0) && ((*z).AccountData.TotalBoxBytes == 0)
+	return ((*z).Addr.MsgIsZero()) && ((*z).AccountData.Status == 0) && ((*z).AccountData.MicroAlgos.MsgIsZero()) && ((*z).AccountData.RewardsBase == 0) && ((*z).AccountData.RewardedMicroAlgos.MsgIsZero()) && ((*z).AccountData.VoteID.MsgIsZero()) && ((*z).AccountData.SelectionID.MsgIsZero()) && ((*z).AccountData.StateProofID.MsgIsZero()) && ((*z).AccountData.VoteFirstValid == 0) && ((*z).AccountData.VoteLastValid == 0) && ((*z).AccountData.VoteKeyDilution == 0) && ((*z).AccountData.LastProposed == 0) && ((*z).AccountData.LastHeartbeat == 0) && (len((*z).AccountData.AssetParams) == 0) && (len((*z).AccountData.Assets) == 0) && ((*z).AccountData.AuthAddr.MsgIsZero()) && ((*z).AccountData.Mark == (Mark{})) && ((*z).AccountData.AuthMark == (Mark{})) && ((*z).AccountData.IncentiveEligible == false) && (len((*z).AccountData.AppLocalStates) == 0) && (len((*z).AccountData.AppParams) == 0) && (((*z).AccountData.TotalAppSchema.NumUint == 0) && ((*z).AccountData.TotalAppSchema.NumByteSlice == 0)) && ((*z).AccountData.TotalExtraAppPages == 0) && ((*z).AccountData.TotalBoxes == 0) && ((*z).AccountData.TotalBoxBytes == 0)
 }
 
 // BalanceRecordMaxSize returns a maximum valid message size for this message type
@@ -3051,7 +3127,13 @@ func BalanceRecordMaxSize() (s int) {
 	// Adding size of map values for z.AccountData.Assets
 	s += bounds.EncodedMaxAssetsPerAccount * (1)
 	s += 2 + msgp.Uint64Size + 2 + msgp.BoolSize
-	s += 6 + AddressMaxSize() + 3 + msgp.BoolSize + 5
+	s += 6 + AddressMaxSize() + 5
+	// Calculating size of array: z.AccountData.Mark
+	s += msgp.ArrayHeaderSize + ((3) * (msgp.ByteSize))
+	s += 6
+	// Calculating size of array: z.AccountData.AuthMark
+	s += msgp.ArrayHeaderSize + ((3) * (msgp.ByteSize))
+	s += 3 + msgp.BoolSize + 5
 	s += msgp.MapHeaderSize
 	// Adding size of map keys for z.AccountData.AppLocalStates
 	s += bounds.EncodedMaxAppLocalStates * (AppIndexMaxSize())
@@ -3244,6 +3326,60 @@ func (z DeltaAction) MsgIsZero() bool {
 // DeltaActionMaxSize returns a maximum valid message size for this message type
 func DeltaActionMaxSize() (s int) {
 	s = msgp.Uint64Size
+	return
+}
+
+// MarshalMsg implements msgp.Marshaler
+func (z *Mark) MarshalMsg(b []byte) (o []byte) {
+	o = msgp.Require(b, z.Msgsize())
+	o = msgp.AppendBytes(o, (*z)[:])
+	return
+}
+
+func (_ *Mark) CanMarshalMsg(z interface{}) bool {
+	_, ok := (z).(*Mark)
+	return ok
+}
+
+// UnmarshalMsg implements msgp.Unmarshaler
+func (z *Mark) UnmarshalMsgWithState(bts []byte, st msgp.UnmarshalState) (o []byte, err error) {
+	if st.AllowableDepth == 0 {
+		err = msgp.ErrMaxDepthExceeded{}
+		return
+	}
+	st.AllowableDepth--
+	bts, err = msgp.ReadExactBytes(bts, (*z)[:])
+	if err != nil {
+		err = msgp.WrapError(err)
+		return
+	}
+	o = bts
+	return
+}
+
+func (z *Mark) UnmarshalMsg(bts []byte) (o []byte, err error) {
+	return z.UnmarshalMsgWithState(bts, msgp.DefaultUnmarshalState)
+}
+func (_ *Mark) CanUnmarshalMsg(z interface{}) bool {
+	_, ok := (z).(*Mark)
+	return ok
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z *Mark) Msgsize() (s int) {
+	s = msgp.ArrayHeaderSize + (3 * (msgp.ByteSize))
+	return
+}
+
+// MsgIsZero returns whether this is a zero value
+func (z *Mark) MsgIsZero() bool {
+	return (*z) == (Mark{})
+}
+
+// MarkMaxSize returns a maximum valid message size for this message type
+func MarkMaxSize() (s int) {
+	// Calculating size of array: z
+	s = msgp.ArrayHeaderSize + ((3) * (msgp.ByteSize))
 	return
 }
 

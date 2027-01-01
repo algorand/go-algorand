@@ -850,15 +850,16 @@ int 1`,
 			}
 
 			scenario := testCase.innerAppCallScenario(mocktracer.TestScenarioInfo{
-				CallingTxn:     innerAppCallTxn.Txn(),
-				SenderData:     ledgercore.ToAccountData(balances[addrs[4]]),
-				AppAccountData: ledgercore.ToAccountData(balances[innerAppAddress]),
-				FeeSinkData:    expectedFeeSinkDataForScenario,
-				FeeSinkAddr:    testSinkAddr,
-				MinFee:         minFee,
-				CreatedAppID:   innerAppID,
-				BlockHeader:    eval.block.BlockHeader,
-				PrevTimestamp:  blkHeader.TimeStamp,
+				CallingTxn:      innerAppCallTxn.Txn(),
+				SenderData:      ledgercore.ToAccountData(balances[addrs[4]]),
+				AppAccountData:  ledgercore.ToAccountData(balances[innerAppAddress]),
+				FeeSinkData:     expectedFeeSinkDataForScenario,
+				FeeSinkAddr:     testSinkAddr,
+				MinFee:          minFee,
+				CreatedAppID:    innerAppID,
+				BlockHeader:     eval.block.BlockHeader,
+				PrevTimestamp:   blkHeader.TimeStamp,
+				RecordAuthMarks: eval.proto.RecordAuthMarks,
 			})
 			innerAppCallTxn.ApprovalProgram = scenario.Program
 
@@ -928,6 +929,9 @@ int 1`,
 			expectedAcct0Data := ledgercore.ToAccountData(balances[addrs[0]])
 			expectedAcct0Data.MicroAlgos.Raw -= txgroup[0].Txn.Fee.Raw
 			expectedAcct0Data.TotalAppParams = 1
+			if eval.proto.RecordAuthMarks {
+				expectedAcct0Data.Mark = basics.MarkEd25519
+			}
 
 			expectedBlockHeader := eval.block.BlockHeader
 			expectedBasicAppCallDelta := ledgercore.StateDelta{
