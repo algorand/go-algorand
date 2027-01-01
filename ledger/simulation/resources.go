@@ -487,15 +487,16 @@ func makeGroupResourceTracker(txns []transactions.SignedTxnWithAD, proto *config
 	var nonAppCalls int
 	localTxnResources := make([]ResourceTracker, len(txns))
 	for i := range txns {
-		localTxnResources[i] = makeTxnResourceTracker(&txns[i].Txn, proto)
-		startingBoxes += len(txns[i].Txn.Boxes)
-		for _, rr := range txns[i].Txn.Access {
+		txn := &txns[i].Txn
+		localTxnResources[i] = makeTxnResourceTracker(txn, proto)
+		startingBoxes += len(txn.Boxes)
+		for _, rr := range txn.Access {
 			// A box or an empty ref is an io quota bump, as in EvalContract
 			if !rr.Box.Empty() || rr.Empty() {
 				startingBoxes++
 			}
 		}
-		if txns[i].Txn.Type != protocol.ApplicationCallTx {
+		if txn.Type != protocol.ApplicationCallTx {
 			nonAppCalls++
 		}
 	}
