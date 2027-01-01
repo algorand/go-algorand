@@ -19,7 +19,9 @@ package prefetcher_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -965,6 +967,62 @@ func TestEvaluatorPrefetcherQueueExpansion(t *testing.T) {
 	// wasn't in a previous transaction group. Previous ones were returned
 	// earlier and put in their cache.
 	require.Equal(t, len(uniqueAccounts), addressCount)
+}
+
+// blockingLookupLedger holds every LookupWithoutRewards call until release is closed.
+type blockingLookupLedger struct {
+	*prefetcherTestLedger
+	release  chan struct{}
+	inFlight atomic.Int32
+}
+
+func (l *blockingLookupLedger) LookupWithoutRewards(rnd basics.Round, addr basics.Address) (ledgercore.AccountData, basics.Round, error) {
+	l.inFlight.Add(1)
+	defer l.inFlight.Add(-1)
+	<-l.release
+	return l.prefetcherTestLedger.LookupWithoutRewards(rnd, addr)
+}
+
+// TestBlockReferencesWaitsForLookups checks that the channel returned by BlockReferences is
+// closed only once no ledger lookup is in flight. eval.Eval reads it to its close before it
+// returns, and the ledger may be closed right after.
+func TestBlockReferencesWaitsForLookups(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	// In the bubble, synctest.Wait returns once every other goroutine has exited or is blocked,
+	// so the test does not depend on timing.
+	synctest.Test(t, func(t *testing.T) {
+		rnd := basics.Round(5)
+		ledger := &blockingLookupLedger{prefetcherTestLedger: getPrefetcherTestLedger(rnd), release: make(chan struct{})}
+		groups := [][]transactions.SignedTxnWithAD{{{SignedTxn: transactions.SignedTxn{Txn: transactions.Transaction{
+			Type:             protocol.PaymentTx,
+			Header:           transactions.Header{Sender: makeAddress(1)},
+			PaymentTxnFields: transactions.PaymentTxnFields{Receiver: makeAddress(2)},
+		}}}}}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		preloadedTxnGroupsCh := prefetcher.BlockReferences(ctx, ledger, rnd, groups, makeAddress(3), config.Consensus[proto])
+
+		// Read the channel to its close, and record the lookups in flight at that point.
+		inFlightAtClose := make(chan int32, 1)
+		go func() {
+			for range preloadedTxnGroupsCh {
+			}
+			inFlightAtClose <- ledger.inFlight.Load()
+		}()
+
+		// The routines are blocked in their lookups, and prefetch waits for the group.
+		synctest.Wait()
+		require.Positive(t, ledger.inFlight.Load())
+
+		// Cancel, as eval.Eval does when it returns early, and let prefetch react before the
+		// lookups are released.
+		cancel()
+		synctest.Wait()
+		close(ledger.release)
+		require.Zero(t, <-inFlightAtClose, "channel closed with lookups in flight")
+	})
 }
 
 func BenchmarkPrefetcherApps(b *testing.B) {
