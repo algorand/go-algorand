@@ -323,7 +323,7 @@ func rawDumpCatchpointStream(r io.Reader, fileSize int64, outFile *os.File) erro
 						}
 						// KVs
 						for _, kv := range chunk.KVs {
-							printKeyValue(bufio.NewWriterSize(outFile, 1024), kv.Key, kv.Value)
+							printKeyValue(outFile, kv.Key, kv.Value)
 						}
 					}
 					// OnlineAccounts
@@ -694,7 +694,7 @@ func printStateProofVerificationContext(databaseName string, stagingTables bool,
 	return nil
 }
 
-func printKeyValue(writer *bufio.Writer, key, value []byte) {
+func printKeyValue(writer io.Writer, key, value []byte) {
 	var pretty string
 	ai, rest, err := apps.SplitBoxKey(string(key))
 	if err == nil {
