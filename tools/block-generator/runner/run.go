@@ -324,7 +324,7 @@ func recordDataToWriter(start time.Time, entry Entry, prefix string, out io.Writ
 
 	// Uptime
 	key = "uptime_seconds"
-	msg = fmt.Sprintf("%s_%s:%.2f\n", prefix, key, time.Since(start).Seconds())
+	msg = fmt.Sprintf("%s_%s:%.2f\n", prefix, key, entry.Timestamp.Sub(start).Seconds())
 	if _, err := fmt.Fprint(out, msg); err != nil {
 		return fmt.Errorf("unable to write metric '%s': %w", key, err)
 	}
