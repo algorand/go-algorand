@@ -228,6 +228,18 @@ func TestGetValue(t *testing.T) {
 	require.Equal(t, uint64(2), c.GetUint64Value())
 }
 
+func TestCounterGetValueWithoutLabels(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	c := MakeCounterUnregistered(MetricName{Name: "testcounter"})
+	emptyLabels := map[string]string{}
+	require.Zero(t, c.GetUint64ValueForLabels(nil))
+
+	c.AddUint64(5, nil)
+	require.Equal(t, uint64(5), c.GetUint64ValueForLabels(nil))
+	require.Equal(t, c.GetUint64Value(), c.GetUint64ValueForLabels(emptyLabels))
+}
+
 func TestGetValueForLabels(t *testing.T) {
 	partitiontest.PartitionTest(t)
 
