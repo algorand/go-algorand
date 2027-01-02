@@ -45,6 +45,8 @@ import (
 
 // AlgorandFollowerNode implements follower mode/ledger delta APIs and disables participation-related methods
 type AlgorandFollowerNode struct {
+	// stopMu serializes Stop while it releases node.mu for catchup cleanup.
+	stopMu    deadlock.Mutex
 	mu        deadlock.Mutex
 	ctx       context.Context
 	cancelCtx context.CancelFunc
@@ -56,6 +58,10 @@ type AlgorandFollowerNode struct {
 	catchupService           *catchup.Service
 	catchpointCatchupService *catchup.CatchpointCatchupService
 	blockService             *rpcs.BlockService
+
+	// node.mu guards inCatchpointCatchupMode, which is true while normal services
+	// are suspended. StartCatchup sets catchpointCatchupService before that switch.
+	inCatchpointCatchupMode bool
 
 	genesisDirs config.ResolvedGenesisDirs
 	genesisID   string
@@ -191,6 +197,8 @@ func (node *AlgorandFollowerNode) Start() error {
 
 	var err error
 	if node.catchpointCatchupService != nil {
+		// Resuming catchup at startup skips starting the normal services.
+		node.inCatchpointCatchupMode = true
 		err = startNetwork()
 		if err == nil {
 			err = node.catchpointCatchupService.Start(node.ctx)
@@ -213,6 +221,8 @@ func (node *AlgorandFollowerNode) ListeningAddress() (string, bool) {
 
 // Stop stops running the node. Once a node is closed, it can never start again.
 func (node *AlgorandFollowerNode) Stop() {
+	node.stopMu.Lock()
+	defer node.stopMu.Unlock()
 	node.mu.Lock()
 	defer node.mu.Unlock()
 
@@ -220,9 +230,15 @@ func (node *AlgorandFollowerNode) Stop() {
 	if !node.config.DisableNetworking {
 		node.net.Stop()
 	}
-	if node.catchpointCatchupService != nil {
-		node.catchpointCatchupService.Stop()
-	} else {
+	if cs := node.catchpointCatchupService; cs != nil {
+		// Stop may wait for an accepted abort to clear its persisted stage.
+		// Keep Status available while the database completes that write.
+		node.cancelCtx()
+		node.mu.Unlock()
+		cs.Stop()
+		node.mu.Lock()
+	}
+	if !node.inCatchpointCatchupMode {
 		node.catchupService.Stop()
 		node.blockService.Stop()
 	}
@@ -355,6 +371,9 @@ func (node *AlgorandFollowerNode) OnNewBlock(block bookkeeping.Block, _ ledgerco
 func (node *AlgorandFollowerNode) StartCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.catchpointCatchupService != nil {
 		stats := node.catchpointCatchupService.GetStatistics()
 		// No need to return an error
@@ -385,6 +404,9 @@ func (node *AlgorandFollowerNode) StartCatchup(catchpoint string) error {
 func (node *AlgorandFollowerNode) AbortCatchup(catchpoint string) error {
 	node.mu.Lock()
 	defer node.mu.Unlock()
+	if err := node.ctx.Err(); err != nil {
+		return err
+	}
 	if node.catchpointCatchupService == nil {
 		return nil
 	}
@@ -408,18 +430,24 @@ func (node *AlgorandFollowerNode) SetCatchpointCatchupMode(catchpointCatchupMode
 	outCtxCh = ctxCh
 	go func() {
 		node.mu.Lock()
+		defer node.mu.Unlock()
 		// check that the node wasn't canceled. If it has been canceled, it means that the node.Stop() was called, in which case
 		// we should close the channel.
 		if node.ctx.Err() == context.Canceled {
 			close(ctxCh)
-			node.mu.Unlock()
 			return
 		}
+		if catchpointCatchupMode == node.inCatchpointCatchupMode {
+			if !catchpointCatchupMode {
+				// Catchup can abort before processStageInactive requests a mode change.
+				node.catchpointCatchupService = nil
+			}
+			ctxCh <- node.ctx
+			return
+		}
+		node.inCatchpointCatchupMode = catchpointCatchupMode
 		if catchpointCatchupMode {
 			// stop..
-			defer func() {
-				node.mu.Unlock()
-			}()
 			node.net.ClearHandlers()
 			node.catchupService.Stop()
 			node.blockService.Stop()
@@ -435,8 +463,6 @@ func (node *AlgorandFollowerNode) SetCatchpointCatchupMode(catchpointCatchupMode
 		}
 
 		// Catchup finished, resume.
-		defer node.mu.Unlock()
-
 		// update sync round before starting services
 		if err := node.SetSyncRound(node.ledger.LastRound()); err != nil {
 			node.log.Warnf("unable to set sync round while resuming fast catchup: %v", err)

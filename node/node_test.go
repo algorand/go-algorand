@@ -42,6 +42,7 @@ import (
 	"github.com/algorand/go-algorand/data/bookkeeping"
 	"github.com/algorand/go-algorand/data/stateproofmsg"
 	"github.com/algorand/go-algorand/data/transactions"
+	"github.com/algorand/go-algorand/ledger"
 	"github.com/algorand/go-algorand/logging"
 	"github.com/algorand/go-algorand/network"
 	"github.com/algorand/go-algorand/network/p2p"
@@ -1198,6 +1199,61 @@ func checkStatusWhileMonitoringStops(t *testing.T, n *AlgorandFullNode) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("Status blocked while monitoring routines were stopping")
+	}
+}
+
+type blockedCatchpointReset struct {
+	ledger.CatchpointCatchupAccessor
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (a *blockedCatchpointReset) ResetStagingBalances(ctx context.Context, newCatchup bool) error {
+	if newCatchup {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	close(a.entered)
+	<-a.release
+	return a.CatchpointCatchupAccessor.ResetStagingBalances(ctx, false)
+}
+
+func TestNodeStopAllowsStatusDuringCatchpointCleanup(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	cfg := config.GetDefaultLocal()
+	cfg.DisableNetworking = true
+	n := startCatchpointTestNode(t, cfg)
+	label := "10000#" + strings.Repeat("A", 52)
+	a := &blockedCatchpointReset{
+		CatchpointCatchupAccessor: ledger.MakeCatchpointCatchupAccessor(n.ledger.Ledger, n.log),
+		entered:                   make(chan struct{}),
+		release:                   make(chan struct{}),
+	}
+	require.NoError(t, a.SetLabel(t.Context(), label))
+	require.NoError(t, a.SetState(t.Context(), ledger.CatchpointCatchupStateLedgerDownload))
+	cs, err := catchup.MakeResumedCatchpointCatchupService(t.Context(), n, n.log, n.net, a, cfg)
+	require.NoError(t, err)
+	n.mu.Lock()
+	n.catchpointCatchupService = cs
+	require.NoError(t, cs.Start(n.ctx))
+	n.mu.Unlock()
+
+	require.NoError(t, n.AbortCatchup(label))
+	<-a.entered
+	stopped := make(chan struct{})
+	go func() {
+		n.Stop()
+		close(stopped)
+	}()
+	<-n.ctx.Done()
+	checkStatusWhileMonitoringStops(t, n)
+	require.ErrorIs(t, n.StartCatchup(label), context.Canceled)
+	require.ErrorIs(t, n.AbortCatchup(label), context.Canceled)
+	close(a.release)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not finish after catchpoint cleanup")
 	}
 }
 
