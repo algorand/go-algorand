@@ -204,6 +204,17 @@ type poolAsmResults struct {
 	// assemblyCompletedOrAbandoned is *not* protected via the pool.assemblyMu lock and should be accessed only from the OnNewBlock goroutine.
 	// it's equivalent to the "ok" variable, and used for avoiding taking the lock.
 	assemblyCompletedOrAbandoned bool
+	// open means that recomputeBlockEvaluator is done, but the block has not been
+	// generated, so that groups added by Remember() still get into it. stats then
+	// has the metrics so far. open is only written with both pool.mu and
+	// pool.assemblyMu locked, so either is enough to read it.
+	open bool
+	// generateBlockDuration is the projected duration of GenerateBlock() when
+	// open was set.
+	generateBlockDuration time.Duration
+	// closeTime is when an open block must be generated. It is zero until
+	// AssembleBlock asks for the block.
+	closeTime time.Time
 }
 
 const (
@@ -558,6 +569,12 @@ func (pool *TransactionPool) ingest(txgroup []transactions.SignedTxn, params poo
 		}
 	}
 
+	if !params.recomputing {
+		// The timer set by scheduleProposalClose may be waiting for pool.mu
+		// behind any number of Remember() calls. The first of them to run after
+		// closeTime generates the block, so that AssembleBlock gets it in time.
+		pool.closeProposalIfDue()
+	}
 	wholeBlocksBefore := pool.numPendingWholeBlocks
 	bytesBefore := pool.evaluatorTxnBytes()
 	err := pool.addToPendingBlockEvaluator(txgroup, params.recomputing, params.stats)
@@ -574,6 +591,10 @@ func (pool *TransactionPool) ingest(txgroup []transactions.SignedTxn, params poo
 		pool.pendingMu.Lock()
 		pool.stateproofOverflowed = true
 		pool.pendingMu.Unlock()
+	}
+
+	if pool.assemblyResults.open && !params.recomputing {
+		txPoolProposalLateAdmitted.Inc(nil)
 	}
 
 	pool.rememberedTxGroups = append(pool.rememberedTxGroups, txgroup)
@@ -776,8 +797,101 @@ func (pool *TransactionPool) isAssemblyTimedOut() bool {
 		// we have no deadline, so no reason to timeout.
 		return false
 	}
-	generateBlockDuration := generateBlockBaseDuration + time.Duration(pool.pendingBlockEvaluator.PaySetSize())*generateBlockTransactionDuration
-	return time.Now().After(pool.assemblyDeadline.Add(-generateBlockDuration))
+	return time.Now().After(pool.assemblyDeadline.Add(-pool.projectedGenerateBlockDuration()))
+}
+
+// projectedGenerateBlockDuration estimates how long GenerateBlock() would take.
+// It assumes that pool.mu is locked.
+func (pool *TransactionPool) projectedGenerateBlockDuration() time.Duration {
+	return generateBlockBaseDuration + time.Duration(pool.pendingBlockEvaluator.PaySetSize())*generateBlockTransactionDuration
+}
+
+// scheduleProposalClose sets closeTime for the open block that AssembleBlock is
+// waiting for, halfway to the time by which GenerateBlock() has to start to meet
+// assemblyDeadline. The first half admits the groups that Remember() held back
+// during recomputeBlockEvaluator, and those that arrive meanwhile. The other half
+// is not used, so that the proposal does not go out later than it has to.
+//
+// It returns false, without setting a timer, if there is no time left to wait.
+// The caller must then generate the block.
+//
+// scheduleProposalClose assumes that pool.assemblyMu is locked.
+func (pool *TransactionPool) scheduleProposalClose() bool {
+	now := time.Now()
+	wait := pool.assemblyDeadline.Add(-pool.assemblyResults.generateBlockDuration).Sub(now) / 2
+	if wait <= 0 {
+		return false
+	}
+	pool.assemblyResults.closeTime = now.Add(wait)
+	round := pool.assemblyResults.roundStartedEvaluating
+	// AssembleBlock does not lock pool.mu itself: OnNewBlock can hold it well
+	// past assemblyDeadline.
+	time.AfterFunc(wait, func() { pool.closeProposalForRound(round) })
+	return true
+}
+
+// closeProposalForRound generates the block for round if it is still open.
+func (pool *TransactionPool) closeProposalForRound(round basics.Round) {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.shutdown {
+		return
+	}
+	pool.assemblyMu.Lock()
+	defer pool.assemblyMu.Unlock()
+	if pool.assemblyResults.roundStartedEvaluating == round {
+		pool.closeProposal(telemetryspec.AssembleBlockEmpty)
+	}
+}
+
+// closeProposalIfDue generates the open block if its closeTime has passed.
+//
+// closeProposalIfDue assumes that pool.mu is locked.
+func (pool *TransactionPool) closeProposalIfDue() {
+	if !pool.assemblyResults.open {
+		return
+	}
+	pool.assemblyMu.Lock()
+	defer pool.assemblyMu.Unlock()
+	if closeTime := pool.assemblyResults.closeTime; !closeTime.IsZero() && !time.Now().Before(closeTime) {
+		pool.closeProposal(telemetryspec.AssembleBlockEmpty)
+	}
+}
+
+// closeProposal generates the open block, if there is one.
+//
+// closeProposal assumes that pool.mu and pool.assemblyMu are locked.
+func (pool *TransactionPool) closeProposal(stopReason string) {
+	if !pool.assemblyResults.open {
+		return
+	}
+	pool.assemblyResults.open = false
+	stats := pool.assemblyResults.stats
+	stats.StopReason = stopReason
+	pool.generateProposal(&stats)
+}
+
+// generateProposal generates the block that AssembleBlock returns, from the
+// groups evaluated so far, unless it has been generated or abandoned already.
+//
+// generateProposal assumes that pool.mu and pool.assemblyMu are locked.
+func (pool *TransactionPool) generateProposal(stats *telemetryspec.AssembleBlockMetrics) {
+	evalRnd := pool.pendingBlockEvaluator.Round()
+	if pool.assemblyResults.ok || pool.assemblyRound > evalRnd {
+		return
+	}
+	pool.assemblyResults.ok = true
+	pool.assemblyResults.assemblyCompletedOrAbandoned = true
+	blockGenerationStarts := time.Now()
+	lvb, err := pool.pendingBlockEvaluator.GenerateBlock(pool.getVotingAccountsForRound(evalRnd))
+	if err != nil {
+		pool.assemblyResults.err = fmt.Errorf("could not generate block for %d (end): %v", pool.assemblyResults.roundStartedEvaluating, err)
+	} else {
+		pool.assemblyResults.blk = lvb
+	}
+	stats.BlockGenerationDuration = uint64(time.Since(blockGenerationStarts))
+	pool.assemblyResults.stats = *stats
+	pool.assemblyCond.Broadcast()
 }
 
 // checkLastValid returns a TxnDeadError if a transaction in txgroup is no
@@ -890,6 +1004,13 @@ func (pool *TransactionPool) verifyForPendingBlock(txgroup []transactions.Signed
 func (pool *TransactionPool) addToPendingBlockEvaluator(txgroup []transactions.SignedTxn, recomputing bool, stats *telemetryspec.AssembleBlockMetrics) error {
 	err := pool.addToPendingBlockEvaluatorOnce(txgroup, recomputing, stats)
 	if err == ledgercore.ErrNoSpace {
+		if pool.assemblyResults.open {
+			// Later groups belong to the next block, and GenerateBlock() needs
+			// the byte count that is reset below.
+			pool.assemblyMu.Lock()
+			pool.closeProposal(telemetryspec.AssembleBlockFull)
+			pool.assemblyMu.Unlock()
+		}
 		// Groups past a block's worth are checked for LastValid against the
 		// round they would spill into, but still verified against
 		// pendingBlockHeader, even if a protocol upgrade takes effect by that
@@ -1033,6 +1154,10 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 	// group fails once the proposal is committed, and is then dropped. While
 	// groups with application calls are over their share, the pool keeps the
 	// order of the groups of one sender, and not the order between senders.
+	//
+	// Remember() does not check deferredSenders: a group that it adds while the
+	// block is open can get into the block ahead of a deferred group of the same
+	// sender.
 	deferredSenders := make(map[basics.Address]struct{})
 	// deferGroup keeps txgroup pending, in its place, without evaluating it,
 	// unless it has expired, in which case it returns the error. Test() and
@@ -1078,33 +1203,13 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 		}
 		return nil
 	}
-	// generateProposal generates the block that AssembleBlock returns, from
-	// the groups evaluated so far, unless it has been generated or abandoned
-	// already.
-	generateProposal := func() {
-		pool.assemblyMu.Lock()
-		defer pool.assemblyMu.Unlock()
+	setLoopStartTime := func() {
 		if !pool.assemblyDeadline.IsZero() {
 			// The deadline was set by node, allocating ProposalAssemblyTime milliseconds for completing proposal
 			// assembly. We want to figure out how long have we spent before trying to evaluate the first transaction.
 			// ( ideally it's near zero. The goal here is to see if we get to a near time-out situation before processing the
 			// first transaction group )
 			asmStats.TransactionsLoopStartTime = int64(firstTxnGrpTime.Sub(pool.assemblyDeadline.Add(-pool.proposalAssemblyTime)))
-		}
-
-		if evalRnd := pool.pendingBlockEvaluator.Round(); !pool.assemblyResults.ok && pool.assemblyRound <= evalRnd {
-			pool.assemblyResults.ok = true
-			pool.assemblyResults.assemblyCompletedOrAbandoned = true // this is not strictly needed, since the value would only get inspected by this go-routine, but we'll adjust it along with "ok" for consistency
-			blockGenerationStarts := time.Now()
-			lvb, err := pool.pendingBlockEvaluator.GenerateBlock(pool.getVotingAccountsForRound(evalRnd))
-			if err != nil {
-				pool.assemblyResults.err = fmt.Errorf("could not generate block for %d (end): %v", pool.assemblyResults.roundStartedEvaluating, err)
-			} else {
-				pool.assemblyResults.blk = lvb
-			}
-			asmStats.BlockGenerationDuration = uint64(time.Since(blockGenerationStarts))
-			pool.assemblyResults.stats = asmStats
-			pool.assemblyCond.Broadcast()
 		}
 	}
 	for _, txgroup := range txgroups {
@@ -1127,7 +1232,10 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 				deferReason = "reevalTimeBudget spent"
 				// No other group gets into the proposal, so AssembleBlock does
 				// not have to wait until the rest are deferred.
-				generateProposal()
+				pool.assemblyMu.Lock()
+				setLoopStartTime()
+				pool.generateProposal(&asmStats)
+				pool.assemblyMu.Unlock()
 			} else if pool.ledger.Latest() >= evalRound {
 				// Nothing evaluated from here on can be proposed, and the
 				// OnNewBlock for the newer block evaluates all pending groups
@@ -1226,7 +1334,23 @@ func (pool *TransactionPool) recomputeBlockEvaluator(committedTxIDs map[transact
 	pool.deferredBytes = deferredBytes
 	pool.deferredUnverified = pool.replayNeedsVerify && deferredCount > 0
 
-	generateProposal()
+	pool.assemblyMu.Lock()
+	setLoopStartTime()
+	// In dev mode the caller keeps pool.mu locked, so no group could be added to
+	// an open block.
+	if !pool.assemblyResults.ok && !forceAssembly {
+		pool.assemblyResults.open = true
+		pool.assemblyResults.stats = asmStats
+		pool.assemblyResults.generateBlockDuration = pool.projectedGenerateBlockDuration()
+		// Without a deadline, AssembleBlock has yet to ask for this block, and
+		// calls scheduleProposalClose when it does.
+		if !pool.assemblyDeadline.IsZero() && pool.assemblyRound == evalRound && !pool.scheduleProposalClose() {
+			pool.closeProposal(asmStats.StopReason)
+		}
+	} else {
+		pool.generateProposal(&asmStats)
+	}
+	pool.assemblyMu.Unlock()
 
 	pool.rememberCommit(true)
 	return
@@ -1346,6 +1470,15 @@ func (pool *TransactionPool) AssembleBlock(round basics.Round, deadline time.Tim
 	// Reset the deadline on return so that a later round's recompute does not
 	// see an expired deadline and cut its block short.
 	defer func() { pool.assemblyDeadline = time.Time{} }()
+
+	// If recomputeBlockEvaluator is still running, it calls scheduleProposalClose
+	// when it is done.
+	if pool.assemblyResults.open && pool.assemblyResults.roundStartedEvaluating == round && !pool.scheduleProposalClose() {
+		// pool.mu must be locked before pool.assemblyMu.
+		pool.assemblyMu.Unlock()
+		pool.closeProposalForRound(round)
+		pool.assemblyMu.Lock()
+	}
 
 	for time.Now().Before(deadline) && (!pool.assemblyResults.ok || pool.assemblyResults.roundStartedEvaluating != round) {
 		condvar.TimedWait(&pool.assemblyCond, time.Until(deadline))

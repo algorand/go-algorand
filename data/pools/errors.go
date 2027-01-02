@@ -236,3 +236,10 @@ func ClassifyTxPoolError(err error) string {
 
 	return TxPoolErrTagEvalGeneric
 }
+
+// txPoolProposalLateAdmitted tracks transaction groups that Remember() added to
+// the block being proposed after recomputeBlockEvaluator was done.
+var txPoolProposalLateAdmitted = metrics.MakeCounter(metrics.MetricName{
+	Name:        "algod_tx_pool_proposal_late_admitted",
+	Description: "Number of transaction groups added to a block proposal after the pool was re-evaluated for it",
+})
