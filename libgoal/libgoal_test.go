@@ -18,14 +18,23 @@ package libgoal
 
 import (
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	v2 "github.com/algorand/go-algorand/daemon/algod/api/server/v2"
+	"github.com/algorand/go-algorand/daemon/algod/api/server/v2/generated/model"
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/data/txntest"
+	"github.com/algorand/go-algorand/protocol"
 	"github.com/algorand/go-algorand/test/partitiontest"
 )
 
@@ -390,4 +399,42 @@ func TestAccessResolution(t *testing.T) {
 	attachAccessList(&tx, RefBundle{EmptyRefs: 2})
 	a.Equal(accessCount+2, len(tx.Access))
 	a.Equal([]transactions.ResourceRef{{}, {}}, tx.Access[accessCount:])
+}
+
+// TestSimulateTransactionsZeroOverrides checks that the client sends overrides that set a field to
+// its zero value.
+func TestSimulateTransactionsZeroOverrides(t *testing.T) {
+	partitiontest.PartitionTest(t)
+	t.Parallel()
+
+	var body []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/transactions/simulate" {
+			http.NotFound(w, r)
+			return
+		}
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/msgpack")
+		_, _ = w.Write(protocol.EncodeReflect(&v2.PreEncodedSimulateResponse{Version: 2}))
+	}))
+	defer server.Close()
+
+	dataDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "algod.net"), []byte(server.Listener.Addr().String()), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "algod.token"), []byte(strings.Repeat("a", 64)), 0600))
+	client, err := MakeClientWithBinDir(t.TempDir(), dataDir, t.TempDir(), DynamicClient)
+	require.NoError(t, err)
+
+	var balance uint64
+	var eligible bool
+	overrides := &model.SimulateStateOverrides{Accounts: &[]model.SimulateAccountOverride{{
+		Address: basics.Address{1}.String(), Balance: &balance, IncentiveEligible: &eligible,
+	}}}
+	response, err := client.SimulateTransactions(v2.PreEncodedSimulateRequest{StateOverrides: overrides})
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), response.Version)
+
+	var sent v2.PreEncodedSimulateRequest
+	require.NoError(t, protocol.DecodeReflect(body, &sent))
+	require.Equal(t, overrides, sent.StateOverrides)
 }

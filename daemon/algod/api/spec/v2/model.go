@@ -18,6 +18,8 @@
 package v2
 
 import (
+	"github.com/algorand/msgp/msgp"
+
 	"github.com/algorand/go-algorand/data/basics"
 	"github.com/algorand/go-algorand/data/transactions"
 	"github.com/algorand/go-algorand/ledger/ledgercore"
@@ -50,6 +52,9 @@ type SimulateRequest struct {
 	ExtraOpcodeBudget     int64                      `codec:"extra-opcode-budget"`
 	ExecTraceConfig       SimulateRequestTraceConfig `codec:"exec-trace-config"`
 	FixSigners            bool                       `codec:"fix-signers"`
+
+	// StateOverrides is an encoded model.SimulateStateOverrides, which has no msgp methods.
+	StateOverrides msgp.Raw `codec:"state-overrides"`
 }
 
 // SimulateRequestTraceConfig is the exec-trace-config field of a msgpack simulate
