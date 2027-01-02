@@ -206,7 +206,11 @@ func (s Simulator) check(hdr bookkeeping.BlockHeader, txgroup []transactions.Sig
 		if stxn.Txn.Type == protocol.StateProofTx {
 			return errors.New("cannot simulate StateProof transactions")
 		}
-		if overrides.AllowEmptySignatures && !stxn.HasSignature() {
+		if proto.EnforceAuthAddrSenderDiff && !overrides.FixSigners && stxn.AuthAddr == stxn.Txn.Sender {
+			// Leave the invalid AuthAddr for the verifier to reject. The cases below would replace
+			// it, and FixSigners corrects it.
+			txnsToVerify[i] = stxn
+		} else if overrides.AllowEmptySignatures && !stxn.HasSignature() {
 			// Replace the signed txn with one signed by the proxySigner. At evaluation this would
 			// raise an error, since the proxySigner's public key likely does not have authority
 			// over the sender's account. However, this will pass validation, since the signature
@@ -323,8 +327,9 @@ func (s Simulator) simulateWithTracer(hdr bookkeeping.BlockHeader, txgroup []tra
 				}
 			}
 
-			// Stop processing transactions after the first application because auth addr correction will be done in AfterProgram
-			if stxn.Txn.Type == protocol.ApplicationCallTx {
+			// Stop at the first application call that is sure to run a program, because AfterProgram
+			// corrects the rest. A ClearState call runs none if the app was deleted.
+			if stxn.Txn.Type == protocol.ApplicationCallTx && stxn.Txn.OnCompletion != transactions.ClearStateOC {
 				break
 			}
 
