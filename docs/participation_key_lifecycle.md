@@ -124,8 +124,11 @@ ephemeral voting subkey as its own row (tables
 the per-round deletion of used keys writes only the consumed rows and the
 header. A stored key whose voting data fails validation at startup prevents
 the node from starting, as it always has; the log names the key. Stop the
-node, delete **partregistry.sqlite**, and restart: the key files are kept and
-re-installed, and keys installed through the API have to be installed again.
+node, delete **partregistry.sqlite**, restart, and install new keys with a new
+key registration for each account. A saved copy of a key file can be installed
+instead, but it still holds its already-used voting keys. The registry is the
+node's only copy of a key: a key file found in the data directory at startup
+is removed once it has been imported.
 The registry uses SQLite's
 write-ahead log, which keeps the image of every page a
 transaction wrote until the log is refilled or truncated, so the image of a

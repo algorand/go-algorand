@@ -616,3 +616,26 @@ func BenchmarkID(b *testing.B) {
 		}
 	})
 }
+
+func TestPartMigrateSchemaErrors(t *testing.T) {
+	partitiontest.PartitionTest(t)
+
+	a := require.New(t)
+	_, rootDB, partDB := createTestDBs(a, t.Name())
+	defer closeDBS(rootDB, partDB)
+
+	// A database with no schema table is reported as such, and still counts
+	// as an unsupported schema.
+	err := Migrate(partDB)
+	a.ErrorIs(err, ErrNoSchemaTable)
+	a.ErrorIs(err, ErrUnsupportedSchema)
+
+	// Any other failure to read the schema table is returned as it is, not
+	// as an unsupported schema. A finished transaction stands in for one.
+	tx, err := partDB.Handle.Begin()
+	a.NoError(err)
+	a.NoError(tx.Rollback())
+	err = partMigrate(tx)
+	a.ErrorIs(err, sql.ErrTxDone)
+	a.NotErrorIs(err, ErrUnsupportedSchema)
+}
