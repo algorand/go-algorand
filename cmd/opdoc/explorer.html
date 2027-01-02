@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AVM Opcode Explorer</title>
+<style>
+:root {
+  --bg: #fff; --fg: #1b1f24; --muted: #646d78; --line: #e3e6ea; --hover: #f5f7f9;
+  --panel: #f8f9fb; --accent: #0b6bcb; --chip: #eef1f4; --chip-on: #1b1f24; --chip-on-fg: #fff;
+  --new: #1a7f37; --code: #f1f3f5; --warn: #9a6700;
+  --fam-compute: #257de0; --fam-state: #f47230; --fam-itxn: #00b894; --fam-program: #8a9099;
+  --bar: #eceff3; --ctl: #b9c1cb; --shadow: rgb(15 23 42 / .08);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1216; --fg: #e3e6ea; --muted: #8b949e; --line: #262c33; --hover: #161b21;
+    --panel: #13171c; --accent: #4ea1f3; --chip: #1c2229; --chip-on: #e3e6ea; --chip-on-fg: #0f1216;
+    --new: #3fb950; --code: #1c2229; --warn: #d29922;
+    --fam-compute: #338ced; --fam-state: #e76624; --fam-itxn: #00a888; --fam-program: #7d848c;
+    --bar: #1b2128; --ctl: #3d4651; --shadow: rgb(0 0 0 / .4);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+header { position: sticky; top: 0; z-index: 2; background: var(--bar); border-bottom: 1px solid var(--ctl); box-shadow: 0 2px 6px var(--shadow); padding: 10px 16px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.bar.filters { margin-top: 10px; }
+h1 { font-size: 17px; margin: 0 8px 0 0; white-space: nowrap; letter-spacing: -.01em; }
+label { color: var(--muted); display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+select, input[type=search] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--ctl); min-height: 30px; border-radius: 4px; padding: 3px 6px; }
+input[type=search] { width: 220px; }
+select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lbl { color: var(--muted); display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.dd { position: relative; }
+#gbtn { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--ctl); min-height: 30px; border-radius: 4px; padding: 3px 8px; width: 240px; display: flex; align-items: center; gap: 6px; cursor: pointer; text-align: left; }
+#gbtn::after { content: "\25BE"; color: var(--muted); margin-left: auto; }
+#gbtn[aria-expanded=true] { border-color: var(--accent); }
+#gbtn .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 100%; max-height: min(85vh, 640px); overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .15); padding: 4px 0; }
+.menu .opt.hdr { margin-top: 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.menu .opt.hdr[aria-selected=true] { color: var(--fg); }
+.menu .opt { display: flex; align-items: center; gap: 7px; padding: 3px 10px; color: var(--fg); white-space: nowrap; cursor: pointer; outline: none; }
+.menu .opt.sub { padding-left: 24px; }
+.menu .opt:hover, .menu .opt:focus { background: var(--hover); }
+.menu .opt:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
+.menu .opt[aria-selected=true] { font-weight: 600; }
+.menu .opt.empty { opacity: .45; }
+.menu .n, #gbtn .n { color: var(--muted); font-size: 11px; font-weight: 400; margin-left: auto; padding-left: 14px; }
+#gbtn .n { margin-left: 0; padding-left: 0; }
+.sw { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--dot); }
+.dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+.sw.none { background: none; border: 1px dashed var(--muted); }
+@media (max-width: 600px) { .menu { position: fixed; top: 8px; left: 8px; right: 8px; max-height: calc(100vh - 16px); } }
+#count { color: var(--fg); font-weight: 500; margin-left: auto; white-space: nowrap; }
+main { padding: 0 12px 40px; }
+table { border-collapse: collapse; width: 100%; }
+th { white-space: nowrap; position: sticky; top: var(--hdr, 72px); background: var(--bg); text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; padding: 14px 6px 5px; border-bottom: 2px solid var(--line); z-index: 1; }
+td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr.op { cursor: pointer; }
+tr.op:hover td { background: var(--hover); }
+tr.op.open td { background: var(--panel); border-bottom-color: transparent; }
+.hex { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+.name { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+.imm { font-family: var(--mono); color: var(--muted); font-weight: 400; }
+.stack { font-family: var(--mono); font-size: 12px; min-width: 250px; max-width: 340px; }
+.stack .a { display: inline-block; white-space: nowrap; margin-right: 4px; }
+.stack .t { color: var(--accent); }
+.stack .arrow { color: var(--muted); padding: 0 3px; }
+.cost { font-family: var(--mono); font-size: 12px; max-width: 160px; }
+.mode { font-size: 11px; white-space: nowrap; }
+.mode.app { color: var(--accent); }
+.mode.sig { color: var(--warn); }
+.since { font-family: var(--mono); white-space: nowrap; color: var(--muted); }
+.since.new { color: var(--new); font-weight: 600; }
+.grp { white-space: nowrap; color: var(--muted); font-size: 12px; }
+.grp::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); margin-right: 5px; vertical-align: 1px; }
+.doc { min-width: 260px; }
+.doc code, .detail code { font-family: var(--mono); font-size: 12px; background: var(--code); padding: 0 3px; border-radius: 3px; }
+.fieldhit { font-size: 11px; color: var(--muted); }
+tr.detail td { background: var(--panel); padding: 4px 6px 12px 60px; }
+.detail p { margin: 2px 0 8px; max-width: 110ch; }
+.detail h4 { margin: 8px 0 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.detail table { width: auto; max-width: 100%; }
+.detail td, .detail th { position: static; background: transparent; border-bottom: 1px solid var(--line); padding: 2px 10px 2px 0; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.card .detail table { border-collapse: collapse; }
+.card .detail td, .card .detail th { border-bottom: 1px solid var(--line); padding: 2px 10px 2px 0; font-size: 12px; text-align: left; vertical-align: top; }
+.card .detail th { color: var(--muted); font-weight: 600; }
+.detail td.f { font-family: var(--mono); white-space: nowrap; }
+.detail tr.hit td.f { text-decoration: underline; text-decoration-color: var(--accent); }
+a.src { color: var(--accent); text-decoration: none; }
+a.src:hover { text-decoration: underline; }
+.hex a.src { color: inherit; }
+.detail .permalink { font-size: 11px; color: var(--accent); }
+.empty { padding: 30px; text-align: center; color: var(--muted); }
+footer { color: var(--muted); font-size: 12px; padding: 12px; }
+footer a, .detail a { color: var(--accent); }
+.seg { display: inline-flex; border: 1px solid var(--ctl); border-radius: 4px; overflow: hidden; }
+.seg button { font: inherit; border: 0; background: var(--bg); color: var(--muted); padding: 5px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--ctl); }
+.seg button.on { background: var(--chip-on); color: var(--chip-on-fg); }
+#cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 10px; max-width: 1000px; }
+.card { border: 1px solid var(--line); border-left: 3px solid var(--dot); border-radius: 5px; padding: 8px 12px 10px; background: var(--bg); }
+.card h3 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+.card .badge { font-size: 10px; font-weight: 600; color: var(--new); border: 1px solid currentColor; border-radius: 8px; padding: 0 5px; }
+.card .plink { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--muted); text-decoration: none; }
+.kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 2px 10px; margin: 0; font-size: 12.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.kv .m { font-family: var(--mono); font-size: 12px; }
+.kv .m .t { color: var(--accent); }
+.kv p { margin: 0 0 4px; }
+.kv .extra { color: var(--muted); }
+.card code { font-family: var(--mono); font-size: 12px; background: var(--code); padding: 0 3px; border-radius: 3px; }
+.card .detail { margin-top: 6px; }
+.card summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin: 6px 0 3px; }
+.card .detail .scroll { overflow-x: auto; }
+@media (max-width: 900px) { .col-grp, .col-hex { display: none; } }
+@media (max-width: 600px) { header { position: static; } th { top: 0; } }
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="bar">
+    <h1>AVM Opcode Explorer</h1>
+    <span class="seg" id="view"><button data-view="table">Table</button><button data-view="summary">Summary</button></span>
+    <span id="count"></span>
+  </div>
+  <div class="bar filters">
+    <label>AVM version <select id="ver"></select></label>
+    <span class="lbl">Group <span class="dd"><button type="button" id="gbtn" aria-haspopup="listbox" aria-expanded="false"></button><div class="menu" id="groups" role="listbox" aria-label="Group" hidden></div></span></span>
+    <label>Mode <select id="mode">
+      <option value="">All</option>
+      <option value="sig">Usable in LogicSig</option>
+      <option value="app">Usable in App</option>
+    </select></label>
+    <input id="q" type="search" placeholder="Search name, doc, field (/)" autocomplete="off">
+    <label><input id="newonly" type="checkbox"> New in this version</label>
+    <label>Sort <select id="sort">
+      <option value="opcode">Opcode</option>
+      <option value="name">Name</option>
+      <option value="since">Introduced</option>
+    </select></label>
+  </div>
+</header>
+<main>
+  <table id="tbl">
+    <thead><tr>
+      <th class="col-hex">Op</th><th>Name</th><th>Stack (args &rarr; results)</th><th>Cost</th>
+      <th>Mode</th><th>Since</th><th class="col-grp">Group</th><th>Description</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="cards" hidden></div>
+  <div id="empty" class="empty" hidden>No opcodes match these filters.</div>
+</main>
+<footer>
+  Generated by <code>cmd/opdoc</code> (<code>make -C data/transactions/logic</code>) from the same specs as the
+  <a href="https://github.com/algorand/go-algorand/tree/master/data/transactions/logic">langspec_vN.json</a> files.
+  In the table, click a row for details and fields; the opcode number links to its implementation. Filters are kept in the URL, so links can be shared.
+</footer>
+<script id="opdata" type="application/json">/*OPCODE_DATA*/</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const specs = new Map(); // version -> langspec
+// DATA is written into the page by cmd/opdoc; see writeExplorer in explorer.go.
+const DATA = JSON.parse($("opdata").textContent);
+const SOURCE_BASE = "https://github.com/algorand/go-algorand/blob/master/data/transactions/logic/";
+const versions = Array.from({ length: DATA.Latest }, (_, i) => i + 1), stable = DATA.Stable, sources = DATA.Sources;
+let current = null;
+const state = { v: 0, group: "", mode: "", q: "", newonly: false, sort: "opcode", open: new Set(), view: "table" };
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+// Groups are colored by family rather than individually: more than three hues
+// shown together cannot all be told apart, and the group name is always printed
+// beside its color. Program & stack uses a neutral gray as the fourth color.
+const FAMILIES = [
+  { name: "Computation", color: "var(--fam-compute)", groups: ["Arithmetic", "Byte Array Arithmetic", "Byte Array Logic", "Byte Array Manipulation", "Cryptography"] },
+  { name: "Program & stack", color: "var(--fam-program)", groups: ["Loading Values", "Flow Control"] },
+  { name: "Ledger state", color: "var(--fam-state)", groups: ["Account Access", "Asset Access", "Application Access", "Box Access", "Block Access"] },
+  { name: "Inner txns", color: "var(--fam-itxn)", groups: ["Inner Transactions"] },
+];
+const OTHER = { name: "Other", color: "var(--muted)", groups: [] };
+const GROUP_ORDER = FAMILIES.flatMap((f) => f.groups);
+const familyOf = (g) => FAMILIES.find((f) => f.groups.includes(g)) || OTHER;
+const groupColor = (g) => familyOf(g).color;
+
+// state.group is "" (all), a group name, or FAM_PREFIX + a family name.
+const FAM_PREFIX = "family:";
+function selectedGroups() {
+  if (!state.group) return null;
+  if (state.group.startsWith(FAM_PREFIX)) {
+    const f = FAMILIES.find((x) => x.name === state.group.slice(FAM_PREFIX.length));
+    if (f) return new Set(f.groups);
+  }
+  return new Set([state.group]);
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const md = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\b_([^_]+)_\b/g, "<em>$1</em>");
+// Opcode is a byte, or [prefix, sub-opcode] for a multi-byte opcode.
+const hex = (o) => [o].flat().map((b) => "0x" + b.toString(16).padStart(2, "0")).join(" ");
+const opKey = (o) => Array.isArray(o) ? o[0] * 256 + o[1] : o * 256;
+const modeOf = (m) => m === 1 ? ["sig", "Sig"] : m === 2 ? ["app", "App"] : ["any", "Any"];
+
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  state.v = +p.get("v") || 0;
+  state.group = p.get("g") || "";
+  state.mode = p.get("m") || "";
+  state.q = p.get("q") || "";
+  state.newonly = p.get("new") === "1";
+  state.sort = p.get("sort") || "opcode";
+  state.open = new Set((p.get("op") || "").split(",").filter(Boolean));
+  state.view = p.get("view") || store.get("opx-view") || "table";
+}
+function writeHash() {
+  const p = new URLSearchParams();
+  if (state.v !== stable) p.set("v", state.v);
+  if (state.group) p.set("g", state.group);
+  if (state.mode) p.set("m", state.mode);
+  if (state.q) p.set("q", state.q);
+  if (state.newonly) p.set("new", "1");
+  if (state.sort !== "opcode") p.set("sort", state.sort);
+  if (state.open.size) p.set("op", [...state.open].join(","));
+  if (state.view !== "table") p.set("view", state.view);
+  const h = p.toString();
+  history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+}
+
+// The ops of version v, with the fields each op had in v.
+function load(v) {
+  if (!specs.has(v)) {
+    const ops = DATA.Ops.filter((x) => x.From <= v && v <= x.To).map((x) => ({
+      ...x.Op,
+      ArgDetails: (DATA.Fields[x.Op.Name] || []).filter((f) => (f.Version || 0) <= v),
+    }));
+    specs.set(v, { Version: v, Ops: ops });
+  }
+  return specs.get(v);
+}
+
+function stackHTML(op) {
+  const part = (types, letters) => (types || []).map((t, i) =>
+    `<span class="a">${letters[i] ?? "?"}:<span class="t">${esc(t)}</span></span>`).join("");
+  const a = part(op.Args, "ABCDEFGHIJ"), r = part(op.Returns, "XYZW");
+  if (!a && !r) return '<span class="arrow">&ndash;</span>';
+  return `${a}<span class="a arrow">&rarr;</span>${r || '<span class="arrow">&empty;</span>'}`;
+}
+
+// Returns [matches, matchingFieldNames] for the search terms.
+function matchOp(op, terms) {
+  if (!terms.length) return [true, []];
+  const base = [op.Name, op.Doc, op.DocExtra, hex(op.Opcode), ...(op.Groups || [])].join(" ").toLowerCase();
+  const fields = (op.ArgDetails || []).map((f) => [f.Name, (f.Name + " " + (f.Doc || "")).toLowerCase()]);
+  const hits = new Set();
+  for (const t of terms) {
+    let ok = base.includes(t);
+    for (const [n, txt] of fields) if (txt.includes(t)) { ok = true; hits.add(n); }
+    if (!ok) return [false, []];
+  }
+  return [true, [...hits]];
+}
+
+function modeOK(modes) {
+  if (!state.mode) return true;
+  return state.mode === "sig" ? (modes & 1) !== 0 : (modes & 2) !== 0;
+}
+
+function filtered(spec, ignoreGroups) {
+  const terms = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [], sel = selectedGroups();
+  for (const op of spec.Ops) {
+    if (!ignoreGroups && sel && !(op.Groups || []).some((g) => sel.has(g))) continue;
+    if (!modeOK(op.Modes)) continue;
+    if (state.newonly && op.IntroducedVersion !== spec.Version) continue;
+    const [ok, hits] = matchOp(op, terms);
+    if (ok) out.push({ op, hits });
+  }
+  return out;
+}
+
+function renderGroups(spec) {
+  const counts = new Map();
+  for (const { op } of filtered(spec, true)) for (const g of op.Groups || []) counts.set(g, (counts.get(g) || 0) + 1);
+  const all = [...new Set(spec.Ops.flatMap((o) => o.Groups || []))]
+    .sort((a, b) => (GROUP_ORDER.indexOf(a) + 1 || 99) - (GROUP_ORDER.indexOf(b) + 1 || 99));
+  const fams = [];
+  for (const g of all) {
+    const f = familyOf(g);
+    if (!fams.length || fams[fams.length - 1].f !== f) fams.push({ f, groups: [] });
+    fams[fams.length - 1].groups.push(g);
+  }
+  const famCount = (groups) => groups.reduce((n, g) => n + (counts.get(g) || 0), 0);
+  // Every choice: [value, label, count, color, marker, class]. Family headings are choices too.
+  const choices = [["", "All groups", filtered(spec, true).length, "", "sw none", ""]];
+  const html = [];
+  const opt = ([value, label, n, color, marker, cls]) =>
+    `<div class="opt ${cls}${n ? "" : " empty"}" role="option" tabindex="-1" data-v="${esc(value)}"
+      aria-selected="${value === state.group}" style="--dot:${color}"><span class="${marker}"></span>${esc(label)}<span class="n">${n}</span></div>`;
+  html.push(opt(choices[0]));
+  for (const { f, groups } of fams) {
+    const items = [[FAM_PREFIX + f.name, f.name, famCount(groups), f.color, "sw", "hdr"],
+      ...groups.map((g) => [g, g, counts.get(g) || 0, f.color, "dot", "sub"])];
+    for (const c of items) { choices.push(c); html.push(opt(c)); }
+  }
+  const menu = $("groups"), focused = menu.contains(document.activeElement) ? document.activeElement.dataset.v : null;
+  menu.innerHTML = html.join("");
+  if (focused != null) menu.querySelector(`[data-v="${CSS.escape(focused)}"]`)?.focus();
+  const cur = choices.find((c) => c[0] === state.group) || choices[0];
+  $("gbtn").innerHTML = `<span class="${cur[4]}" style="--dot:${cur[3]}"></span><span class="lab">${esc(cur[1])}</span><span class="n">${cur[2]}</span>`;
+}
+
+// Group menu: a single-select listbox opened from #gbtn.
+function openGroups(open, focusSelected = true) {
+  const menu = $("groups");
+  menu.hidden = !open;
+  $("gbtn").setAttribute("aria-expanded", open);
+  if (open && focusSelected) (menu.querySelector("[aria-selected=true]") || menu.querySelector(".opt")).focus();
+}
+function chooseGroup(v) {
+  state.group = v;
+  openGroups(false);
+  $("gbtn").focus();
+  render();
+}
+
+function immHTML(op) {
+  if (!op.ImmediateNote?.length) return "";
+  return "<table><tr><th>Name</th><th>Encoding</th><th>Description</th></tr>" +
+      op.ImmediateNote.map((n) => `<tr><td class="f">${esc(n.Name)}</td><td>${esc(n.Encoding)}</td>
+        <td>${esc(n.Comment)}${n.Reference ? ` <span class="fieldhit">(${esc(n.Reference)})</span>` : ""}</td></tr>`).join("") + "</table>";
+}
+
+const fieldsOf = (op) => (op.ArgDetails || []).filter((f) => modeOK(f.Modes || op.Modes));
+
+function fieldsHTML(op, hits, spec) {
+  const fields = fieldsOf(op);
+  if (!fields.length) return "";
+  const hasType = fields.some((f) => f.Type);
+  return `<table><tr><th>#</th><th>Name</th>${hasType ? "<th>Type</th>" : ""}<th>Since</th><th>Mode</th><th>Description</th></tr>` +
+      fields.map((f) => {
+        const v = f.Version ?? op.IntroducedVersion, [mc, ml] = modeOf(f.Modes || op.Modes);
+        return `<tr class="${hits.includes(f.Name) ? "hit" : ""}"><td class="hex">${f.ByteEncoding ?? ""}</td><td class="f">${esc(f.Name)}</td>
+          ${hasType ? `<td class="stack"><span class="t">${esc(f.Type || "")}</span></td>` : ""}
+          <td class="since${v === spec.Version ? " new" : ""}">v${v}</td><td class="mode ${mc}">${ml}</td><td>${md(f.Doc)}</td></tr>`;
+      }).join("") + "</table>";
+}
+
+// Link to the file that defines the eval function of op, on master.
+function srcLink(op, text) {
+  const s = sources[op.Name];
+  if (!s) return "";
+  const href = SOURCE_BASE + encodeURIComponent(s.File);
+  return `<a class="src" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(`${s.Func} in ${s.File}`)}">${text ?? esc(`${s.Func} (${s.File})`)}</a>`;
+}
+
+const permalink = (op, spec) => "#" + new URLSearchParams({ v: spec.Version, q: op.Name, op: op.Name });
+
+function detailHTML(op, hits, spec) {
+  const out = [];
+  if (op.DocExtra) out.push(`<p>${md(op.DocExtra)}</p>`);
+  const imm = immHTML(op), fields = fieldsHTML(op, hits, spec);
+  if (imm) out.push("<h4>Immediates</h4>" + imm);
+  if (fields) out.push(`<h4>Fields (${fieldsOf(op).length})</h4>` + fields);
+  const src = srcLink(op);
+  out.push(`<a class="permalink" href="${permalink(op, spec)}">link to ${esc(op.Name)}</a>${src ? ` &middot; <span class="permalink">source: ${src}</span>` : ""}`);
+  return out.join("");
+}
+
+function render() {
+  const spec = current;
+  renderGroups(spec);
+  const rows = filtered(spec, false);
+  const cmp = {
+    opcode: (a, b) => opKey(a.op.Opcode) - opKey(b.op.Opcode),
+    name: (a, b) => a.op.Name.localeCompare(b.op.Name),
+    since: (a, b) => a.op.IntroducedVersion - b.op.IntroducedVersion || opKey(a.op.Opcode) - opKey(b.op.Opcode),
+  }[state.sort] || ((a, b) => opKey(a.op.Opcode) - opKey(b.op.Opcode));
+  rows.sort(cmp);
+  const summary = state.view === "summary";
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.view === state.view);
+  $("tbl").hidden = summary;
+  $("cards").hidden = !summary;
+  $("empty").hidden = rows.length > 0;
+  $("count").textContent = `${rows.length} of ${spec.Ops.length} opcodes in v${spec.Version}`;
+  document.documentElement.style.setProperty("--hdr", $("hdr").offsetHeight + "px");
+  writeHash();
+  if (summary) {
+    $("rows").innerHTML = "";
+    $("cards").innerHTML = rows.map(({ op, hits }) => cardHTML(op, hits, spec)).join("");
+    return;
+  }
+  $("cards").innerHTML = "";
+  const html = [];
+  for (const { op, hits } of rows) {
+    const [mc, ml] = modeOf(op.Modes), isNew = op.IntroducedVersion === spec.Version;
+    const imm = (op.ImmediateNote || []).map((n) => n.Name).join(" ");
+    const g = (op.Groups || [])[0] || "";
+    const open = state.open.has(op.Name);
+    const fieldHit = hits.length ? `<div class="fieldhit">fields: ${hits.slice(0, 6).map(esc).join(", ")}${hits.length > 6 ? ", ..." : ""}</div>` : "";
+    html.push(`<tr class="op${open ? " open" : ""}" data-op="${esc(op.Name)}">
+      <td class="hex col-hex">${srcLink(op, hex(op.Opcode)) || hex(op.Opcode)}</td>
+      <td class="name">${esc(op.Name)}${imm ? ` <span class="imm">${esc(imm)}</span>` : ""}</td>
+      <td class="stack">${stackHTML(op)}</td>
+      <td class="cost">${esc(op.DocCost)}</td>
+      <td class="mode ${mc}">${ml}</td>
+      <td class="since${isNew ? " new" : ""}" title="${isNew ? "New in this version" : ""}">v${op.IntroducedVersion}</td>
+      <td class="grp col-grp" style="--dot:${groupColor(g)}">${esc(g)}</td>
+      <td class="doc">${md(op.Doc)}${fieldHit}</td></tr>`);
+    if (open) html.push(`<tr class="detail"><td colspan="8">${detailHTML(op, hits, spec)}</td></tr>`);
+  }
+  $("rows").innerHTML = html.join("");
+}
+
+// One section per opcode, laid out like the TEAL_opcodes_vN.md entries.
+function cardHTML(op, hits, spec) {
+  const list = (types, letters) => types?.length
+    ? types.map((t, i) => `${letters[i] ?? "?"}: <span class="t">${esc(t)}</span>`).join(", ") : "none";
+  const g = (op.Groups || [])[0] || "", [mc, ml] = modeOf(op.Modes), isNew = op.IntroducedVersion === spec.Version;
+  const imm = (op.ImmediateNote || []).map((n) => n.Name).join(" ");
+  const nFields = fieldsOf(op).length;
+  const out = [`<section class="card" style="--dot:${groupColor(g)}">
+    <h3><span class="name">${esc(op.Name)}</span>${imm ? `<span class="imm">${esc(imm)}</span>` : ""}
+      ${isNew ? '<span class="badge">new</span>' : ""}<a class="plink" href="${permalink(op, spec)}">link</a></h3>
+    <dl class="kv">
+      <dt>Bytecode</dt><dd class="m">${hex(op.Opcode)}</dd>
+      <dt>Stack input</dt><dd class="m">${list(op.Args, "ABCDEFGHIJ")}</dd>
+      <dt>Stack output</dt><dd class="m">${list(op.Returns, "XYZW")}</dd>
+      <dt>Size</dt><dd class="m">${op.Size || "varies"}</dd>
+      <dt>Availability</dt><dd>v${op.IntroducedVersion}</dd>
+      <dt>Mode</dt><dd class="mode ${mc}">${ml === "Any" ? "Any (LogicSig and App)" : ml === "App" ? "App only" : "LogicSig only"}</dd>
+      <dt>Cost</dt><dd class="m">${esc(op.DocCost)}</dd>
+      ${sources[op.Name] ? `<dt>Source</dt><dd class="m">${srcLink(op)}</dd>` : ""}
+      <dt>Group</dt><dd class="grp" style="--dot:${groupColor(g)}">${esc(g)}</dd>
+      <dt>Description</dt><dd><p>${md(op.Doc)}</p>${op.DocExtra ? `<p class="extra">${md(op.DocExtra)}</p>` : ""}</dd>
+    </dl><div class="detail">`];
+  const ih = immHTML(op);
+  if (ih) out.push(`<details${state.open.has(op.Name) ? " open" : ""}><summary>Immediates (${op.ImmediateNote.length})</summary><div class="scroll">${ih}</div></details>`);
+  if (nFields) out.push(`<details${hits.length || state.open.has(op.Name) ? " open" : ""}><summary>Fields (${nFields})</summary><div class="scroll">${fieldsHTML(op, hits, spec)}</div></details>`);
+  out.push("</div></section>");
+  return out.join("");
+}
+
+function setVersion(v) {
+  state.v = v;
+  $("ver").value = v;
+  current = load(v);
+  render();
+}
+
+function syncControls() {
+  $("mode").value = state.mode;
+  $("q").value = state.q;
+  $("newonly").checked = state.newonly;
+  $("sort").value = state.sort;
+}
+
+function init() {
+  $("ver").innerHTML = [...versions].reverse().map((v) =>
+    `<option value="${v}">v${v}${v === stable ? " (stable)" : v > stable ? " (future)" : ""}</option>`).join("");
+  readHash();
+  if (!versions.includes(state.v)) state.v = stable;
+  syncControls();
+
+  $("ver").onchange = (e) => setVersion(+e.target.value);
+  $("mode").onchange = (e) => { state.mode = e.target.value; render(); };
+  $("sort").onchange = (e) => { state.sort = e.target.value; render(); };
+  $("view").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.view = b.dataset.view;
+    store.set("opx-view", state.view);
+    render();
+  };
+  $("newonly").onchange = (e) => { state.newonly = e.target.checked; render(); };
+  let t;
+  $("q").oninput = (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim(); render(); }, 80); };
+  $("gbtn").onclick = () => openGroups($("groups").hidden);
+  $("gbtn").onkeydown = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); openGroups(true); }
+  };
+  $("groups").onclick = (e) => { const o = e.target.closest(".opt"); if (o) chooseGroup(o.dataset.v); };
+  $("groups").onkeydown = (e) => {
+    const opts = [...$("groups").querySelectorAll(".opt")], i = opts.indexOf(document.activeElement);
+    const move = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: opts.length - 1, PageDown: i + 5, PageUp: i - 5 }[e.key];
+    if (move !== undefined) { e.preventDefault(); opts[Math.max(0, Math.min(opts.length - 1, move))].focus(); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (i >= 0) chooseGroup(opts[i].dataset.v); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); openGroups(false); $("gbtn").focus(); }
+    else if (e.key === "Tab") openGroups(false);
+  };
+  document.addEventListener("click", (e) => { if (!e.target.closest(".dd")) openGroups(false, false); });
+  $("rows").onclick = (e) => {
+    if (e.target.closest("a")) return;
+    const tr = e.target.closest("tr.op");
+    if (!tr || getSelection().toString()) return;
+    const n = tr.dataset.op;
+    state.open.has(n) ? state.open.delete(n) : state.open.add(n);
+    render();
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }
+    if (e.key === "Escape" && document.activeElement === $("q")) { $("q").value = ""; state.q = ""; render(); }
+  });
+  window.addEventListener("hashchange", () => {
+    const v = state.v;
+    readHash();
+    if (!versions.includes(state.v)) state.v = stable;
+    syncControls();
+    state.v === v ? render() : setVersion(state.v);
+  });
+  window.addEventListener("resize", () =>
+    document.documentElement.style.setProperty("--hdr", $("hdr").offsetHeight + "px"));
+  setVersion(state.v);
+}
+init();
+</script>
+</body>
+</html>

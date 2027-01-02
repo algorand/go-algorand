@@ -3,8 +3,8 @@ all:	teal.tmLanguage.json fields_string.go
 # Location of algorandfoundation/specs repo. (Optional)
 SPECS := ../../../../specs
 
-teal.tmLanguage.json:	fields_string.go ../../../cmd/opdoc/opdoc.go ../../../cmd/opdoc/tmLanguage.go eval.go assembler.go doc.go opcodes.go
-	go run ../../../cmd/opdoc/opdoc.go ../../../cmd/opdoc/tmLanguage.go
+teal.tmLanguage.json:	fields_string.go ../../../cmd/opdoc/opdoc.go ../../../cmd/opdoc/tmLanguage.go ../../../cmd/opdoc/explorer.go ../../../cmd/opdoc/explorer.html eval.go assembler.go doc.go opcodes.go
+	go run ../../../cmd/opdoc/opdoc.go ../../../cmd/opdoc/tmLanguage.go ../../../cmd/opdoc/explorer.go
 	@if [ -e $(SPECS)/src/avm/avm-appendix-a.md ]; then \
 		cp avm-appendix-a.md $(SPECS)/src/avm/avm-appendix-a.md; \
 		cp avm-stack-types.md $(SPECS)/src/_include/auto/; \
@@ -34,4 +34,5 @@ clean:
 	      avm-appendix-a.md avm-stack-types.md constants-*.md \
 	      account-access.md application-access.md arithmetic.md asset-access.md \
 	      block-access.md box-access.md byte-array-*.md cryptography.md \
-	      flow-control.md inner-transactions.md loading-values.md
+	      flow-control.md inner-transactions.md loading-values.md \
+	      opcode-explorer.html
